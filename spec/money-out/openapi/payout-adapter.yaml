@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: payout-adapter internal API
+  version: "1"
+  description: >-
+    The core's outbound port (TRD §2.1, H1). A payout debits the account into the SYSTEM ledger payout_clearing through
+    ledger-api (Idempotency-Key payout:<transfer_id>, reference = transfer_id) and, once SETTLED, sends one do_transfer to
+    money-out-middleware. Callers are bearer clients from PAYOUT_CLIENTS (a refusal: 401, payout.client_auth). For trusted
+    services on the internal network only, like ledger-api's /internal/v1.
+servers: [{url: "http://127.0.0.1:8087"}]
+security: [{bearer: []}]
+paths:
+  /internal/v1/payouts:
+    post:
+      summary: Request a payout
+      description: >-
+        transfer_id is the idempotency key end to end: a retry with the same body replays the payout; another body is
+        409. The request is refused before any money moves if money-out-middleware would refuse its command.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [transfer_id, account_id, amount, currency, beneficiary]
+              properties:
+                transfer_id: {type: string, format: uuid, description: "Lowercase; the caller generates it"}
+                account_id: {type: string, format: uuid, description: "The core account debited"}
+                amount: {type: integer, minimum: 1, maximum: 1000000000000, description: "Minor units (IDR: rupiah). Never a float"}
+                currency: {type: string, enum: [IDR]}
+                beneficiary: {$ref: 'common.yaml#/components/schemas/Beneficiary'}
+                metadata: {type: object, description: "At most 4 KiB; passed to money-out-middleware in the command. core_transaction_id is reserved"}
+      responses:
+        "201": {description: "REQUESTED (or later): debited, the command sent", content: {application/json: {schema: {$ref: '#/components/schemas/PayoutBody'}}}}
+        "202":
+          description: DEBITING. The debit isn't decided yet (ledger-api answered 202, 409, 5xx or not at all); the adapter retries with the same key.
+          headers: {Location: {schema: {type: string}, description: "/internal/v1/payouts/{transfer_id}"}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PayoutBody'}}}
+        "400": {$ref: '#/components/responses/Error'}
+        "401": {$ref: '#/components/responses/Error'}
+        "404": {description: "The core's refusal, as the core gave it (account_not_found)", content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+        "409": {description: transfer_id_reused, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+        "422": {description: "The core's refusal (insufficient_funds, account_frozen, …): REFUSED, nothing was sent", content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+        "503": {$ref: '#/components/responses/Error'}
+  /internal/v1/payouts/{transfer_id}:
+    get:
+      summary: A payout (only the caller's own; another client's is 404)
+      parameters:
+        - {name: transfer_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The payout, and for REFUSED the core's refusal
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/PayoutBody'}
+                  - type: object
+                    properties:
+                      refusal: {type: object, properties: {status: {type: integer}, code: {type: string}}}
+        "401": {$ref: '#/components/responses/Error'}
+        "404": {$ref: '#/components/responses/Error'}
+  /healthz:
+    get: {summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
+  /readyz:
+    get: {summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
+components:
+  schemas:
+    PayoutBody:
+      type: object
+      properties:
+        payout:
+          type: object
+          description: No beneficiary account number is echoed.
+          properties:
+            transfer_id: {type: string, format: uuid}
+            account_id: {type: string, format: uuid}
+            amount: {type: integer}
+            currency: {type: string}
+            stage: {type: string, enum: [DEBITING, REFUSED, REQUESTED, SUCCEEDED, RELEASING, RELEASED]}
+            core_transaction_id: {type: string, description: "The debit"}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+  responses:
+    Error:
+      description: The error envelope
+      content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}
+  securitySchemes:
+    bearer: {$ref: 'common.yaml#/components/securitySchemes/bearer'}

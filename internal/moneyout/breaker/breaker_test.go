@@ -167,3 +167,28 @@ func TestConfigValidate(t *testing.T) {
 		}
 	}
 }
+
+// An operator forces a breaker OPEN (it half-opens after the cool-down, as
+// any open breaker) or CLOSED (counts reset). The same state is no change.
+func TestForce(t *testing.T) {
+	r, c := cfg.Force(fresh(), breaker.Open, t0)
+	if r.State != breaker.Open || !r.OpenedAt.Equal(t0) || c == nil || *c != (breaker.Change{From: breaker.Closed, To: breaker.Open, Reason: "forced"}) {
+		t.Fatalf("force open: %+v %+v", r, c)
+	}
+	if _, d := cfg.Allow(r, t0.Add(cfg.Cooldown)); !d.Probe {
+		t.Fatal("a forced-open breaker didn't half-open after the cool-down")
+	}
+	r.Consecutive = 2
+	r, c = cfg.Force(r, breaker.Closed, t0)
+	if r.State != breaker.Closed || r.Consecutive != 0 || c == nil || c.From != breaker.Open || c.Reason != "forced" {
+		t.Fatalf("force closed: %+v %+v", r, c)
+	}
+	if again, c := cfg.Force(r, breaker.Closed, t0); c != nil || again != r {
+		t.Fatalf("closed again: %+v %+v", again, c)
+	}
+	half := fresh()
+	half.State, half.ProbesInFlight = breaker.HalfOpen, 1
+	if r, c := cfg.Force(half, breaker.Closed, t0); r.State != breaker.Closed || r.ProbesInFlight != 0 || c.From != breaker.HalfOpen {
+		t.Fatalf("half-open → closed: %+v %+v", r, c)
+	}
+}

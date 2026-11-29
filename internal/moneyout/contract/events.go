@@ -26,6 +26,7 @@ const (
 	EventAttemptUnknown       = "AttemptUnknown"
 	EventAttemptFailed        = "AttemptFailed"
 	EventTransferNeedsReview  = "TransferNeedsReview"
+	EventTransferResolved     = "TransferResolved" // an operator's resolution of NEEDS_MANUAL_REVIEW (RUNBOOK), just before the terminal event
 	EventBankStatusReceived   = "BankStatusReceived"
 	EventCoreAcknowledged     = "CoreAcknowledged"
 	EventBreakerChanged       = "BreakerChanged"

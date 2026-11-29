@@ -1,0 +1,66 @@
+openapi: 3.1.0
+info:
+  title: bank middleware API (every bank-middleware-<bank>)
+  version: "1"
+  description: >-
+    The one bank-agnostic interface every bank middleware serves to money-out-middleware (P§2.3, T§3.5). Every request is
+    signed by MOM with Ed25519 as a detached JWS over method, path, timestamp, nonce and the body (ADR 002); a missing or bad
+    signature, a timestamp outside MOM_SIGNATURE_SKEW (5 min), a reused nonce, or a body whose nonce/issued_at aren't the
+    signed ones is a 401 invalid_signature (bank.request_verify) and the bank is never called. Each answers in the
+    canonical model; bank-specific codes stay in bank_raw_code.
+servers: [{url: "http://bank-middleware-a:8086"}, {url: "http://bank-middleware-b:8086"}, {url: "http://bank-middleware-c:8086"}, {url: "http://bank-middleware-d:8086"}]
+security: [{momSignature: []}]
+paths:
+  /internal/v1/transfers:
+    post:
+      summary: One transfer attempt
+      parameters: [{$ref: '#/components/parameters/Timestamp'}, {$ref: '#/components/parameters/Nonce'}, {$ref: '#/components/parameters/Signature'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, transfer_id, attempt_no, rail, amount, beneficiary, issued_at, nonce]
+              properties:
+                request_id: {type: string, format: uuid, description: "One per attempt: the bank-side idempotency key"}
+                transfer_id: {type: string, format: uuid}
+                attempt_no: {type: integer, minimum: 1}
+                rail: {$ref: 'common.yaml#/components/schemas/Rail'}
+                amount: {$ref: 'common.yaml#/components/schemas/Amount'}
+                beneficiary: {$ref: 'common.yaml#/components/schemas/Beneficiary'}
+                issued_at: {type: string, format: date-time}
+                nonce: {type: string}
+      responses:
+        "200": {description: "The canonical answer. ACCEPTED/PROCESSING: the result follows on money-out.bank-events.v1 or by inquiry", content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/BankResult'}}}}
+        "400": {description: "invalid_input: a bug, never retried on the node", content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+        "401": {description: "invalid_signature", content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+  /internal/v1/transfers/status:
+    post:
+      summary: Status inquiry for an attempt (P§2.4)
+      parameters: [{$ref: '#/components/parameters/Timestamp'}, {$ref: '#/components/parameters/Nonce'}, {$ref: '#/components/parameters/Signature'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transfer_id, request_id]
+              properties:
+                transfer_id: {type: string, format: uuid}
+                request_id: {type: string, format: uuid}
+      responses:
+        "200": {description: The canonical answer, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/BankResult'}}}}
+        "400": {description: invalid_input, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+        "401": {description: invalid_signature, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
+  /healthz:
+    get: {summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
+  /readyz:
+    get: {summary: Readiness, security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
+components:
+  parameters:
+    Timestamp: {name: X-MOM-Timestamp, in: header, required: true, schema: {type: string}, description: "RFC 3339, signed"}
+    Nonce: {name: X-MOM-Nonce, in: header, required: true, schema: {type: string}, description: "Single use within the window, signed"}
+    Signature: {name: X-MOM-Signature, in: header, required: true, schema: {type: string}, description: "<protected>..<signature>: a detached JWS, alg EdDSA, kid in the protected header"}
+  securitySchemes:
+    momSignature: {type: apiKey, in: header, name: X-MOM-Signature, description: "Ed25519 detached JWS (ADR 002); the middlewares trust keys per kid from MOM_PUBLIC_KEYS"}

@@ -1,0 +1,62 @@
+# Shared components of the money-out OpenAPI documents (OpenAPI 3.1).
+openapi: 3.1.0
+info:
+  title: money-out shared components
+  version: "1"
+paths: {}
+components:
+  schemas:
+    Error:
+      description: The repo's error envelope (api.AbortError), on every non-2xx.
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: {type: string, example: invalid_input}
+            message: {type: string}
+            request_id: {type: string}
+    Amount:
+      description: Money on the wire, a decimal string (P§2.1). IDR has exponent 0, so the fraction must be .00 or absent. Never a float.
+      type: object
+      required: [value, currency]
+      properties:
+        value: {type: string, pattern: '^[1-9][0-9]*(\.[0-9]{1,2})?$', example: "2500000.00"}
+        currency: {type: string, enum: [IDR]}
+    Beneficiary:
+      description: Where the money goes. No bank, rail or channel; routing is MOM's (P§2.1).
+      type: object
+      required: [bank_code, account_no]
+      properties:
+        bank_code: {type: string, pattern: '^[0-9]{3}$', example: "014"}
+        account_no: {type: string, pattern: '^[0-9]{5,34}$', example: "0201245681"}
+    Status:
+      description: The canonical status (P§2.4). UNKNOWN is resolved by status inquiry and never fails over.
+      type: string
+      enum: [ACCEPTED, PROCESSING, SUCCEEDED, FAILED, UNKNOWN]
+    Reason:
+      description: Why a transfer FAILED (P§2.4).
+      type: string
+      enum: [INVALID_ACCOUNT, ACCOUNT_CLOSED, NAME_MISMATCH, LIMIT_EXCEEDED, INSUFFICIENT_SOURCE_FUNDS, RAIL_UNAVAILABLE, CUTOFF,
+             BANK_REJECTED, AUTH_ERROR, OTHER]
+    Rail:
+      type: string
+      enum: [BIFAST, RTOL, SKNBI, RTGS, INTRABANK]
+    BankResult:
+      description: A bank middleware's answer, synchronous or inquired (T§3.6). bank_reference and bank_raw_code are opaque to MOM.
+      type: object
+      required: [status, retry_elsewhere, reached_bank]
+      properties:
+        status: {$ref: '#/components/schemas/Status'}
+        reason: {$ref: '#/components/schemas/Reason'}
+        retry_elsewhere: {type: boolean, description: "FAILED only: whether another bank middleware may succeed"}
+        reached_bank: {type: boolean, description: "false only when the request provably never reached the bank: MOM may then retry the same node"}
+        bank_reference: {type: string}
+        bank_raw_code: {type: string}
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: An internal client token. Only its SHA-256 is configured (MOM_CLIENTS, PAYOUT_CLIENTS); the token is never logged.

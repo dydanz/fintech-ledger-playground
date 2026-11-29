@@ -72,7 +72,7 @@ type Row struct {
 type Change struct {
 	From, To State
 	// Reason: consecutive_failures, error_rate, cooldown, probe_succeeded,
-	// probe_failed.
+	// probe_failed, forced (an operator, RUNBOOK).
 	Reason string
 }
 
@@ -142,6 +142,21 @@ func (c Config) Record(r Row, k Kind, probe bool, now time.Time) (Row, *Change) 
 		return c.open(r, now), &Change{From: Closed, To: Open, Reason: "error_rate"}
 	}
 	return r, nil
+}
+
+// Force moves r to OPEN or CLOSED for an operator (RUNBOOK). A forced-open
+// breaker half-opens after the cool-down like any other; to keep a bank
+// middleware out of routing, its routing.yaml kill switch is the tool. The
+// same state is no change (nil).
+func (c Config) Force(r Row, to State, now time.Time) (Row, *Change) {
+	if r.State == to {
+		return r, nil
+	}
+	ch := &Change{From: r.State, To: to, Reason: "forced"}
+	if to == Open {
+		return c.open(r, now), ch
+	}
+	return c.close(r, now), ch
 }
 
 func (c Config) open(r Row, now time.Time) Row {

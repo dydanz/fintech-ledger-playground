@@ -267,3 +267,39 @@ func TestRoutingKeepsBreakerPastCooldown(t *testing.T) {
 		t.Fatal("past the cool-down: routing still drops it, so no probe could ever run")
 	}
 }
+
+// RUNBOOK: an operator forces A's breaker OPEN, then CLOSED. Each is
+// journaled (reason forced) and logged with who did it.
+func TestForceBreaker(t *testing.T) {
+	e := newDispatchEnv(t, dopts{breaker: breakerCfg()})
+	changed, err := e.breakers.Force(e.ctx, "bmw-a", "BIFAST", breaker.Open, "ops-alice")
+	if err != nil || !changed || e.breakerState("bmw-a") != breaker.Open {
+		t.Fatalf("force open: %v %v %s", changed, err, e.breakerState("bmw-a"))
+	}
+	e.wantEvent("transfer.breaker", map[string]any{"reason": "forced", "to_state": "OPEN", "actor": "ops-alice", "level": "warn"})
+	if changed, err := e.breakers.Force(e.ctx, "bmw-a", "BIFAST", breaker.Open, "ops-alice"); err != nil || changed {
+		t.Fatalf("open again: %v %v", changed, err)
+	}
+	if _, err := e.breakers.Force(e.ctx, "bmw-a", "BIFAST", breaker.Closed, "ops-bob"); err != nil || e.breakerState("bmw-a") != breaker.Closed {
+		t.Fatalf("force closed: %v %s", err, e.breakerState("bmw-a"))
+	}
+	e.wantEvent("transfer.breaker", map[string]any{"reason": "forced", "to_state": "CLOSED", "actor": "ops-bob", "level": "info"})
+	var forced int
+	for _, r := range e.outboxRows("bmw-a/BIFAST") {
+		if r.env.EventType == contract.EventBreakerChanged && strings.Contains(string(r.env.Payload), `"forced"`) &&
+			strings.Contains(string(r.env.Payload), `"actor"`) {
+			forced++
+		}
+	}
+	if forced != 2 {
+		t.Fatalf("forced BreakerChanged events = %d, want 2", forced)
+	}
+	for _, bad := range []breaker.State{breaker.HalfOpen, "SHUT"} {
+		if _, err := e.breakers.Force(e.ctx, "bmw-a", "BIFAST", bad, "ops"); err == nil {
+			t.Fatalf("forced %s", bad)
+		}
+	}
+	if _, err := e.breakers.Force(e.ctx, "bmw-a", "BIFAST", breaker.Open, ""); err == nil {
+		t.Fatal("forced with no actor")
+	}
+}

@@ -93,3 +93,10 @@ Optional:
 - `BANK_C_POLL_FOR`, default `30m`.
 
 The shared settings are listed in `internal/config/bankmw.go`.
+
+## In MOM's routing
+
+- **Rails:** `BIFAST`. It is BIFAST's second candidate, after bank-middleware-a.
+- **Status-inquiry look-back:** `inquiry_lookback_days`, default 31 (A).
+- **Never retried on the same node once it reached the bank:** a dropped ACK-2 ends `FAILED OTHER` with `retry_elsewhere`, so MOM fails over without executing (P§5 #9). After a restart, the sessions are gone and the status poll resolves them (#10).
+- **e2e:** P§5 #1 (C), #9, #10.

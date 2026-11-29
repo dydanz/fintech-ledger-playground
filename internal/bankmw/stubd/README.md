@@ -68,3 +68,9 @@ Optional:
 - `BANK_D_POLL_FOR`, default `30m`.
 
 The shared settings are listed in `internal/config/bankmw.go`.
+
+## In MOM's routing
+
+- **Rails:** `BIFAST` (third candidate), `SKNBI`, `RTGS`. It is the only middleware for an amount above BIFAST's 250,000,000 (P§5 #11), within those rails' windows (`windows:` in routing.yaml; the e2e suite's copy has none).
+- **Status-inquiry look-back:** `inquiry_lookback_days`, default 31 (A).
+- **e2e:** P§5 #1 (D), #9 and #10 (where C's failure fails over to), #11.

@@ -1,0 +1,173 @@
+openapi: 3.1.0
+info:
+  title: money-out-middleware operational API
+  version: "1"
+  description: >-
+    Read-only (P§3.6). Every route but the probes needs a bearer client from MOM_CLIENTS; a refusal is a 401 and a
+    transfer.client_auth event. Bound to 127.0.0.1:8085 locally.
+servers: [{url: "http://127.0.0.1:8085"}]
+security: [{bearer: []}]
+paths:
+  /transfers/{transfer_id}:
+    get:
+      summary: A transfer, its attempts and its routing decision
+      parameters:
+        - {name: transfer_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The transfer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [transfer, attempts]
+                properties:
+                  transfer:
+                    type: object
+                    properties:
+                      transfer_id: {type: string, format: uuid}
+                      state: {type: string, enum: [RECEIVED, ROUTED, DISPATCHING, ACCEPTED, PROCESSING, UNKNOWN, ATTEMPT_FAILED, SUCCEEDED, FAILED, NEEDS_MANUAL_REVIEW]}
+                      version: {type: integer, description: "The journal stream_version of the last event"}
+                      amount: {$ref: 'common.yaml#/components/schemas/Amount'}
+                      beneficiary: {$ref: 'common.yaml#/components/schemas/Beneficiary'}
+                      core_transaction_id: {type: string, description: "The core's debit, from the command's metadata"}
+                      core_ack: {type: string, enum: [none, pending, done]}
+                      core_ack_entry: {type: string, enum: [DEBIT_FINAL, VOID]}
+                      core_ack_transaction_id: {type: string}
+                      core_acked_at: {type: string, format: date-time}
+                      current_attempt: {type: integer}
+                      review_reason: {type: string, enum: [inquiry_deadline, late_event, recon], description: "Why NEEDS_MANUAL_REVIEW"}
+                      routing: {type: object, description: "Every candidate kept or dropped, by which rule and why, and the config version"}
+                      requested_at: {type: string, format: date-time}
+                      created_at: {type: string, format: date-time}
+                      updated_at: {type: string, format: date-time}
+                  attempts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        attempt_no: {type: integer}
+                        request_id: {type: string, format: uuid}
+                        bank_middleware: {type: string}
+                        rail: {$ref: 'common.yaml#/components/schemas/Rail'}
+                        status: {type: string, enum: [DISPATCHING, ACCEPTED, PROCESSING, UNKNOWN, SUCCEEDED, FAILED]}
+                        reason: {$ref: 'common.yaml#/components/schemas/Reason'}
+                        retry_elsewhere: {type: boolean}
+                        reached_bank: {type: boolean}
+                        bank_reference: {type: string}
+                        bank_raw_code: {type: string}
+                        created_at: {type: string, format: date-time}
+                        updated_at: {type: string, format: date-time}
+        "401": {$ref: '#/components/responses/Error'}
+        "404": {$ref: '#/components/responses/Error'}
+  /bank-middlewares/health:
+    get:
+      summary: The circuit breaker of every (bank middleware, rail) the routing knows
+      responses:
+        "200":
+          description: One entry per pair; a breaker never tripped is CLOSED
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bank_middlewares:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        bank_middleware: {type: string}
+                        rail: {$ref: 'common.yaml#/components/schemas/Rail'}
+                        state: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
+                        consecutive_failures: {type: integer}
+                        calls: {type: integer, description: "In the current window"}
+                        failures: {type: integer, description: "In the current window"}
+                        opened_at: {type: string, format: date-time}
+                        updated_at: {type: string, format: date-time}
+        "401": {$ref: '#/components/responses/Error'}
+  /reconciliation/{date}:
+    get:
+      summary: A business date's latest reconciliation run, its report and the exceptions raised for the date (P§3.7)
+      parameters:
+        - {name: date, in: path, required: true, description: "A WIB calendar day", schema: {type: string, format: date, example: "2026-11-29"}}
+      responses:
+        "200":
+          description: The run and the date's exceptions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run:
+                    type: object
+                    properties:
+                      run_id: {type: integer}
+                      business_date: {type: string, format: date}
+                      trigger: {type: string, enum: [schedule, cli]}
+                      status: {type: string, enum: [running, ok, failed]}
+                      error: {type: string}
+                      started_at: {type: string, format: date-time}
+                      finished_at: {type: string, format: date-time}
+                      report:
+                        type: object
+                        description: service.ReconReport
+                        properties:
+                          transfers: {type: integer, description: "Received on the date"}
+                          amount: {type: integer, description: "Their sum, minor units"}
+                          currency: {type: string}
+                          matched: {type: integer}
+                          mismatched: {type: integer}
+                          exceptions: {type: integer}
+                          new_exceptions: {type: integer}
+                          by_route:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                bank_middleware: {type: string}
+                                rail: {type: string}
+                                transfers: {type: integer}
+                                amount: {type: integer}
+                                matched: {type: integer}
+                                mismatched: {type: integer}
+                          checks:
+                            type: object
+                            description: "bank, core, commands, journal, stale, statements"
+                            additionalProperties:
+                              type: object
+                              properties:
+                                checked: {type: integer}
+                                matched: {type: integer}
+                                mismatched: {type: integer}
+                                unverified: {type: integer}
+                                skipped: {type: integer}
+                                note: {type: string}
+                  exceptions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        run_id: {type: integer}
+                        check: {type: integer, minimum: 1, maximum: 5}
+                        type: {type: string, enum: [bank_status_mismatch, core_ack_missing, core_entry_missing, core_entry_mismatch, command_missing, journal_mismatch, stale]}
+                        transfer_id: {type: string, format: uuid}
+                        mom_value: {type: string}
+                        external_value: {type: string}
+                        bank_middleware: {type: string}
+                        rail: {type: string}
+                        attempt_no: {type: integer}
+                        created_at: {type: string, format: date-time}
+        "400": {$ref: '#/components/responses/Error'}
+        "401": {$ref: '#/components/responses/Error'}
+        "404": {$ref: '#/components/responses/Error'}
+  /healthz:
+    get: {summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
+  /readyz:
+    get: {summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
+components:
+  responses:
+    Error:
+      description: The error envelope
+      content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}
+  securitySchemes:
+    bearer: {$ref: 'common.yaml#/components/securitySchemes/bearer'}
