@@ -44,6 +44,8 @@ func TestPayoutMigrations(t *testing.T) {
 		"an unknown stage":           insert + `) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'SENT')`,
 		"a zero amount":              insert + `) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 0, 'IDR', '014', '0201245681', 'DEBITING')`,
 		"a malformed account number": insert + `) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '02012x', 'DEBITING')`,
+		"SUCCEEDED without a result": insert + `, debit_transaction_id) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'SUCCEEDED', gen_random_uuid())`,
+		"RELEASING for a SUCCEEDED":  insert + `, debit_transaction_id, result_event_id, result_status) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'RELEASING', gen_random_uuid(), gen_random_uuid(), 'SUCCEEDED')`,
 	} {
 		if _, err := pool.Exec(ctx, sql); err == nil || !strings.Contains(err.Error(), "violates check constraint") {
 			t.Errorf("%s: err = %v, want a check violation", name, err)
@@ -53,6 +55,7 @@ func TestPayoutMigrations(t *testing.T) {
 		t.Fatalf("a DEBITING payout: %v", err)
 	}
 
+	pgtest.ExecMigration(t, pool, "payout/010_payout_release.down.sql")
 	pgtest.ExecMigration(t, pool, "payout/009_payout_adapter.down.sql")
 	pgtest.ExecMigration(t, pool, "payout/008_payout_clearing.down.sql")
 	if n := count(`SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'payout'`); n != 0 || count(clearing) != 0 {

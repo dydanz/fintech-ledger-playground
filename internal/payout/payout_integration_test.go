@@ -41,7 +41,7 @@ const (
 	traceHex      = "4bf92f3577b34da6a3ce929d0e0e4736"
 )
 
-// fault is what the proxy in front of ledger-api does to the next debit.
+// fault is what the proxy in front of ledger-api does to the next debit or void.
 type fault string
 
 const (
@@ -62,6 +62,7 @@ type env struct {
 	router *gin.Engine
 	logs   *bytes.Buffer
 	debits atomic.Int64 // debit requests that reached ledger-api
+	voids  atomic.Int64 // void requests that reached ledger-api
 	mu     sync.Mutex
 	faults []fault
 }
@@ -105,7 +106,8 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) serve(w http.ResponseWriter, r *http.Request, core http.Handler) {
 	f := faultNone
-	if strings.HasSuffix(r.URL.Path, "/debits") {
+	money := strings.HasSuffix(r.URL.Path, "/debits") || strings.HasSuffix(r.URL.Path, "/void")
+	if money {
 		e.mu.Lock()
 		if len(e.faults) > 0 {
 			f, e.faults = e.faults[0], e.faults[1:]
@@ -115,6 +117,9 @@ func (e *env) serve(w http.ResponseWriter, r *http.Request, core http.Handler) {
 	forward := func() {
 		if strings.HasSuffix(r.URL.Path, "/debits") {
 			e.debits.Add(1)
+		}
+		if strings.HasSuffix(r.URL.Path, "/void") {
+			e.voids.Add(1)
 		}
 		rec := httptest.NewRecorder()
 		core.ServeHTTP(rec, r)
@@ -228,7 +233,8 @@ func (e *env) clearing() int64 {
 
 func (e *env) commands(transferID string) []contract.TransferRequested {
 	e.t.Helper()
-	rows, err := e.pool.Query(e.ctx, `SELECT topic, msg_key, payload::text FROM payout.outbox WHERE msg_key = $1 ORDER BY id`, transferID)
+	rows, err := e.pool.Query(e.ctx, `SELECT topic, msg_key, payload::text FROM payout.outbox WHERE msg_key = $1 AND topic = $2 ORDER BY id`,
+		transferID, contract.TopicCommands)
 	if err != nil {
 		e.t.Fatal(err)
 	}

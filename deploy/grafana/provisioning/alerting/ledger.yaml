@@ -259,3 +259,39 @@ groups:
             the money may have gone out twice. An open transfer is parked in NEEDS_MANUAL_REVIEW (review_reason late_event) and
             nothing terminal goes to the core; a transfer already SUCCEEDED or FAILED can't move. Check both attempts at their banks
             (GET /transfers/{id}) before resolving it (RUNBOOK).
+
+      - uid: money-out-core-mismatch
+        title: Money-out result and core entry disagree
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service=~"money-out-middleware|payout-adapter", level="error"} | json
+                | event=~"transfer.core_ack|payout.result_applied" | reason=~"mismatch|not_terminal|conflicting_result|unexpected_stage|void_refused" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: {severity: page, service: payout-adapter}
+        annotations:
+          summary: '{{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}Some{{ end }} transfer(s) whose result and core entry disagree.'
+          description: >-
+            The core's money and MOM's outcome for a transfer don't match (P§3.4a #3, #4). payout-adapter got a second,
+            conflicting result (conflicting_result) or a result for a payout that sent no command (unexpected_stage), and
+            acted on neither; or the core refused to void a failed payout's debit (void_refused: the money stays in
+            payout_clearing, the void is retried). Or MOM got an ack for the wrong entry (mismatch: a VOID for a paid
+            transfer, a DEBIT_FINAL for a failed one) or for a transfer with no result (not_terminal), and kept core_ack
+            pending. Compare GET /transfers/{id} on MOM with GET /internal/v1/payouts/{id} and the core's transactions
+            with reference = transfer_id before resolving it (RUNBOOK).
