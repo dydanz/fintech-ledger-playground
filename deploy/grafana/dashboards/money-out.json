@@ -616,7 +616,103 @@
             "uid": "loki"
           },
           "expr": "sum by (bank_middleware, rail, to_state, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.breaker\" [5m]))",
-          "legendFormat": "{{bank_middleware}}/{{rail}} \u2192 {{to_state}} {{reason}}"
+          "legendFormat": "{{bank_middleware}}/{{rail}} → {{to_state}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Payout requests by outcome and reason (payout.request)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 80
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason, stage) (count_over_time({service=\"payout-adapter\"} | json | event=\"payout.request\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}} {{stage}}"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Payout errors: debits ledger-api rejects, and database failures (payout.request, level error; should be 0)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 88
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (reason, http_status) (count_over_time({service=\"payout-adapter\", level=\"error\"} | json | event=\"payout.request\" [5m]))",
+          "legendFormat": "{{reason}} {{http_status}}"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Payout API callers refused (payout.client_auth)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 88
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"payout-adapter\"} | json | event=\"payout.client_auth\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
         }
       ]
     }
