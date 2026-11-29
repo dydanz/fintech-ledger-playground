@@ -15,8 +15,8 @@ import (
 // two binaries take turns at one lock, so each job is named payout_*.
 func TestJobNamesDontCollideWithLedgerWorker(t *testing.T) {
 	noop := func(context.Context) error { return nil }
-	jobs := payout.Jobs(noop, noop, noop, time.Second, time.Second)
-	if len(jobs) != 3 {
+	jobs := payout.Jobs(noop, noop, noop, noop, time.Second, time.Second)
+	if len(jobs) != 4 {
 		t.Fatalf("jobs = %d", len(jobs))
 	}
 	ledgerWorker := map[string]bool{"archiver": true, "outbox_relay": true, "outbox_purge": true, "sweeper": true,

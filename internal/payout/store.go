@@ -30,7 +30,8 @@ func (s *Store) WithNotifier(n Notifier) *Store { s.notifier = n; return s }
 
 const payoutColumns = `transfer_id::text, request_hash, client_id, account_id::text, amount, currency, bank_code, account_no,
 	metadata, stage, coalesce(debit_transaction_id::text, ''), coalesce(refusal_status, 0), coalesce(refusal_code, ''),
-	debit_attempts, next_attempt_at, trace_id, created_at, updated_at`
+	debit_attempts, next_attempt_at, trace_id, created_at, updated_at, coalesce(result_event_id::text, ''),
+	coalesce(result_status, ''), coalesce(void_transaction_id::text, ''), release_attempts, next_release_at`
 
 func scanPayout(row pgx.Row) (Payout, error) {
 	var p Payout
@@ -38,7 +39,8 @@ func scanPayout(row pgx.Row) (Payout, error) {
 	var stage string
 	err := row.Scan(&p.TransferID, &p.RequestHash, &p.ClientID, &p.AccountID, &p.Amount, &p.Currency, &p.Beneficiary.BankCode,
 		&p.Beneficiary.AccountNo, &meta, &stage, &p.DebitTransactionID, &p.RefusalStatus, &p.RefusalCode, &p.DebitAttempts,
-		&p.NextAttemptAt, &p.TraceID, &p.CreatedAt, &p.UpdatedAt)
+		&p.NextAttemptAt, &p.TraceID, &p.CreatedAt, &p.UpdatedAt, &p.ResultEventID, &p.ResultStatus, &p.VoidTransactionID,
+		&p.ReleaseAttempts, &p.NextReleaseAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Payout{}, ErrNotFound
 	}
@@ -153,6 +155,158 @@ func (s *Store) ListDue(ctx context.Context, limit int) ([]Payout, error) {
 		p, err := scanPayout(rows)
 		if err != nil {
 			return nil, fmt.Errorf("list due payouts: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// inTx runs fn in one transaction and wakes the relay after a commit that
+// wrote to the outbox.
+func (s *Store) inTx(ctx context.Context, fn func(tx pgx.Tx) (wrote bool, err error)) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	wrote, err := fn(tx)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if wrote && s.notifier != nil {
+		s.notifier.Notify()
+	}
+	return nil
+}
+
+// enqueueAck writes ack for money-out.core-acks.v1. Its event id is derived
+// from the result's, so writing it again is a no-op.
+func enqueueAck(ctx context.Context, tx pgx.Tx, ack contract.Envelope) error {
+	msg, err := contract.Encode(ack)
+	if err != nil {
+		return err
+	}
+	headers, err := json.Marshal(msg.Headers)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO payout.outbox (event_id, topic, msg_key, payload, headers) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (event_id) DO NOTHING`, msg.EventID, contract.TopicCoreAcks, msg.Key, string(msg.Value), headers); err != nil {
+		return fmt.Errorf("enqueue ack: %w", err)
+	}
+	return nil
+}
+
+func markProcessed(ctx context.Context, tx pgx.Tx, eventID string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO payout.processed_events (event_id, topic) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING`,
+		eventID, contract.TopicResults); err != nil {
+		return fmt.Errorf("mark processed: %w", err)
+	}
+	return nil
+}
+
+// ApplySucceeded records a SUCCEEDED result on a REQUESTED payout and, in
+// the same transaction, writes its ack. It reports false, writing nothing,
+// when the payout wasn't REQUESTED.
+func (s *Store) ApplySucceeded(ctx context.Context, transferID, resultEventID string, ack contract.Envelope) (bool, error) {
+	var moved bool
+	err := s.inTx(ctx, func(tx pgx.Tx) (bool, error) {
+		tag, err := tx.Exec(ctx, `UPDATE payout.payouts SET stage = 'SUCCEEDED', result_event_id = $2, result_status = 'SUCCEEDED',
+			updated_at = now() WHERE transfer_id = $1 AND stage = 'REQUESTED'`, transferID, resultEventID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return false, err
+		}
+		moved = true
+		if err := markProcessed(ctx, tx, resultEventID); err != nil {
+			return false, err
+		}
+		return true, enqueueAck(ctx, tx, ack)
+	})
+	if err != nil {
+		return false, fmt.Errorf("apply succeeded: %w", err)
+	}
+	return moved, nil
+}
+
+// MarkReleasing records a FAILED result on a REQUESTED payout: it is
+// RELEASING until its void settles, first retried after firstRetry. It
+// reports false when the payout wasn't REQUESTED.
+func (s *Store) MarkReleasing(ctx context.Context, transferID, resultEventID string, firstRetry time.Duration) (bool, error) {
+	var moved bool
+	err := s.inTx(ctx, func(tx pgx.Tx) (bool, error) {
+		tag, err := tx.Exec(ctx, `UPDATE payout.payouts SET stage = 'RELEASING', result_event_id = $2, result_status = 'FAILED',
+			next_release_at = now() + make_interval(secs => $3), updated_at = now() WHERE transfer_id = $1 AND stage = 'REQUESTED'`,
+			transferID, resultEventID, firstRetry.Seconds())
+		if err != nil || tag.RowsAffected() == 0 {
+			return false, err
+		}
+		moved = true
+		return false, markProcessed(ctx, tx, resultEventID)
+	})
+	if err != nil {
+		return false, fmt.Errorf("mark releasing: %w", err)
+	}
+	return moved, nil
+}
+
+// MarkReleased records a RELEASING payout's settled void and, in the same
+// transaction, writes its ack. It reports false when the payout wasn't
+// RELEASING.
+func (s *Store) MarkReleased(ctx context.Context, transferID, voidID string, ack contract.Envelope) (bool, error) {
+	var moved bool
+	err := s.inTx(ctx, func(tx pgx.Tx) (bool, error) {
+		tag, err := tx.Exec(ctx, `UPDATE payout.payouts SET stage = 'RELEASED', void_transaction_id = $2, updated_at = now()
+			WHERE transfer_id = $1 AND stage = 'RELEASING'`, transferID, voidID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return false, err
+		}
+		moved = true
+		return true, enqueueAck(ctx, tx, ack)
+	})
+	if err != nil {
+		return false, fmt.Errorf("mark released: %w", err)
+	}
+	return moved, nil
+}
+
+// EnsureAck writes a final payout's ack again: a no-op if it's in the outbox
+// (published or not, until the purge), so a redelivered result is answered.
+func (s *Store) EnsureAck(ctx context.Context, ack contract.Envelope) error {
+	err := s.inTx(ctx, func(tx pgx.Tx) (bool, error) { return true, enqueueAck(ctx, tx, ack) })
+	if err != nil {
+		return fmt.Errorf("ensure ack: %w", err)
+	}
+	return nil
+}
+
+// RescheduleRelease counts a void attempt that settled nothing and sets the
+// next one after `after`.
+func (s *Store) RescheduleRelease(ctx context.Context, transferID string, after time.Duration) error {
+	if _, err := s.db.Exec(ctx, `UPDATE payout.payouts SET release_attempts = release_attempts + 1,
+		next_release_at = now() + make_interval(secs => $2), updated_at = now() WHERE transfer_id = $1 AND stage = 'RELEASING'`,
+		transferID, after.Seconds()); err != nil {
+		return fmt.Errorf("reschedule release: %w", err)
+	}
+	return nil
+}
+
+// ListReleasingDue returns up to limit RELEASING payouts whose next void
+// attempt is due, oldest first.
+func (s *Store) ListReleasingDue(ctx context.Context, limit int) ([]Payout, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+payoutColumns+` FROM payout.payouts
+		WHERE stage = 'RELEASING' AND next_release_at <= now() ORDER BY next_release_at LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list releasing payouts: %w", err)
+	}
+	defer rows.Close()
+	var out []Payout
+	for rows.Next() {
+		p, err := scanPayout(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list releasing payouts: %w", err)
 		}
 		out = append(out, p)
 	}

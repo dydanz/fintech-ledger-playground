@@ -42,14 +42,19 @@ type Transfer struct {
 	Routing           json.RawMessage
 	CurrentAttempt    int
 	CoreAck           string
-	TraceID           string
-	RequestedAt       time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	CandidateIndex    int        // the routing candidate the next or current attempt uses
-	SameNodeRetries   int        // retries of that candidate so far (P§3.3)
-	NextDispatchAt    *time.Time // not before: a same-node retry's backoff
-	ReviewReason      string     // why NEEDS_MANUAL_REVIEW: inquiry_deadline or late_event
+	// The core's acknowledgement (M5.2): its entry (DEBIT_FINAL or VOID) and
+	// that entry's transaction id, set when CoreAck becomes done.
+	CoreAckEntry         string
+	CoreAckTransactionID string
+	CoreAckedAt          *time.Time
+	TraceID              string
+	RequestedAt          time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	CandidateIndex       int        // the routing candidate the next or current attempt uses
+	SameNodeRetries      int        // retries of that candidate so far (P§3.3)
+	NextDispatchAt       *time.Time // not before: a same-node retry's backoff
+	ReviewReason         string     // why NEEDS_MANUAL_REVIEW: inquiry_deadline or late_event
 }
 
 // Attempt is a row of attempts.
@@ -121,14 +126,16 @@ func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
 
 const transferColumns = `transfer_id, payload_hash, amount, currency, bank_code, account_no, metadata,
 	coalesce(core_transaction_id, ''), state, version, routing, current_attempt, core_ack, trace_id,
-	requested_at, created_at, updated_at, candidate_index, same_node_retries, next_dispatch_at, coalesce(review_reason, '')`
+	requested_at, created_at, updated_at, candidate_index, same_node_retries, next_dispatch_at, coalesce(review_reason, ''),
+	coalesce(core_ack_entry, ''), coalesce(core_ack_transaction_id, ''), core_acked_at`
 
 func scanTransfer(row pgx.Row) (Transfer, error) {
 	var t Transfer
 	var state string
 	err := row.Scan(&t.ID, &t.PayloadHash, &t.Amount, &t.Currency, &t.BankCode, &t.AccountNo, &t.Metadata,
 		&t.CoreTransactionID, &state, &t.Version, &t.Routing, &t.CurrentAttempt, &t.CoreAck, &t.TraceID,
-		&t.RequestedAt, &t.CreatedAt, &t.UpdatedAt, &t.CandidateIndex, &t.SameNodeRetries, &t.NextDispatchAt, &t.ReviewReason)
+		&t.RequestedAt, &t.CreatedAt, &t.UpdatedAt, &t.CandidateIndex, &t.SameNodeRetries, &t.NextDispatchAt, &t.ReviewReason,
+		&t.CoreAckEntry, &t.CoreAckTransactionID, &t.CoreAckedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, ErrNotFound
 	}
@@ -340,6 +347,17 @@ func (x *Tx) SetRouting(ctx context.Context, id string, routing json.RawMessage)
 		return fmt.Errorf("set routing: %w", err)
 	}
 	return nil
+}
+
+// SetCoreAckDone records the core's acknowledgement of a pending result.
+// It reports false if the ack wasn't pending (already done, or no result).
+func (x *Tx) SetCoreAckDone(ctx context.Context, id, entry, coreTransactionID string) (bool, error) {
+	tag, err := x.tx.Exec(ctx, `UPDATE transfers SET core_ack = 'done', core_ack_entry = $2, core_ack_transaction_id = $3,
+		core_acked_at = now(), updated_at = now() WHERE transfer_id = $1 AND core_ack = 'pending'`, id, entry, coreTransactionID)
+	if err != nil {
+		return false, fmt.Errorf("set core_ack done: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // SetCoreAckPending marks that a terminal result went to the core and its

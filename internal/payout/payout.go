@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/google/uuid"
+
 	"fintech-ledger-playground/internal/ledger"
 	"fintech-ledger-playground/internal/moneyout/contract"
 )
@@ -27,6 +29,9 @@ const (
 	StageDebiting  Stage = "DEBITING"  // recorded; the debit isn't settled yet and is retried with the same key
 	StageRefused   Stage = "REFUSED"   // the core refused the debit: no money moved, no command
 	StageRequested Stage = "REQUESTED" // debited; do_transfer is in the outbox
+	StageSucceeded Stage = "SUCCEEDED" // MOM paid it: the debit is final, no core entry (H1); acked
+	StageReleasing Stage = "RELEASING" // MOM failed it: the void isn't settled yet and is retried with the same key
+	StageReleased  Stage = "RELEASED"  // the void settled: the money is back; acked
 )
 
 // ClearingLedger is the SYSTEM ledger every payout is debited into.
@@ -147,6 +152,11 @@ type Payout struct {
 	RefusalCode        string
 	DebitAttempts      int
 	NextAttemptAt      time.Time
+	ResultEventID      string // the money-out.results.v1 event applied
+	ResultStatus       string // SUCCEEDED or FAILED
+	VoidTransactionID  string // the core's void, once RELEASED
+	ReleaseAttempts    int
+	NextReleaseAt      *time.Time
 	TraceID            string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -180,6 +190,31 @@ func command(p Payout) (contract.TransferRequested, error) {
 	return contract.TransferRequested{Command: contract.CommandDoTransfer, TransferID: p.TransferID,
 		Amount:      contract.AmountOf(ledger.Money{Amount: p.Amount, Currency: p.Currency}),
 		Beneficiary: p.Beneficiary, RequestedAt: p.CreatedAt.UTC().Truncate(time.Millisecond), Metadata: b}, nil
+}
+
+// ackNamespace derives an ack's event id from its result's: a redelivered
+// result yields the same ack, which the outbox stores once and MOM
+// deduplicates.
+var ackNamespace = uuid.MustParse("6f1c8e2a-3b4d-5e6f-8a9b-0c1d2e3f4a5b")
+
+// Ack is the core's acknowledgement of p's applied result (T§3.4): the
+// debit for SUCCEEDED (DEBIT_FINAL), the void for RELEASED (VOID).
+func Ack(p Payout, at time.Time) (contract.Envelope, error) {
+	a := contract.TransferAcknowledged{TransferID: p.TransferID, ResultEventID: p.ResultEventID}
+	switch p.Stage {
+	case StageSucceeded:
+		a.CoreEntry, a.CoreTransactionID = contract.CoreEntryDebitFinal, p.DebitTransactionID
+	case StageReleased:
+		a.CoreEntry, a.CoreTransactionID = contract.CoreEntryVoid, p.VoidTransactionID
+	default:
+		return contract.Envelope{}, fmt.Errorf("payout: no ack for stage %s", p.Stage)
+	}
+	e, err := contract.NewEvent(contract.EventTransferAcknowledged, contract.StreamTransfer, p.TransferID, 2, at, p.TraceID, a)
+	if err != nil {
+		return contract.Envelope{}, err
+	}
+	e.EventID = uuid.NewSHA1(ackNamespace, []byte(p.ResultEventID)).String()
+	return e, nil
 }
 
 // Verdict is what a ledger-api answer means for a payout.

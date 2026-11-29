@@ -7,7 +7,8 @@
 // reloaded when the file changes (M4.1), and, with MOM_BANK_MIDDLEWARES set,
 // dispatches signed attempts to the bank middlewares, retries, fails over,
 // inquires open attempts and applies their bank events (M4.2), with a
-// circuit breaker per bank middleware and rail (M4.3).
+// circuit breaker per bank middleware and rail (M4.3). It records the core's
+// acknowledgement of each result from money-out.core-acks.v1 (M5.2).
 // Reconciliation arrives in M6.
 package main
 
@@ -110,6 +111,11 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		{Name: "outbox_purge", Interval: 10 * time.Minute, Run: relay.Purge},
 		{Name: "router", Interval: 200 * time.Millisecond, Run: service.NewRouter(store, routes, time.Now).Run},
 	}
+	coreAcks, err := kafka.NewConsumer(cfg.KafkaBrokers, cfg.CoreAcksGroup, contract.TopicCoreAcks)
+	if err != nil {
+		return err
+	}
+	defer coreAcks.Close()
 	var bankEvents *kafka.Consumer
 	var dispatch *service.Dispatch
 	if len(cfg.BankMiddlewares) > 0 {
@@ -134,7 +140,12 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
+	go func() { // every instance consumes: the group spreads the partitions
+		defer wg.Done()
+		_ = service.NewConsumer(coreAcks, service.HandlerFunc(service.NewCoreAcks(store).Receive), 100*time.Millisecond, 5*time.Second).
+			WithNames("money_out_core_acks_poll", "money_out_core_acks_commit", "transfer.core_ack").Run(ctx)
+	}()
 	go func() {
 		defer wg.Done()
 		routes.Run(ctx, cfg.RoutingReload)

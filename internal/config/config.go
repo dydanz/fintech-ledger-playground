@@ -623,6 +623,7 @@ type MoneyOutConfig struct {
 	RetryBase       time.Duration     // MOM_RETRY_BASE: same-node retry backoff
 	RetryMax        time.Duration     // MOM_RETRY_MAX
 	BankEventsGroup string            // MOM_BANK_EVENTS_GROUP: consumer group on money-out.bank-events.v1
+	CoreAcksGroup   string            // MOM_CORE_ACKS_GROUP: consumer group on money-out.core-acks.v1 (M5.2)
 	Breaker         breaker.Config    // MOM_BREAKER_*: the circuit breakers (M4.3)
 }
 
@@ -656,6 +657,7 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		RoutingFile:     getEnv("MOM_ROUTING_FILE", "config/money-out/routing.yaml"),
 		SigningKID:      getEnv("MOM_SIGNING_KID", "mom-1"),
 		BankEventsGroup: getEnv("MOM_BANK_EVENTS_GROUP", "money-out-middleware-bank-events"),
+		CoreAcksGroup:   getEnv("MOM_CORE_ACKS_GROUP", "money-out-middleware-core-acks"),
 	}
 	if eps, err := parseEndpoints(os.Getenv("MOM_BANK_MIDDLEWARES")); err != nil {
 		errs = append(errs, err)

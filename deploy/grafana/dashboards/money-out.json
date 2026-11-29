@@ -715,6 +715,70 @@
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Results applied by the core: finalized, voided, refused (payout.result_applied)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 96
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason, core_entry) (count_over_time({service=\"payout-adapter\"} | json | event=\"payout.result_applied\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}} {{core_entry}}"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Core acknowledgements recorded and refused (transfer.core_ack); mismatch should be 0",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 96
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason, core_entry) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.core_ack\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}} {{core_entry}}"
+        }
+      ]
     }
   ]
 }

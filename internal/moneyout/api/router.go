@@ -72,6 +72,9 @@ type transferView struct {
 	Beneficiary       contract.Beneficiary `json:"beneficiary"`
 	CoreTransactionID string               `json:"core_transaction_id,omitempty"`
 	CoreAck           string               `json:"core_ack"`
+	CoreAckEntry      string               `json:"core_ack_entry,omitempty"`          // DEBIT_FINAL or VOID, once done
+	CoreAckTxID       string               `json:"core_ack_transaction_id,omitempty"` // that core entry
+	CoreAckedAt       *time.Time           `json:"core_acked_at,omitempty"`
 	CurrentAttempt    int                  `json:"current_attempt"`
 	ReviewReason      string               `json:"review_reason,omitempty"` // why NEEDS_MANUAL_REVIEW
 	Routing           json.RawMessage      `json:"routing,omitempty"`
@@ -116,7 +119,8 @@ func (h *handlers) getTransfer(c *gin.Context) {
 	view := transferView{TransferID: t.ID, State: string(t.State), Version: t.Version,
 		Amount:      contract.AmountOf(ledger.Money{Amount: t.Amount, Currency: t.Currency}),
 		Beneficiary: contract.Beneficiary{BankCode: t.BankCode, AccountNo: t.AccountNo}, CoreTransactionID: t.CoreTransactionID,
-		CoreAck: t.CoreAck, CurrentAttempt: t.CurrentAttempt, ReviewReason: t.ReviewReason, Routing: t.Routing, RequestedAt: t.RequestedAt,
+		CoreAck: t.CoreAck, CoreAckEntry: t.CoreAckEntry, CoreAckTxID: t.CoreAckTransactionID, CoreAckedAt: t.CoreAckedAt,
+		CurrentAttempt: t.CurrentAttempt, ReviewReason: t.ReviewReason, Routing: t.Routing, RequestedAt: t.RequestedAt,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	views := make([]attemptView, 0, len(attempts))
 	for _, a := range attempts {

@@ -25,7 +25,7 @@ func TestLoadPayoutDefaults(t *testing.T) {
 	}
 	if cfg.ServiceName != "payout-adapter" || cfg.HTTPAddr != ":8087" || cfg.LedgerURL != "http://ledger-api:8081" ||
 		cfg.LedgerTimeout != 5*time.Second || cfg.ResumeInterval != time.Second || cfg.RetryBase != time.Second ||
-		cfg.RetryMax != 30*time.Second || cfg.OutboxBatch != 500 || len(cfg.Clients) != 1 || cfg.Clients[0].ID != "payments" {
+		cfg.RetryMax != 30*time.Second || cfg.OutboxBatch != 500 || cfg.ResultsGroup != "payout-adapter-results" || len(cfg.Clients) != 1 || cfg.Clients[0].ID != "payments" {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }

@@ -28,6 +28,7 @@ type PayoutConfig struct {
 	ShutdownTimeout time.Duration
 	TrustedProxies  []string
 	KafkaBrokers    []string
+	ResultsGroup    string        // PAYOUT_RESULTS_GROUP: consumer group on money-out.results.v1 (M5.2)
 	OutboxPoll      time.Duration // OUTBOX_POLL_INTERVAL
 	OutboxBatch     int           // OUTBOX_BATCH_SIZE
 	OutboxRetention time.Duration // OUTBOX_RETENTION
@@ -44,6 +45,7 @@ func LoadPayout() (PayoutConfig, error) {
 		LedgerToken:    os.Getenv("PAYOUT_LEDGER_TOKEN"),
 		TrustedProxies: splitList(os.Getenv("TRUSTED_PROXIES")),
 		KafkaBrokers:   splitList(getEnv("KAFKA_BROKERS", "localhost:9094")),
+		ResultsGroup:   getEnv("PAYOUT_RESULTS_GROUP", "payout-adapter-results"),
 	}
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("PAYOUT_DATABASE_URL is required"))
