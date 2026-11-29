@@ -34,6 +34,12 @@ type Deps struct {
 	Clients        []config.MoneyOutClient // MOM_CLIENTS: required, every ops route needs one
 	Breakers       BreakerLister           // nil: no breakers yet, all CLOSED
 	Pairs          func() [][2]string      // every (bank_middleware, rail) the routing knows
+	Recon          ReconReader             // nil: no reconciliation route
+}
+
+// ReconReader reads a business date's reconciliation (repository.Store).
+type ReconReader interface {
+	LatestReconRun(ctx context.Context, date time.Time) (repository.ReconRun, []repository.ReconException, error)
 }
 
 // BreakerLister reads the circuit breakers (service.Breakers).
@@ -49,14 +55,18 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &handlers{transfers: d.Transfers, breakers: d.Breakers, pairs: d.Pairs}
+	h := &handlers{transfers: d.Transfers, breakers: d.Breakers, pairs: d.Pairs, recon: d.Recon}
 	ops := r.Group("/", requireClient(d.Clients))
 	ops.GET("/transfers/:transfer_id", h.getTransfer)
 	ops.GET("/bank-middlewares/health", h.health)
+	if d.Recon != nil {
+		ops.GET("/reconciliation/:date", h.reconciliation)
+	}
 	return r, nil
 }
 
 type handlers struct {
+	recon     ReconReader
 	transfers TransferReader
 	breakers  BreakerLister
 	pairs     func() [][2]string
@@ -188,4 +198,55 @@ func (h *handlers) health(c *gin.Context) {
 		add([2]string{r.BankMiddleware, r.Rail})
 	}
 	c.JSON(http.StatusOK, gin.H{"bank_middlewares": out})
+}
+
+type reconRunView struct {
+	RunID        int64           `json:"run_id"`
+	BusinessDate string          `json:"business_date"`
+	Trigger      string          `json:"trigger"`
+	Status       string          `json:"status"`
+	Error        string          `json:"error,omitempty"`
+	StartedAt    time.Time       `json:"started_at"`
+	FinishedAt   *time.Time      `json:"finished_at,omitempty"`
+	Report       json.RawMessage `json:"report,omitempty"` // service.ReconReport
+}
+
+type reconExceptionView struct {
+	RunID          int64     `json:"run_id"`
+	Check          int       `json:"check"`
+	Type           string    `json:"type"`
+	TransferID     string    `json:"transfer_id"`
+	MOMValue       string    `json:"mom_value"`
+	ExternalValue  string    `json:"external_value"`
+	BankMiddleware string    `json:"bank_middleware,omitempty"`
+	Rail           string    `json:"rail,omitempty"`
+	AttemptNo      int       `json:"attempt_no,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// GET /reconciliation/:date (YYYY-MM-DD, a WIB business day): the date's
+// latest run and every exception raised for it (P§3.7).
+func (h *handlers) reconciliation(c *gin.Context) {
+	d, err := time.Parse(time.DateOnly, c.Param("date"))
+	if err != nil {
+		coreapi.AbortError(c, http.StatusBadRequest, "invalid_input", "date must be YYYY-MM-DD")
+		return
+	}
+	run, exs, err := h.recon.LatestReconRun(c.Request.Context(), d)
+	if errors.Is(err, repository.ErrReconNotFound) {
+		coreapi.AbortError(c, http.StatusNotFound, "recon_not_found", "no reconciliation run for that date")
+		return
+	}
+	if err != nil {
+		_ = c.Error(err)
+		coreapi.AbortError(c, http.StatusServiceUnavailable, "unavailable", "money-out-middleware temporarily unavailable")
+		return
+	}
+	views := make([]reconExceptionView, 0, len(exs))
+	for _, e := range exs {
+		views = append(views, reconExceptionView{RunID: e.RunID, Check: e.Check, Type: e.Type, TransferID: e.TransferID, MOMValue: e.MOMValue,
+			ExternalValue: e.ExternalValue, BankMiddleware: e.BankMiddleware, Rail: e.Rail, AttemptNo: e.AttemptNo, CreatedAt: e.CreatedAt})
+	}
+	c.JSON(http.StatusOK, gin.H{"run": reconRunView{RunID: run.ID, BusinessDate: run.BusinessDate.Format(time.DateOnly), Trigger: run.Trigger,
+		Status: run.Status, Error: run.Error, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Report: run.Totals}, "exceptions": views})
 }

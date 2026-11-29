@@ -295,3 +295,36 @@ groups:
             transfer, a DEBIT_FINAL for a failed one) or for a transfer with no result (not_terminal), and kept core_ack
             pending. Compare GET /transfers/{id} on MOM with GET /internal/v1/payouts/{id} and the core's transactions
             with reference = transfer_id before resolving it (RUNBOOK).
+
+      - uid: money-out-recon-mismatch
+        title: Money-out reconciliation found a mismatch
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service="money-out-middleware", level="error"} | json | event="transfer.recon"
+                | reason=~"bank_status_mismatch|core_ack_missing|core_entry_missing|core_entry_mismatch|command_missing|journal_mismatch" [1h]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: {severity: page, service: money-out-middleware}
+        annotations:
+          summary: '{{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}Some{{ end }} reconciliation exception(s): MOM, the banks, the core or the journal disagree.'
+          description: >-
+            The daily reconciliation (P§3.7) found a transfer where MOM's record and a bank's status, the core's entry, the
+            commands topic or MOM's own journal disagree. Nothing was corrected: a transfer that wasn't final is parked in
+            NEEDS_MANUAL_REVIEW (review_reason recon), a terminal one is unchanged. Read GET /reconciliation/{date} and
+            resolve each exception (RUNBOOK: reading a reconciliation report).

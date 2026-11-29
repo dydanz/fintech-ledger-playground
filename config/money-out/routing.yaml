@@ -14,6 +14,8 @@ currency: IDR
 rail_order: [INTRABANK, BIFAST, RTOL, SKNBI, RTGS]
 
 # In preference order within a rail. rails = what each adapter implements.
+# inquiry_lookback_days (default 31, (A): no contract states a limit) bounds
+# reconciliation's status inquiries (P§3.7); same_node_retries defaults to 2.
 bank_middlewares:
   - name: bank-middleware-a
     rails: [BIFAST, RTOL]          # (A): S:A shows only channel BIFAST

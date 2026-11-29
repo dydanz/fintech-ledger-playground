@@ -401,8 +401,11 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 				"current_attempt", t.CurrentAttempt, "bank_middleware", a.BankMiddleware, "status", string(res.Status), "state", string(state), "parked", parked)
 		}}, nil
 	}
-	if t.State == transfer.NeedsManualReview && (t.ReviewReason == "late_event" || !terminal(res.Status)) {
-		return nil, nil, nil // a possible double payment waits for ops; a parked transfer moves only on a final answer (Q4)
+	if t.State == transfer.NeedsManualReview && (t.ReviewReason == "late_event" || t.ReviewReason == "recon" || !terminal(res.Status)) {
+		// A possible double payment, or a reconciliation mismatch, waits for
+		// ops; a transfer parked at the inquiry deadline moves only on a
+		// final answer (Q4).
+		return nil, nil, nil
 	}
 	if rep.src == fromDispatch && a.Status != "DISPATCHING" && !terminal(res.Status) {
 		return nil, nil, nil // a bank event got here first; the synchronous answer is older
