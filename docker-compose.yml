@@ -72,7 +72,7 @@ services:
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
       # client_id:sha256(token):ops;...  The default holds the dev tokens from .env.example.
-      LEDGER_CLIENTS: ${LEDGER_CLIENTS:-onboarding:a8c31043ceb39b82f03c6095246e32adf5212405f8120dfba3a0da352ba9b933:account_open,read;payments:8d1ae9dffc3b7a38a480abbc728a279204e08ea8d60189b01cbee0fef1732bfa:credit,debit,read;ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21:account_open,credit,debit,void,freeze,unfreeze,read;fraud-engine:3bdbcf9e9cfbca308c91ab7b78bc6a1738f5ab8c13241d00ecb6371a0d10630d:freeze;console:ff15c6028c0197f8656b2745adece2ee0d037a6695303abaf56af4b89f64d57e:read}
+      LEDGER_CLIENTS: ${LEDGER_CLIENTS:-onboarding:a8c31043ceb39b82f03c6095246e32adf5212405f8120dfba3a0da352ba9b933:account_open,read;payments:8d1ae9dffc3b7a38a480abbc728a279204e08ea8d60189b01cbee0fef1732bfa:credit,debit,read;ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21:account_open,credit,debit,void,freeze,unfreeze,read;fraud-engine:3bdbcf9e9cfbca308c91ab7b78bc6a1738f5ab8c13241d00ecb6371a0d10630d:freeze;console:ff15c6028c0197f8656b2745adece2ee0d037a6695303abaf56af4b89f64d57e:read;payout:e9c5e87e27de02ddad9ed26c7511da04dd27580262d13c49cd46fa453511639c:debit,void,read}
       LEDGER_OVERDRAFT_CLIENTS: ${LEDGER_OVERDRAFT_CLIENTS:-ops}
       LEDGER_UNFREEZE_CLIENTS: ${LEDGER_UNFREEZE_CLIENTS:-ops}
       LEDGER_CURRENCIES: ${LEDGER_CURRENCIES:-IDR}
@@ -527,6 +527,60 @@ services:
         condition: service_completed_successfully
       money-out-keys-init:
         condition: service_completed_successfully
+    labels:
+      logging: alloy
+    logging: *logging
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  # payout-adapter's schema in the core database (migrations/payout: the
+  # payout_clearing SYSTEM ledger and schema payout), after the core's own
+  # migrations, with its own version table so the core's stays untouched.
+  migrate-payout:
+    image: migrate/migrate:v4.20.1
+    profiles: [money-out]
+    entrypoint: ["migrate", "-path", "/migrations", "-database", "postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable&x-migrations-table=payout_schema_migrations"]
+    command: ["up"]
+    volumes:
+      - ./migrations/payout:/migrations:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    labels:
+      logging: alloy
+    logging: *logging
+    restart: "no"
+
+  # The core's outbound port (TRD §2.1): debits through ledger-api as client
+  # payout, then sends do_transfer to money-out.commands.v1 via its outbox.
+  payout-adapter:
+    build:
+      context: .
+      args:
+        CMD: payout-adapter
+    image: payout-adapter:local
+    profiles: [money-out]
+    environment:
+      SERVICE_NAME: payout-adapter
+      PAYOUT_HTTP_ADDR: ":8087"
+      PAYOUT_DATABASE_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable
+      PAYOUT_CLIENTS: ${PAYOUT_CLIENTS:-payments:8d1ae9dffc3b7a38a480abbc728a279204e08ea8d60189b01cbee0fef1732bfa}
+      PAYOUT_LEDGER_URL: http://ledger-api:8081
+      PAYOUT_LEDGER_TOKEN: ${PAYOUT_LEDGER_TOKEN:-dev-payout-token}
+      KAFKA_BROKERS: kafka:9092
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      # Internal API: never expose beyond the host, like ledger-api's.
+      - "127.0.0.1:8087:8087"
+    depends_on:
+      migrate-payout:
+        condition: service_completed_successfully
+      money-out-kafka-init:
+        condition: service_completed_successfully
+      ledger-api:
+        condition: service_started
     labels:
       logging: alloy
     logging: *logging

@@ -30,7 +30,7 @@ func New(t testing.TB) *pgxpool.Pool {
 	return newDB(t, "migrations")
 }
 
-func newDB(t testing.TB, dir string) *pgxpool.Pool {
+func newDB(t testing.TB, dirs ...string) *pgxpool.Pool {
 	t.Helper()
 	adminURL := os.Getenv(EnvURL)
 	if adminURL == "" {
@@ -69,8 +69,10 @@ func newDB(t testing.TB, dir string) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close) // runs before the DROP above (cleanups are LIFO)
 
-	if err := migrate(ctx, pool, dir); err != nil {
-		t.Fatalf("pgtest: %v", err)
+	for _, dir := range dirs {
+		if err := migrate(ctx, pool, dir); err != nil {
+			t.Fatalf("pgtest: %v", err)
+		}
 	}
 	return pool
 }
@@ -81,6 +83,14 @@ func newDB(t testing.TB, dir string) *pgxpool.Pool {
 func NewFrom(t testing.TB, dir string) *pgxpool.Pool {
 	t.Helper()
 	return newDB(t, dir)
+}
+
+// NewWith is New with the up migrations of several folders applied in the
+// order given, each in filename order (e.g. "migrations", "migrations/payout"
+// for payout-adapter's schema in the core database).
+func NewWith(t testing.TB, dirs ...string) *pgxpool.Pool {
+	t.Helper()
+	return newDB(t, dirs...)
 }
 
 // ExecMigration runs one file from migrations/ (e.g. "002_ledger.down.sql")
