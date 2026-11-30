@@ -4,8 +4,10 @@
 // SETTLED, writes one do_transfer command to its outbox in the same
 // transaction; a leader job relays it to money-out.commands.v1, and another
 // retries debits that weren't decided. It runs on the core database (schema
-// payout, migrations/payout) and changes no core code. Applying results
-// arrives in M5.2.
+// payout, migrations/payout) and changes no core code. It consumes MOM's
+// results from money-out.results.v1 (M5.2): SUCCEEDED finalizes with no core
+// entry, FAILED voids the debit, and each is acknowledged on
+// money-out.core-acks.v1 through the same outbox.
 package main
 
 import (
@@ -27,6 +29,7 @@ import (
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/moneyout/contract"
 	morepo "fintech-ledger-playground/internal/moneyout/repository"
+	moservice "fintech-ledger-playground/internal/moneyout/service"
 	"fintech-ledger-playground/internal/outbox"
 	"fintech-ledger-playground/internal/payout"
 	"fintech-ledger-playground/internal/startup"
@@ -84,16 +87,32 @@ func run(cfg config.PayoutConfig, log *slog.Logger) error {
 		return err
 	}
 
+	results, err := kafka.NewConsumer(cfg.KafkaBrokers, cfg.ResultsGroup, contract.TopicResults)
+	if err != nil {
+		return err
+	}
+	defer results.Close()
+	if err := startup.Retry(ctx, log, "kafka", results.Ping); err != nil {
+		return fmt.Errorf("connect kafka: %w", err)
+	}
+
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
+	go func() { // every instance consumes: the group spreads the partitions
+		defer wg.Done()
+		_ = moservice.NewConsumer(results, moservice.HandlerFunc(svc.ApplyResult), 100*time.Millisecond, 5*time.Second).
+			WithNames("payout_results_poll", "payout_results_commit", "payout.result_applied").Run(ctx)
+	}()
 	go func() {
 		defer wg.Done()
-		worker.NewRunner(db, payout.Jobs(relay.Run, relay.Purge, svc.Resume, cfg.OutboxPoll, cfg.ResumeInterval)...).Run(ctx)
+		worker.NewRunner(db, payout.Jobs(relay.Run, relay.Purge, svc.Resume, svc.ResumeReleases, cfg.OutboxPoll, cfg.ResumeInterval)...).Run(ctx)
 	}()
 
 	gin.SetMode(gin.ReleaseMode)
 	router, err := payout.NewRouter(payout.Deps{Logger: log, Service: svc, Clients: cfg.Clients, TrustedProxies: cfg.TrustedProxies,
-		Ready: func(ctx context.Context) error { return errors.Join(store.Ping(ctx), producer.Ping(ctx)) }})
+		Ready: func(ctx context.Context) error {
+			return errors.Join(store.Ping(ctx), producer.Ping(ctx), results.Ping(ctx))
+		}})
 	if err != nil {
 		return fmt.Errorf("router: %w", err)
 	}

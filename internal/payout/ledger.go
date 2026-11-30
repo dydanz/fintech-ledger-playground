@@ -30,9 +30,17 @@ type Answer struct {
 	TransactionStatus string // transaction.status on 201 / 202
 }
 
+// VoidCall voids a payout's debit.
+type VoidCall struct {
+	DebitTransactionID string
+	TransferID         string
+	TraceID            string
+}
+
 // Ledger is ledger-api's internal API, as client payout.
 type Ledger interface {
 	Debit(ctx context.Context, c DebitCall) (Answer, error)
+	Void(ctx context.Context, c VoidCall) (Answer, error)
 }
 
 // HTTPLedger calls ledger-api with the payout client's token.
@@ -59,6 +67,21 @@ func (l *HTTPLedger) Debit(ctx context.Context, c DebitCall) (Answer, error) {
 		return Answer{}, err
 	}
 	return l.post(ctx, "/internal/v1/accounts/"+c.AccountID+"/debits", DebitKey(c.TransferID), c.TraceID, body)
+}
+
+// ReleaseKey is the void's Idempotency-Key (T§2.3): a redelivered FAILED
+// result replays the void instead of making another.
+func ReleaseKey(transferID string) string { return "payout-release:" + transferID }
+
+// Void voids the payout's debit, which gives the account its money back
+// (H1). The reason, stored as the void's reference, is the transfer_id, so
+// both of the transfer's core entries carry it.
+func (l *HTTPLedger) Void(ctx context.Context, c VoidCall) (Answer, error) {
+	body, err := json.Marshal(map[string]string{"reason": c.TransferID})
+	if err != nil {
+		return Answer{}, err
+	}
+	return l.post(ctx, "/internal/v1/transactions/"+c.DebitTransactionID+"/void", ReleaseKey(c.TransferID), c.TraceID, body)
 }
 
 func (l *HTTPLedger) post(ctx context.Context, path, key, traceID string, body []byte) (Answer, error) {
