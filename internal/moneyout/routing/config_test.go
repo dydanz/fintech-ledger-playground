@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/moneyout/routing"
@@ -207,6 +208,25 @@ func TestSameNodeRetries(t *testing.T) {
 		if _, err := routing.Parse([]byte(strings.Replace(sample, `{name: bmw-c, rails: [BIFAST]}`,
 			`{name: bmw-c, rails: [BIFAST], same_node_retries: `+bad+`}`, 1))); err == nil {
 			t.Fatalf("same_node_retries %s accepted", bad)
+		}
+	}
+}
+
+func TestInquiryLookback(t *testing.T) {
+	c := chain(t, strings.Replace(sample, `{name: bmw-c, rails: [BIFAST]}`, `{name: bmw-c, rails: [BIFAST], inquiry_lookback_days: 7}`, 1))
+	if got := c.Config().InquiryLookback("bmw-c"); got != 7*24*time.Hour {
+		t.Fatalf("bmw-c = %v", got)
+	}
+	if got := c.Config().InquiryLookback("bmw-a"); got != 31*24*time.Hour {
+		t.Fatalf("default = %v, want 31 days", got)
+	}
+	if got := c.Config().InquiryLookback("nobody"); got != 0 {
+		t.Fatalf("unknown = %v", got)
+	}
+	for _, bad := range []string{"0", "-1", "367"} {
+		if _, err := routing.Parse([]byte(strings.Replace(sample, `{name: bmw-c, rails: [BIFAST]}`,
+			`{name: bmw-c, rails: [BIFAST], inquiry_lookback_days: `+bad+`}`, 1))); err == nil {
+			t.Fatalf("inquiry_lookback_days %s accepted", bad)
 		}
 	}
 }

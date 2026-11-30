@@ -40,9 +40,30 @@ type BankMiddleware struct {
 	// SameNodeRetries is how often a request that provably never reached
 	// the bank is retried on this middleware before failing over (P§3.3).
 	SameNodeRetries *int `yaml:"same_node_retries"` // default 2
+	// InquiryLookbackDays is how far back the bank answers a status inquiry
+	// (P§3.7): reconciliation doesn't ask about older attempts.
+	InquiryLookbackDays *int `yaml:"inquiry_lookback_days"` // default 31
 }
 
-const defaultSameNodeRetries = 2
+const (
+	defaultSameNodeRetries = 2
+	defaultLookbackDays    = 31
+)
+
+// InquiryLookback is how far back name's bank answers status inquiries; 0
+// for a name not configured.
+func (c *Config) InquiryLookback(name string) time.Duration {
+	for _, b := range c.BankMiddlewares {
+		if b.Name == name {
+			days := defaultLookbackDays
+			if b.InquiryLookbackDays != nil {
+				days = *b.InquiryLookbackDays
+			}
+			return time.Duration(days) * 24 * time.Hour
+		}
+	}
+	return 0
+}
 
 // SameNodeRetries is name's same-node retry limit; 0 for a name not
 // configured.
@@ -182,6 +203,8 @@ func (c *Config) validate() error {
 			bad("%s: INTRABANK needs a home_bank", b.Name)
 		case b.SameNodeRetries != nil && (*b.SameNodeRetries < 0 || *b.SameNodeRetries > 10):
 			bad("%s: same_node_retries must be 0-10", b.Name)
+		case b.InquiryLookbackDays != nil && (*b.InquiryLookbackDays < 1 || *b.InquiryLookbackDays > 366):
+			bad("%s: inquiry_lookback_days must be 1-366", b.Name)
 		}
 		names[b.Name] = true
 		for _, r := range b.Rails {

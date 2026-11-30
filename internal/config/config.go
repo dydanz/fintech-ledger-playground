@@ -624,7 +624,16 @@ type MoneyOutConfig struct {
 	RetryMax        time.Duration     // MOM_RETRY_MAX
 	BankEventsGroup string            // MOM_BANK_EVENTS_GROUP: consumer group on money-out.bank-events.v1
 	CoreAcksGroup   string            // MOM_CORE_ACKS_GROUP: consumer group on money-out.core-acks.v1 (M5.2)
-	Breaker         breaker.Config    // MOM_BREAKER_*: the circuit breakers (M4.3)
+
+	// Reconciliation (M6.1, TRD §8).
+	ReconAt            time.Duration  // MOM_RECON_AT (HH:MM, WIB): when the daily run of D−1 starts
+	ReconStaleAfter    time.Duration  // MOM_RECON_STALE_AFTER: check 4
+	ReconAckAfter      time.Duration  // MOM_RECON_ACK_AFTER: a terminal transfer's ack is due by then
+	ReconJournalSettle time.Duration  // MOM_RECON_JOURNAL_SETTLE: a row changed more recently isn't compared with the journal
+	LedgerURL          string         // MOM_LEDGER_URL: ledger-api, for check 2 ("" skips the core comparison)
+	LedgerToken        string         // MOM_LEDGER_TOKEN or MOM_LEDGER_TOKEN_FILE: client money-out (read)
+	LedgerTimeout      time.Duration  // MOM_LEDGER_TIMEOUT
+	Breaker            breaker.Config // MOM_BREAKER_*: the circuit breakers (M4.3)
 }
 
 // parseEndpoints reads "name=url,name=url".
@@ -748,5 +757,50 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 	if cfg.RetryMax < cfg.RetryBase {
 		errs = append(errs, errors.New("MOM_RETRY_MAX must be at least MOM_RETRY_BASE"))
 	}
+	errs = append(errs, loadRecon(&cfg)...)
 	return cfg, errors.Join(errs...)
+}
+
+func loadRecon(cfg *MoneyOutConfig) []error {
+	var errs []error
+	at := getEnv("MOM_RECON_AT", "01:00")
+	if t, err := time.Parse("15:04", at); err != nil {
+		errs = append(errs, fmt.Errorf("MOM_RECON_AT must be HH:MM (WIB), not %q", at))
+	} else {
+		cfg.ReconAt = time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
+	}
+	for _, d := range []struct {
+		dst *time.Duration
+		key string
+		def time.Duration
+	}{
+		{&cfg.ReconStaleAfter, "MOM_RECON_STALE_AFTER", 24 * time.Hour},
+		{&cfg.ReconAckAfter, "MOM_RECON_ACK_AFTER", 15 * time.Minute},
+		{&cfg.ReconJournalSettle, "MOM_RECON_JOURNAL_SETTLE", time.Minute},
+		{&cfg.LedgerTimeout, "MOM_LEDGER_TIMEOUT", 5 * time.Second},
+	} {
+		var err error
+		if *d.dst, err = getDuration(d.key, d.def); err != nil {
+			errs = append(errs, err)
+		} else if *d.dst <= 0 {
+			errs = append(errs, fmt.Errorf("%s must be positive", d.key))
+		}
+	}
+	cfg.LedgerURL = strings.TrimRight(os.Getenv("MOM_LEDGER_URL"), "/")
+	cfg.LedgerToken = os.Getenv("MOM_LEDGER_TOKEN")
+	if f := os.Getenv("MOM_LEDGER_TOKEN_FILE"); cfg.LedgerToken == "" && f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("MOM_LEDGER_TOKEN_FILE: %w", err))
+		}
+		cfg.LedgerToken = strings.TrimSpace(string(b))
+	}
+	if cfg.LedgerURL != "" {
+		if u, err := url.Parse(cfg.LedgerURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("MOM_LEDGER_URL must be an http(s) URL"))
+		} else if cfg.LedgerToken == "" {
+			errs = append(errs, errors.New("MOM_LEDGER_TOKEN or MOM_LEDGER_TOKEN_FILE is required with MOM_LEDGER_URL"))
+		}
+	}
+	return errs
 }

@@ -779,6 +779,38 @@
           "legendFormat": "{{outcome}} {{reason}} {{core_entry}}"
         }
       ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Reconciliation exceptions by type, and runs (transfer.recon)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 104
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.recon\" [1h]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ]
     }
   ]
 }

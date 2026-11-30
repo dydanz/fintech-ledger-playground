@@ -8,13 +8,16 @@
 // dispatches signed attempts to the bank middlewares, retries, fails over,
 // inquires open attempts and applies their bank events (M4.2), with a
 // circuit breaker per bank middleware and rail (M4.3). It records the core's
-// acknowledgement of each result from money-out.core-acks.v1 (M5.2).
-// Reconciliation arrives in M6.
+// acknowledgement of each result from money-out.core-acks.v1 (M5.2). The
+// leader job recon reconciles each business day at MOM_RECON_AT (WIB); run
+// `money-out-middleware recon --date YYYY-MM-DD` to reconcile any date (M6.1).
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -32,6 +35,7 @@ import (
 	moapi "fintech-ledger-playground/internal/moneyout/api"
 	"fintech-ledger-playground/internal/moneyout/bmwclient"
 	"fintech-ledger-playground/internal/moneyout/contract"
+	"fintech-ledger-playground/internal/moneyout/recon"
 	"fintech-ledger-playground/internal/moneyout/repository"
 	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/moneyout/service"
@@ -52,6 +56,9 @@ func main() {
 	if err != nil {
 		log.Error("invalid configuration", "event", "app.lifecycle", "outcome", "failure", "reason", "config_invalid", "error", err)
 		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "recon" {
+		os.Exit(reconCLI(cfg, log, os.Args[2:]))
 	}
 	if err := run(cfg, log); err != nil {
 		log.Error("money-out-middleware exited with error", "event", "app.lifecycle", "outcome", "failure", "reason", "startup_failed", "error", err)
@@ -118,12 +125,14 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	defer coreAcks.Close()
 	var bankEvents *kafka.Consumer
 	var dispatch *service.Dispatch
+	var bmwInquirer service.BankInquirer
 	if len(cfg.BankMiddlewares) > 0 {
 		key, err := signing.ParsePrivateKey(cfg.SigningKey)
 		if err != nil {
 			return fmt.Errorf("MOM_SIGNING_KEY: %w", err)
 		}
 		client := bmwclient.New(signing.NewSigner(cfg.SigningKID, key), cfg.BankMiddlewares, &http.Client{Timeout: cfg.BMWTimeout})
+		bmwInquirer = client
 		dispatch = service.NewDispatch(store, routes, client, service.DispatchConfig{InquiryInterval: cfg.InquiryInterval,
 			InquiryFor: cfg.InquiryFor, StaleDispatch: cfg.StaleDispatch, RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax}).
 			WithBreakers(breakers)
@@ -138,6 +147,13 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		log.WarnContext(ctx, "MOM_BANK_MIDDLEWARES is empty: transfers are routed but not dispatched", "event", "app.lifecycle",
 			"outcome", "success", "dispatch", false)
 	}
+
+	var inquirer service.BankInquirer
+	if dispatch != nil {
+		inquirer = bmwInquirer
+	}
+	rec := newReconciler(cfg, store, routes, inquirer)
+	jobs = append(jobs, worker.Job{Name: "recon", Interval: time.Minute, Run: rec.RunDue})
 
 	var wg sync.WaitGroup
 	wg.Add(5)
@@ -184,7 +200,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		return out
 	}
 	router, err := moapi.NewRouter(moapi.Deps{Logger: log, Transfers: store, TrustedProxies: cfg.TrustedProxies, Clients: cfg.Clients,
-		Breakers: breakers, Pairs: pairs,
+		Breakers: breakers, Pairs: pairs, Recon: store,
 		Ready: func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
 	if err != nil {
 		return err
@@ -195,4 +211,70 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	stop()
 	wg.Wait() // finish the current command; an uncommitted batch is redelivered
 	return err
+}
+
+// newReconciler builds the daily reconciliation: check 1 with the bank
+// middlewares when dispatch is on, check 2's core comparison when
+// MOM_LEDGER_URL is set, and the Kafka checks always.
+func newReconciler(cfg config.MoneyOutConfig, store *repository.Store, routes *routing.Watcher, banks service.BankInquirer) *service.Reconciler {
+	rec := service.NewReconciler(store, service.ReconConfig{At: cfg.ReconAt, StaleAfter: cfg.ReconStaleAfter, AckAfter: cfg.ReconAckAfter,
+		JournalSettle: cfg.ReconJournalSettle}).WithTopics(recon.NewKafkaTopics(cfg.KafkaBrokers))
+	if banks != nil {
+		rec.WithBanks(banks, func(bmw string) time.Duration { return routes.Chain().Config().InquiryLookback(bmw) })
+	}
+	if cfg.LedgerURL != "" {
+		rec.WithCore(recon.NewHTTPCore(cfg.LedgerURL, cfg.LedgerToken, cfg.LedgerTimeout))
+	}
+	return rec
+}
+
+// reconCLI is `money-out-middleware recon --date YYYY-MM-DD`: one run of a
+// business date, its report printed as JSON. Exit 0 when the run finished
+// (with or without exceptions), 1 when it couldn't, 2 for bad arguments.
+func reconCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
+	fs := flag.NewFlagSet("recon", flag.ContinueOnError)
+	date := fs.String("date", "", "business date to reconcile, YYYY-MM-DD (WIB); default yesterday")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	d := time.Now().In(service.WIB).AddDate(0, 0, -1)
+	if *date != "" {
+		var err error
+		if d, err = time.ParseInLocation(time.DateOnly, *date, service.WIB); err != nil {
+			fmt.Fprintln(os.Stderr, "recon: --date must be YYYY-MM-DD")
+			return 2
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx = logger.WithContext(ctx, log)
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 4)
+	if err != nil {
+		log.ErrorContext(ctx, "reconciliation failed", "event", "transfer.recon", "outcome", "failure", "reason", "pg_error", "error", err)
+		return 1
+	}
+	defer db.Close()
+	store := repository.NewStore(db)
+	routes, err := routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{})
+	if err != nil {
+		log.ErrorContext(ctx, "reconciliation failed", "event", "app.lifecycle", "outcome", "failure", "reason", "startup_failed", "error", err)
+		return 1
+	}
+	var banks service.BankInquirer
+	if len(cfg.BankMiddlewares) > 0 {
+		key, err := signing.ParsePrivateKey(cfg.SigningKey)
+		if err != nil {
+			log.ErrorContext(ctx, "reconciliation failed", "event", "app.lifecycle", "outcome", "failure", "reason", "config_invalid",
+				"error", fmt.Errorf("MOM_SIGNING_KEY: %w", err))
+			return 1
+		}
+		banks = bmwclient.New(signing.NewSigner(cfg.SigningKID, key), cfg.BankMiddlewares, &http.Client{Timeout: cfg.BMWTimeout})
+	}
+	rep, err := newReconciler(cfg, store, routes, banks).Run(ctx, d, "cli")
+	if err != nil {
+		return 1 // logged by the run
+	}
+	out, _ := json.MarshalIndent(rep, "", "  ")
+	fmt.Println(string(out))
+	return 0
 }

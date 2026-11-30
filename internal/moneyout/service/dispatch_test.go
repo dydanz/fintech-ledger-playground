@@ -59,6 +59,7 @@ type scripted struct {
 	mu         sync.Mutex
 	answers    []contract.BankResult
 	inquiry    contract.BankResult
+	inquiryFor map[string]contract.BankResult // by transfer_id, before inquiry
 	delay      time.Duration
 	onTransfer func(contract.TransferRequest) // runs before answering
 	transfers  []contract.TransferRequest
@@ -81,10 +82,13 @@ func (s *scripted) Transfer(ctx context.Context, req contract.TransferRequest) c
 	return res
 }
 
-func (s *scripted) InquireStatus(context.Context, string, string) contract.BankResult {
+func (s *scripted) InquireStatus(_ context.Context, transferID, _ string) contract.BankResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inquiries++
+	if r, ok := s.inquiryFor[transferID]; ok {
+		return r
+	}
 	return s.inquiry
 }
 
@@ -102,6 +106,7 @@ type denv struct {
 	router   *service.Router
 	dispatch *service.Dispatch
 	breakers *service.Breakers
+	client   *bmwclient.Client // signed calls to the bank middlewares (reconciliation's inquiries too)
 }
 
 type dopts struct {
@@ -158,6 +163,7 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 		t.Fatal(err)
 	}
 	client := bmwclient.New(signing.NewSigner("mom-1", priv), e.urls, &http.Client{Timeout: o.timeout})
+	e.client = client
 	e.router = service.NewRouter(e.store, staticRoutes{c}, time.Now)
 	e.dispatch = service.NewDispatch(e.store, staticRoutes{c}, client, service.DispatchConfig{
 		InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
