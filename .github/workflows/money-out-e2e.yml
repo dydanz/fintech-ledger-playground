@@ -1,0 +1,59 @@
+# money-out's end-to-end suite (P§5's 16 scenarios, P§8: "all section 5
+# scenarios pass in CI"): `make test-money-out-e2e` builds the whole
+# money-out stack in its own compose project, runs e2e/moneyout, and tears it
+# down.
+# `make vet test` (no database) runs first. The integration suite
+# (make test-integration) is not part of this job.
+name: money-out e2e
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: money-out-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Runner resources
+        run: nproc; free -h; df -h /
+      - name: Vet and unit tests
+        timeout-minutes: 10
+        run: make vet test
+      # One at a time, so they share one Go build cache and don't all compile
+      # at once on a small runner.
+      - name: Build the images
+        timeout-minutes: 15
+        run: |
+          export COMPOSE_PROJECT_NAME=money-out-e2e COMPOSE_FILE=$PWD/docker-compose.yml:$PWD/deploy/e2e/money-out.yml COMPOSE_PROFILES=money-out
+          for s in ledger-api payout-adapter money-out-middleware bank-middleware-a bank-middleware-b bank-middleware-c bank-middleware-d bank-sim-a; do
+            echo "== $s ($(date -u +%T))"
+            docker compose --progress plain build "$s"
+          done
+          free -h; df -h /
+      - name: e2e (P§5's 16 scenarios)
+        timeout-minutes: 15
+        run: E2E_KEEP=1 make test-money-out-e2e   # kept for the logs below
+      - name: Compose logs on failure
+        if: failure()
+        run: |
+          export COMPOSE_PROJECT_NAME=money-out-e2e COMPOSE_FILE=$PWD/docker-compose.yml:$PWD/deploy/e2e/money-out.yml COMPOSE_PROFILES=money-out
+          docker compose logs --no-color --tail=200 || true
+      - name: Tear down
+        if: always()
+        run: |
+          export COMPOSE_PROJECT_NAME=money-out-e2e COMPOSE_FILE=$PWD/docker-compose.yml:$PWD/deploy/e2e/money-out.yml COMPOSE_PROFILES=money-out
+          docker compose down -v --remove-orphans || true
