@@ -269,6 +269,17 @@ func send(t *testing.T, amount, bank string, secs int, states ...string) (string
 	return id, wait(t, id, secs, states...)
 }
 
+// waitConsuming waits until MOM takes commands again after a SIGKILL: the
+// killed consumers never left their groups, so the restarted ones get no
+// partition until Kafka drops them, at the session timeout (45s by default,
+// counted from Kafka's own restart if that came later).
+func waitConsuming(t *testing.T) {
+	t.Helper()
+	start := time.Now()
+	send(t, "1000.00", "022", 90, "SUCCEEDED", "FAILED")
+	t.Logf("MOM consumed a command %s after it was sent", time.Since(start).Round(time.Second))
+}
+
 // events returns the envelopes on topic keyed by id since the suite started.
 func events(t *testing.T, topic, id string) []contract.Envelope {
 	t.Helper()
