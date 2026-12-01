@@ -299,4 +299,4 @@ stateDiagram-v2
 | `SUCCEEDED` | none: the debit was the final debit | unchanged |
 | `FAILED` | `VOID` of the debit (key `payout-release:<transfer_id>`, `reference = transfer_id`) | − amount |
 
-**What `payout_clearing` holds.** Its balance is the money in flight plus everything paid out. The core has no entry that moves paid-out money out of a SYSTEM ledger. So the money still in flight is `payout_clearing` minus the sum of `SUCCEEDED` payouts (an open M5 question). Reconciliation's check 2 matches each terminal transfer with its one core entry.
+**What `payout_clearing` holds.** Its balance is the money in flight plus everything paid out. `SUCCEEDED` makes no entry, so paid-out money stays there. The money still in flight is `payout_clearing` minus the sum of `SUCCEEDED` payouts, apart from manual corrections. This is accepted (T§2.2, Q11). Reconciliation's check 2 matches each terminal transfer with its one core entry.

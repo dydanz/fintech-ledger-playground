@@ -15,7 +15,8 @@ The brief asks the core to reserve the amount before `do_transfer`, finalize it 
 
 ## Consequences
 
-- The amount can't be spent twice while the bank pays. `payout_clearing`'s balance is exactly the money in flight, and the core's reconciler keeps checking the double entry.
+- The amount can't be spent twice while the bank pays, and the core's reconciler keeps checking the double entry.
+- **Corrected 2026-12-01 (Q11):** this ADR first said `payout_clearing`'s balance is exactly the money in flight. Paid-out money stays there, so the balance is the money in flight plus everything paid out. Accepted; TRD §2.2 says why, and when to reconsider a settlement step.
 - P§3.4a #3's "success ↔ hold converted to final debit" has no separate journal entry. Reconciliation check 2 matches each terminal transfer to its debit or void through the acknowledgement instead.
 - **Manual corrections** use new compensating entries:
   - a `VOID` of the debit;

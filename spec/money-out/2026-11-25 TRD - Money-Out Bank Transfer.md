@@ -102,11 +102,17 @@ P§2.1 asks the core to reserve the amount, finalize it on `SUCCEEDED`, and rele
 | H2 | Add real holds to the core | New domain logic, schema and API in the core | `HOLD` | `CAPTURE` | `RELEASE` |
 | H3 | Debit only after success | None | Nothing | `DEBIT` | Nothing |
 
-- **H1 meets the safety goal.** The amount can't be spent twice while in flight, `payout_clearing`'s balance is exactly the money in flight, and the core's reconciler keeps checking the double entry. **It departs from P§3.4a #3 in one place:** `SUCCEEDED` has no journal entry of its own, because the debit already was the final debit. Every other row of the mapping holds (§2.3).
+- **H1 meets the safety goal.** The amount can't be spent twice while in flight, and the core's reconciler keeps checking the double entry. **It departs from P§3.4a #3 in one place:** `SUCCEEDED` has no journal entry of its own, because the debit already was the final debit. Every other row of the mapping holds (§2.3).
 - **H2** gives the exact reserve/finalize/release mapping. But it changes the core, which P§0 #2 forbids and L§1.2 deliberately left out.
 - **H3** lets the balance be spent while the bank is paying, so the core could pay out money it no longer has. It isn't safe.
 
 **Answered 2026-11-25: H1 approved**, with `SUCCEEDED` mapped to "the debit is final, no new entry". The core stays unchanged.
+
+**What `payout_clearing` holds (Q11, decided 2026-12-01).** This section first said "exactly the money in flight". That was wrong: no entry moves the money out on `SUCCEEDED`, so paid-out money stays.
+- **Balance** = money in flight + everything paid out. It returns to 0 only if nothing was ever paid.
+- **In flight** = the balance − the `SUCCEEDED` payouts (`payout.payouts`), apart from manual corrections (§2.3). A correction changes the balance without changing a payout's stage.
+- **Users' balances aren't affected**, and neither are refunds.
+- **Not chosen: a settlement step** that moves paid-out money to a bank ledger on `SUCCEEDED`. No bank contract has a statement to reconcile that ledger against (§8). Without a core change it would take two entries (`CREDIT`, then `DEBIT`) through a technical account. **Reconsider it when** the ledger must show the cash at each bank, finance needs `payout_clearing` at zero at close, or bank statements become available.
 
 ### 2.3 MOM state ↔ core journal mapping (P§3.4a, H1)
 
@@ -435,7 +441,7 @@ Webhooks are accepted only for a live session in this process, matching `bank_se
 8. **S:B's single transfer has no beneficiary bank code.** BCA's corporate transfer is BCA-to-BCA. So B is treated as an intrabank rail to 014, with an RTOL assumption (A).
 9. **Source account per BMW** (`sourceAccountNo`, `SourceAccountNumber`, `source_vault_id`, `funding-acct-no`) is configuration. Values come from the contract examples.
 
-### 12.2 Questions (all answered 2026-11-25: Q1 H1; Q2–Q10 as recommended)
+### 12.2 Questions (Q1–Q10 answered 2026-11-25: Q1 H1, Q2–Q10 as recommended; Q11 answered 2026-12-01)
 
 | # | Question | Answer (the recommendation, accepted) |
 | :--- | :--- | :--- |
@@ -449,11 +455,12 @@ Webhooks are accepted only for a live session in this process, matching `bank_se
 | Q8 | S:C webhook authenticity beyond session matching | Accept session matching for the POC; ask the bank for an HMAC header |
 | Q9 | Who bears S:C's fee? | The aggregator, outside the user's ledger (not in this phase) |
 | Q10 | Where the payout request comes from: a new `POST /internal/v1/payouts` on `payout-adapter` (§2.1)? | Yes |
+| Q11 | Raised in M5: does paid-out money stay in `payout_clearing`, or does a settlement step move it out? | **Answered 2026-12-01: it stays** (§2.2) |
 
 ### 12.3 Suggestions beyond the brief (questions only, not in the plan)
 
 - **S1:** sign `BankStatusReported` events from BMWs too, so a compromised producer can't fake a `SUCCEEDED`.
 - **S2:** a beneficiary name check against the inquiry result (`NAME_MISMATCH`). The command has no name today.
 - **S3:** a daily limit per beneficiary or per source account, as a routing rule.
-- **S4:** an alert on `payout_clearing`'s balance age: money in flight older than X hours.
+- **S4:** an alert on money in flight older than X hours. `payout_clearing`'s balance can't show that by itself, because it includes paid-out money (§2.2); the payouts' ages can.
 - **S5:** mTLS between MOM and the BMWs, in addition to the signatures.
