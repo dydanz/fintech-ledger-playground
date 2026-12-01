@@ -1,0 +1,100 @@
+# The money-out e2e suite's compose override (make test-money-out-e2e,
+# scripts/money-out-e2e.sh). TEST ONLY. It runs as its own project
+# (money-out-e2e) next to anything else: remapped host ports, images tagged
+# :e2e, log label alloy-e2e (no Alloy collects it), short timings, and a
+# second money-out-middleware in its own consumer group, so every command
+# reaches two instances at once (P§5 #12). The breaker opens after 4
+# consecutive failures and its error-rate rule is off (MIN_CALLS 1000):
+# scenarios that fail A on purpose stay out of each other's way, and #15
+# trips it deliberately.
+
+services:
+  postgres: {ports: !override ["127.0.0.1:15432:5432"], labels: !override {logging: alloy-e2e}}
+  kafka:
+    ports: !override ["127.0.0.1:19094:9094"]
+    labels: !override {logging: alloy-e2e}
+    environment:
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://127.0.0.1:19094
+  kafka-init: {labels: !override {logging: alloy-e2e}}
+  redis: {ports: !override ["127.0.0.1:16379:6379"], labels: !override {logging: alloy-e2e}}
+  migrate-baseline: {labels: !override {logging: alloy-e2e}}
+  migrate: {labels: !override {logging: alloy-e2e}}
+  migrate-payout: {labels: !override {logging: alloy-e2e}}
+  ledger-api: {image: ledger-api:e2e, ports: !override ["127.0.0.1:18081:8081"], labels: !override {logging: alloy-e2e}}
+  payout-adapter:
+    image: payout-adapter:e2e
+    ports: !override ["127.0.0.1:18087:8087"]
+    labels: !override {logging: alloy-e2e}
+    environment: {PAYOUT_LEDGER_TIMEOUT: 2s, PAYOUT_RESUME_INTERVAL: 500ms, PAYOUT_RETRY_BASE: 200ms, PAYOUT_RETRY_MAX: 1s}
+  money-out-db-init: {labels: !override {logging: alloy-e2e}}
+  migrate-money-out: {labels: !override {logging: alloy-e2e}}
+  money-out-kafka-init: {labels: !override {logging: alloy-e2e}}
+  money-out-keys-init: {image: bank-simulator:e2e, labels: !override {logging: alloy-e2e}}
+  money-out-middleware: &mom-e2e
+    image: money-out-middleware:e2e
+    ports: !override ["127.0.0.1:18085:8085"]
+    labels: !override {logging: alloy-e2e}
+    volumes: !override ["./deploy/e2e/money-out:/etc/money-out:ro", "moneyoutkeys:/keys:ro"]
+    environment:
+      MOM_ROUTING_RELOAD: 1s
+      MOM_BMW_TIMEOUT: 3s
+      MOM_STALE_DISPATCH: 6s
+      MOM_INQUIRY_INTERVAL: 500ms
+      MOM_INQUIRY_FOR: 10s
+      MOM_RETRY_BASE: 200ms
+      MOM_RETRY_MAX: 1s
+      MOM_BREAKER_FAILURES: 4
+      MOM_BREAKER_MIN_CALLS: 1000
+      MOM_BREAKER_COOLDOWN: 5s
+      MOM_RECON_ACK_AFTER: 5s
+      MOM_RECON_JOURNAL_SETTLE: 2s
+  money-out-middleware-2:
+    <<: *mom-e2e
+    profiles: [money-out]
+    ports: !override []
+    depends_on:
+      money-out-middleware: {condition: service_healthy}
+    environment:
+      SERVICE_NAME: money-out-middleware-2
+      MOM_HTTP_ADDR: ":8085"
+      MOM_DATABASE_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/money_out?sslmode=disable
+      MOM_CLIENTS: ${MOM_CLIENTS:-ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21}
+      MOM_ROUTING_FILE: /etc/money-out/routing.yaml
+      MOM_BANK_MIDDLEWARES: >-
+        bank-middleware-a=http://bank-middleware-a:8086,bank-middleware-b=http://bank-middleware-b:8086,
+        bank-middleware-c=http://bank-middleware-c:8086,bank-middleware-d=http://bank-middleware-d:8086
+      MOM_SIGNING_KEY_FILE: /keys/mom-signing.key
+      MOM_LEDGER_URL: http://ledger-api:8081
+      MOM_LEDGER_TOKEN: ${MOM_LEDGER_TOKEN:-dev-money-out-token}
+      # Its own group on the commands topic: every command reaches both instances (P§5 #12).
+      MOM_CONSUMER_GROUP: money-out-middleware-e2e-second
+      KAFKA_BROKERS: kafka:9092
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MOM_ROUTING_RELOAD: 1s
+      MOM_BMW_TIMEOUT: 3s
+      MOM_STALE_DISPATCH: 6s
+      MOM_INQUIRY_INTERVAL: 500ms
+      MOM_INQUIRY_FOR: 10s
+      MOM_RETRY_BASE: 200ms
+      MOM_RETRY_MAX: 1s
+      MOM_BREAKER_FAILURES: 4
+      MOM_BREAKER_MIN_CALLS: 1000
+      MOM_BREAKER_COOLDOWN: 5s
+      MOM_RECON_ACK_AFTER: 5s
+      MOM_RECON_JOURNAL_SETTLE: 2s
+  bank-sim-a: {image: bank-simulator:e2e, ports: !override ["127.0.0.1:18191:8090"], labels: !override {logging: alloy-e2e}}
+  bank-sim-b: {image: bank-simulator:e2e, ports: !override ["127.0.0.1:18192:8090"], labels: !override {logging: alloy-e2e}}
+  bank-sim-c:
+    image: bank-simulator:e2e
+    ports: !override ["127.0.0.1:18193:8090"]
+    labels: !override {logging: alloy-e2e}
+    environment: {SIM_C_WEBHOOK_DELAY: 100ms, SIM_C_ACK_TTL: 4s, SIM_C_EXEC_TTL: 6s}
+  bank-sim-d: {image: bank-simulator:e2e, ports: !override ["127.0.0.1:18194:8090"], labels: !override {logging: alloy-e2e}}
+  bank-middleware-a: {image: bank-middleware-a:e2e, ports: !override ["127.0.0.1:18181:8086"], labels: !override {logging: alloy-e2e},
+                      environment: {BMW_BANK_TIMEOUT: 2s}}
+  bank-middleware-b: {image: bank-middleware-b:e2e, ports: !override ["127.0.0.1:18182:8086"], labels: !override {logging: alloy-e2e},
+                      environment: {BMW_BANK_TIMEOUT: 2s}}
+  bank-middleware-c: {image: bank-middleware-c:e2e, ports: !override ["127.0.0.1:18183:8086"], labels: !override {logging: alloy-e2e},
+                      environment: {BMW_BANK_TIMEOUT: 2s, BANK_C_POLL_INTERVAL: 300ms}}
+  bank-middleware-d: {image: bank-middleware-d:e2e, ports: !override ["127.0.0.1:18184:8086"], labels: !override {logging: alloy-e2e},
+                      environment: {BMW_BANK_TIMEOUT: 2s, BANK_D_POLL_INTERVAL: 300ms}}

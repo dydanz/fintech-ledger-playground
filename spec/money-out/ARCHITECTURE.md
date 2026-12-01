@@ -1,0 +1,302 @@
+# Money-out architecture
+
+How a payout leaves the core engine, reaches a bank and comes back. This document is for engineers working on these services. It describes what the code does; the reasons are in the TRD (`2026-11-25 TRD - Money-Out Bank Transfer.md`, cited as T§) and the ADRs in `adr/`.
+
+Run everything locally with `make up-money-out`. Run the end-to-end suite (P§5's 16 scenarios) with `make test-money-out-e2e`.
+
+## 1. Layering
+
+```mermaid
+flowchart LR
+    caller([internal caller]) -->|POST /internal/v1/payouts| PA[payout-adapter]
+    PA -->|debit / void, client payout| LA[ledger-api]
+    LA --> CORE[(core database:<br/>ledger.*, payout.*)]
+    PA -->|outbox: money-out.commands.v1| K{{Kafka}}
+    K -->|commands| MOM[money-out-middleware]
+    MOM --> MDB[(money_out database)]
+    MOM -->|signed HTTP| A[bank-middleware-a] & B[bank-middleware-b] & C[bank-middleware-c] & D[bank-middleware-d]
+    A --> SA[(Bank-Stub-A)]
+    B --> SB[(Bank-Stub-B)]
+    C --> SC[(Bank-Stub-C)]
+    D --> SD[(Bank-Stub-D)]
+    C & D -->|money-out.bank-events.v1| K
+    MOM -->|outbox: results, journal| K
+    K -->|results| PA
+    PA -->|outbox: core-acks| K
+    K -->|core-acks| MOM
+```
+
+| Service | What it owns | Never does |
+| :--- | :--- | :--- |
+| **payout-adapter** (`cmd/payout-adapter`, `internal/payout`; `:8087`) | The core's outbound port (T§2.1, H1). A payout is a `DEBIT` into the SYSTEM ledger `payout_clearing`, then one `do_transfer`. It applies results: `SUCCEEDED` makes no entry, `FAILED` voids the debit, and either way it acknowledges. Schema `payout` in the core database. | Touch `ledger.*` directly: it goes through ledger-api like any client. Routing. |
+| **money-out-middleware (MOM)** (`cmd/money-out-middleware`, `internal/moneyout/*`; `:8085`) | The idempotency gate, routing, dispatch, retry, failover, inquiry, circuit breakers, the journal and daily reconciliation. Its own database, `money_out`. | Know any bank's API. Every bank-specific value lives in `config/money-out/routing.yaml`. |
+| **bank-middleware-&lt;bank&gt;** (`cmd/bank-middleware-*`, `internal/bankmw/stub*`; `:8086`) | One bank's API: auth, signatures, its status codes mapped to the canonical model (each README's table). | Decide failover or retries across banks. Keep money state beyond one call (C keeps its sessions in memory). |
+| **bank-simulator** (`cmd/bank-simulator`, `internal/banksim`) | Test-only stand-ins for the four bank contracts, with fault injection. | Run anywhere but locally and in the e2e suite. |
+
+**Contracts between the layers:**
+- **Money:** always a decimal string on the wire (`"2500000.00"`) and an `int64` in minor units inside every service. No float touches money.
+- **Status:** the canonical statuses are `ACCEPTED`, `PROCESSING`, `SUCCEEDED`, `FAILED` and `UNKNOWN`.
+- **Specs:** OpenAPI in `openapi/`, Kafka in `asyncapi.yaml`.
+
+## 2. A transfer's states
+
+```mermaid
+stateDiagram-v2
+    [*] --> RECEIVED: do_transfer (idempotency gate)
+    RECEIVED --> ROUTED: rule chain (candidates)
+    RECEIVED --> NEEDS_MANUAL_REVIEW
+    ROUTED --> DISPATCHING: claim next candidate
+    ROUTED --> FAILED: no candidate (CUTOFF / RAIL_UNAVAILABLE)
+    ROUTED --> NEEDS_MANUAL_REVIEW
+    DISPATCHING --> ACCEPTED
+    DISPATCHING --> PROCESSING
+    DISPATCHING --> SUCCEEDED
+    DISPATCHING --> UNKNOWN: timeout, 5xx
+    DISPATCHING --> ATTEMPT_FAILED
+    ACCEPTED --> PROCESSING
+    ACCEPTED --> SUCCEEDED
+    ACCEPTED --> UNKNOWN
+    ACCEPTED --> ATTEMPT_FAILED
+    PROCESSING --> SUCCEEDED
+    PROCESSING --> UNKNOWN
+    PROCESSING --> ATTEMPT_FAILED
+    UNKNOWN --> PROCESSING: inquiry
+    UNKNOWN --> SUCCEEDED: inquiry
+    UNKNOWN --> ATTEMPT_FAILED: inquiry
+    ATTEMPT_FAILED --> DISPATCHING: same node (never reached the bank) or next candidate (retry_elsewhere)
+    ATTEMPT_FAILED --> FAILED: candidates exhausted, or no retry elsewhere
+    DISPATCHING --> NEEDS_MANUAL_REVIEW
+    ACCEPTED --> NEEDS_MANUAL_REVIEW
+    PROCESSING --> NEEDS_MANUAL_REVIEW
+    UNKNOWN --> NEEDS_MANUAL_REVIEW: inquiry deadline
+    ATTEMPT_FAILED --> NEEDS_MANUAL_REVIEW
+    NEEDS_MANUAL_REVIEW --> SUCCEEDED: final answer (inquiry_deadline) or an operator (resolve)
+    NEEDS_MANUAL_REVIEW --> FAILED: final answer (inquiry_deadline) or an operator (resolve)
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+```
+
+The table is `internal/moneyout/transfer`. Any other move is `ErrIllegalTransition`.
+
+**Every change is one transaction.** It does a compare-and-set on `version` (`UPDATE … WHERE version = $n`) and writes a journal event to the outbox, so each transfer's stream on `money-out.journal.v1` is gapless from version 1. Events that change no state still advance the version: `BankStatusReceived`, `CoreAcknowledged`, `ReconExceptionRaised`, `TransferResolved`.
+
+**`SUCCEEDED` and `FAILED` are terminal.** The transaction that enters one also writes the transfer's **one** result to `money-out.results.v1`, and sets `core_ack = pending` until the core acknowledges it.
+
+**`NEEDS_MANUAL_REVIEW` publishes nothing to the core.** Its `review_reason` says why it was parked:
+- `inquiry_deadline`: still not final after `MOM_INQUIRY_FOR`. A later final answer finishes it (Q4).
+- `late_event`: a bank reported money moving on an attempt MOM had given up on, a possible double payment. It waits for an operator.
+- `recon`: reconciliation found a mismatch on a transfer that wasn't final. It waits for an operator.
+
+## 3. Sequences
+
+### 3.1 A synchronous bank (A, B)
+
+```mermaid
+sequenceDiagram
+    participant PA as payout-adapter
+    participant LA as ledger-api
+    participant K as Kafka
+    participant M as MOM
+    participant A as bank-middleware-a
+    participant S as Bank-Stub-A
+    PA->>LA: POST /accounts/{id}/debits (Idempotency-Key payout:<transfer_id>, counterparty payout_clearing)
+    LA-->>PA: 201 SETTLED
+    PA->>K: TransferRequested (outbox, same tx as REQUESTED)
+    K->>M: do_transfer → RECEIVED → ROUTED
+    M->>M: claim: DISPATCHING + attempt (commit)
+    M->>A: POST /internal/v1/transfers (Ed25519 signed, request_id)
+    A->>S: token, account inquiry, transfer
+    S-->>A: 2001800
+    A-->>M: SUCCEEDED (bank_reference)
+    M->>K: TransferSucceeded on results + journal (same tx as SUCCEEDED)
+    K->>PA: TransferSucceeded
+    PA->>PA: SUCCEEDED, no core entry (H1)
+    PA->>K: TransferAcknowledged DEBIT_FINAL (outbox)
+    K->>M: core_ack = done
+```
+
+**The call happens only after the transaction that records `DISPATCHING` has committed.** So a crash during the call leaves an attempt that the inquiry job finds (`MOM_STALE_DISPATCH`).
+
+### 3.2 An asynchronous bank (C: multi-ACK with an AAA callback)
+
+```mermaid
+sequenceDiagram
+    participant M as MOM
+    participant C as bank-middleware-c
+    participant S as Bank-Stub-C
+    participant K as Kafka
+    M->>C: POST /internal/v1/transfers
+    C->>S: initiate
+    S-->>C: INIT_ACCEPTED (bank_session_id)
+    C-->>M: ACCEPTED
+    S->>C: webhook ACK-1 (session matched)
+    C->>K: PROCESSING (bank event)
+    C->>S: aaa-verify (AAA hash, HMAC)
+    S->>C: webhook ACK-2 (execution token)
+    C->>S: execute (once, by the token holder)
+    C->>S: status poll
+    S-->>C: SETTLED
+    C->>K: SUCCEEDED (bank event)
+    K->>M: BankStatusReceived → SUCCEEDED
+```
+
+**What can go wrong at C, and what happens:**
+- **A webhook for no live session is refused (404).** A session matches on `pg_trx_ref`, `bank_session_id`, stage and deadline.
+- **A dropped ACK-2 means no token and no execute.** The poll ends the attempt `FAILED OTHER` with retry elsewhere once the bank reports `EXPIRED` (P§5 #9).
+- **After a restart, C's sessions are gone.** It never executes them, and MOM's inquiry resolves them (#10).
+
+### 3.3 A timeout, then an inquiry
+
+```mermaid
+sequenceDiagram
+    participant M as MOM
+    participant A as bank-middleware-a
+    M->>A: transfer
+    Note over A: no answer within BMW_BANK_TIMEOUT
+    A-->>M: UNKNOWN (reached_bank: true)
+    M->>M: UNKNOWN; next_inquiry_at, inquiry_deadline
+    loop every MOM_INQUIRY_INTERVAL until MOM_INQUIRY_FOR
+        M->>A: POST /internal/v1/transfers/status
+        A-->>M: UNKNOWN / PROCESSING / SUCCEEDED / FAILED
+    end
+    M->>M: SUCCEEDED (or FAILED, or NEEDS_MANUAL_REVIEW at the deadline)
+```
+
+**`UNKNOWN` never fails over:** the money may have moved (P§3.3). Only the bank that has the attempt can answer, and the inquiry never consults a breaker.
+
+### 3.4 Failover
+
+```mermaid
+sequenceDiagram
+    participant M as MOM
+    participant A as bank-middleware-a
+    participant C as bank-middleware-c
+    M->>A: attempt 1
+    A-->>M: FAILED RAIL_UNAVAILABLE (reached_bank: false)
+    M->>A: attempt 2 (same node: provably never sent; same_node_retries)
+    A-->>M: FAILED RAIL_UNAVAILABLE (reached_bank: false)
+    M->>A: attempt 3
+    A-->>M: FAILED RAIL_UNAVAILABLE (reached_bank: false)
+    M->>C: attempt 4 (retry_elsewhere: next candidate)
+    C-->>M: ACCEPTED … SUCCEEDED
+```
+
+There are three rules:
+- **Same-node retry** only when `reached_bank` is false and the middleware didn't refuse the request itself (a `401` or `400` is never retried on the node).
+- **Failover** only on `FAILED` with `retry_elsewhere`.
+- **`FAILED`** once the candidates run out.
+
+An answer for an attempt that's no longer current is a **late event**. If it says money moved, the transfer is parked as a possible double payment (alert `money-out-late-event`), never finished silently.
+
+### 3.5 The transactional outbox and its relay
+
+```mermaid
+sequenceDiagram
+    participant S as a service (MOM, payout-adapter)
+    participant DB as its database
+    participant R as relay (leader job)
+    participant K as Kafka
+    participant C as a consumer
+    S->>DB: BEGIN; state change; INSERT outbox rows; COMMIT
+    S-->>R: NOTIFY (or the poll)
+    R->>DB: unpublished rows, in id order
+    R->>K: publish (acks=all, idempotent producer)
+    R->>DB: mark published
+    K->>C: at least once
+    C->>C: dedupe on event_id; order on (stream_id, stream_version); commit the offset after
+```
+
+**A crash between the commit and the publish loses nothing.** The rows stay unpublished, and the next leader publishes them (P§5 #14, ADR 003). **A crash between the publish and the mark republishes**, and consumers drop the duplicate by `event_id`.
+
+The relay is the core's `internal/outbox` relay, unchanged. MOM's `OutboxRepo` serves both MOM's `outbox` table and payout-adapter's `payout.outbox`.
+
+### 3.6 The daily reconciliation
+
+```mermaid
+sequenceDiagram
+    participant J as recon (leader job, 01:00 WIB; or the CLI)
+    participant DB as money_out
+    participant B as bank middlewares
+    participant L as ledger-api
+    participant K as Kafka
+    J->>DB: lock the date; recon_runs (running)
+    J->>DB: D's transfers and attempts that reached a bank
+    J->>B: 1. status inquiry per attempt (within inquiry_lookback_days)
+    J->>L: 2. each acknowledged core transaction (client money-out, read)
+    J->>K: 2. commands of D; 3. the journal from D
+    J->>DB: 4. stale transfers
+    Note over J: 5. StatementSource: not implemented (no contract has statements)
+    J->>DB: per new exception: recon_exceptions, ReconExceptionRaised, NEEDS_MANUAL_REVIEW if not final
+    J->>DB: recon_runs (ok, totals)
+```
+
+**It reports and flags; it never moves money or changes a terminal state.**
+- **A re-run raises nothing twice:** exceptions are unique per date.
+- **The report** is `GET /reconciliation/{date}`, plus one `transfer.recon` summary line. RUNBOOK §1 covers reading it.
+
+## 4. Routing and circuit breakers
+
+**The rule chain.** `config/money-out/routing.yaml` defines it: the rails in `rail_order`, crossed with the bank middlewares that implement them, narrowed by each rule in `rules`:
+
+| Rule | Drops a candidate when |
+| :--- | :--- |
+| `bmw_enabled` | the bank middleware has `enabled: false` (the kill switch) |
+| `rail_capability` | it doesn't implement the rail, or `INTRABANK` isn't to its `home_bank` |
+| `amount_rail_limits` | the amount is outside the rail's `min`/`max` (P§3.1: above BIFAST's 250,000,000 → SKNBI/RTGS) |
+| `rail_window` | the rail is outside its WIB window (`windows:`). If only that leaves no candidate, the result is `CUTOFF` |
+| `intrabank_preference` | an `INTRABANK` candidate exists for the beneficiary's bank: interbank rails go after it |
+| `breaker_open` | the candidate's breaker is OPEN and still cooling down |
+
+**Every decision is stored on the transfer.** `routing` records every candidate kept or dropped, by which rule, and the config version.
+
+**Reloading the file.** MOM rereads it every `MOM_ROUTING_RELOAD`. A version that doesn't parse or validate is refused and logged once (`transfer.routing_config`), and the live chain stays.
+
+**Circuit breakers, one per (bank middleware, rail).** They're kept in the `breakers` table, shared by every MOM instance, and updated by compare-and-set:
+
+```mermaid
+stateDiagram-v2
+    CLOSED --> OPEN: MOM_BREAKER_FAILURES in a row, or ERROR_RATE % of ≥ MIN_CALLS in WINDOW
+    OPEN --> HALF_OPEN: after MOM_BREAKER_COOLDOWN, on the next dispatch
+    HALF_OPEN --> CLOSED: the probe succeeds
+    HALF_OPEN --> OPEN: the probe fails
+    CLOSED --> OPEN: forced (operator)
+    OPEN --> CLOSED: forced (operator)
+```
+
+**What counts as a failure:**
+- **Counted:** connection failures, timeouts, middleware 5xx, `UNKNOWN`, and `RAIL_UNAVAILABLE` / `BANK_REJECTED` / `AUTH_ERROR`.
+- **Never counted:** a business refusal such as `INVALID_ACCOUNT`, which is the bank working.
+
+**An open breaker never stops an inquiry**, so an `UNKNOWN` transfer on that bank still resolves. Each transition is a `BreakerChanged` event on the journal, with stream `breaker`, key `<bank_middleware>/<rail>`. The state is in `GET /bank-middlewares/health`.
+
+## 5. Adding a bank
+
+1. **The bank package:** `internal/bankmw/stub<x>` implements `bankmw.Bank`, whose two methods are:
+   - `Transfer(ctx, contract.TransferRequest) contract.BankResult`
+   - `InquireStatus(ctx, transferID, requestID) contract.BankResult`
+
+   Map every bank answer to the canonical model in a table, in the README and in a test.
+   - **Never `FAILED` unless no money can have moved.** When unsure, the answer is `UNKNOWN`.
+   - **Set `reached_bank: false` only when the request provably never left.**
+
+   The shared runtime gives you the rest: request verification, the nonce cache, `bank.*` events, the Kafka emitter for asynchronous statuses, and masking.
+2. **The binary:** `cmd/bank-middleware-<x>`, a few lines like the others: `bankmw.Main(name, build)`, where `build` makes the bank from its env config (`ConfigFromEnv`).
+3. **A simulator** for its contract in `internal/banksim/stub<x>` (`SIM_BANK=<x>`), with its steps open to the fault actions.
+4. **Configuration, never code, in MOM:**
+   - add the middleware to `bank_middlewares` in `routing.yaml`, with its rails, `home_bank` for `INTRABANK`, `same_node_retries` and `inquiry_lookback_days`;
+   - add its URL to `MOM_BANK_MIDDLEWARES`;
+   - give it MOM's public key through `MOM_PUBLIC_KEYS`.
+
+   There's no MOM code change. P§8 requires that no bank-specific field, code or concept is in MOM.
+5. **Compose services** for the middleware and its simulator (profile `money-out`), and the same in `deploy/e2e/money-out.yml`. Add an e2e scenario for its happy path and its distinctive failure.
+6. **A README** with its flow, its status mapping table, its configuration, and the assumptions marked **(A)**.
+
+## 6. Where the money is (H1)
+
+| Moment | Core entry | `payout_clearing` |
+| :--- | :--- | :--- |
+| Payout requested | `DEBIT` user → `payout_clearing` (key `payout:<transfer_id>`, `reference = transfer_id`) | + amount |
+| `SUCCEEDED` | none: the debit was the final debit | unchanged |
+| `FAILED` | `VOID` of the debit (key `payout-release:<transfer_id>`, `reference = transfer_id`) | − amount |
+
+**What `payout_clearing` holds.** Its balance is the money in flight plus everything paid out. The core has no entry that moves paid-out money out of a SYSTEM ledger. So the money still in flight is `payout_clearing` minus the sum of `SUCCEEDED` payouts (an open M5 question). Reconciliation's check 2 matches each terminal transfer with its one core entry.

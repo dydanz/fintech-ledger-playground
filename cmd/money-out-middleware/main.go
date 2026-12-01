@@ -10,7 +10,10 @@
 // circuit breaker per bank middleware and rail (M4.3). It records the core's
 // acknowledgement of each result from money-out.core-acks.v1 (M5.2). The
 // leader job recon reconciles each business day at MOM_RECON_AT (WIB); run
-// `money-out-middleware recon --date YYYY-MM-DD` to reconcile any date (M6.1).
+// `money-out-middleware recon --date YYYY-MM-DD` to reconcile any date (M6.1),
+// `money-out-middleware breaker ...` to force a circuit breaker, and
+// `money-out-middleware resolve ...` to resolve a NEEDS_MANUAL_REVIEW
+// transfer (RUNBOOK).
 package main
 
 import (
@@ -34,6 +37,7 @@ import (
 	"fintech-ledger-playground/internal/logger"
 	moapi "fintech-ledger-playground/internal/moneyout/api"
 	"fintech-ledger-playground/internal/moneyout/bmwclient"
+	"fintech-ledger-playground/internal/moneyout/breaker"
 	"fintech-ledger-playground/internal/moneyout/contract"
 	"fintech-ledger-playground/internal/moneyout/recon"
 	"fintech-ledger-playground/internal/moneyout/repository"
@@ -59,6 +63,12 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "recon" {
 		os.Exit(reconCLI(cfg, log, os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "breaker" {
+		os.Exit(breakerCLI(cfg, log, os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "resolve" {
+		os.Exit(resolveCLI(cfg, log, os.Args[2:]))
 	}
 	if err := run(cfg, log); err != nil {
 		log.Error("money-out-middleware exited with error", "event", "app.lifecycle", "outcome", "failure", "reason", "startup_failed", "error", err)
@@ -276,5 +286,79 @@ func reconCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
 	}
 	out, _ := json.MarshalIndent(rep, "", "  ")
 	fmt.Println(string(out))
+	return 0
+}
+
+// breakerCLI is `money-out-middleware breaker --bank-middleware NAME --rail
+// RAIL --state OPEN|CLOSED --by WHO` (RUNBOOK): an operator forces a circuit
+// breaker, journaled and logged with who. It prints the breaker's state.
+// Exit 0 on success, 1 when it couldn't, 2 for bad arguments.
+func breakerCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
+	fs := flag.NewFlagSet("breaker", flag.ContinueOnError)
+	bmw := fs.String("bank-middleware", "", "the bank middleware, as routing.yaml names it")
+	rail := fs.String("rail", "", "the rail, e.g. BIFAST")
+	state := fs.String("state", "", "OPEN or CLOSED")
+	by := fs.String("by", "", "who forces it (logged and journaled)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *bmw == "" || !contract.ValidRail(*rail) || (*state != "OPEN" && *state != "CLOSED") || *by == "" {
+		fmt.Fprintln(os.Stderr, "breaker: --bank-middleware, --rail, --state OPEN|CLOSED and --by are required")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx = logger.WithContext(ctx, log)
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return 1
+	}
+	defer db.Close()
+	store := repository.NewStore(db)
+	b := service.NewBreakers(store, cfg.Breaker)
+	changed, err := b.Force(ctx, *bmw, *rail, breaker.State(*state), *by)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "breaker:", err)
+		return 1
+	}
+	fmt.Printf("%s/%s %s (changed: %v)\n", *bmw, *rail, *state, changed)
+	return 0
+}
+
+// resolveCLI is `money-out-middleware resolve --transfer ID --status
+// SUCCEEDED|FAILED [--reason REASON] [--bank-reference REF] --by WHO`
+// (RUNBOOK): an operator finishes a NEEDS_MANUAL_REVIEW transfer once the
+// bank's answer is known. Exit 0 on success, 1 when it couldn't (not parked,
+// unknown), 2 for bad arguments.
+func resolveCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
+	fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
+	id := fs.String("transfer", "", "the transfer_id")
+	status := fs.String("status", "", "SUCCEEDED or FAILED, as the bank answered")
+	reason := fs.String("reason", "", "for FAILED: a P§2.4 reason, e.g. BANK_REJECTED")
+	ref := fs.String("bank-reference", "", "the bank's reference, if MOM has none")
+	by := fs.String("by", "", "who resolves it (logged and journaled)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx = logger.WithContext(ctx, log)
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return 1
+	}
+	defer db.Close()
+	// No relay notifier here: the running relay picks the result up on its next poll.
+	t, err := service.Resolve(ctx, repository.NewStore(db), service.Resolution{TransferID: *id,
+		Status: contract.Status(*status), Reason: contract.Reason(*reason), BankReference: *ref, Actor: *by})
+	switch {
+	case errors.Is(err, service.ErrInvalidResolution):
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "resolve:", err)
+		return 1
+	}
+	fmt.Printf("%s %s (version %d, core_ack %s)\n", t.ID, t.State, t.Version, t.CoreAck)
 	return 0
 }

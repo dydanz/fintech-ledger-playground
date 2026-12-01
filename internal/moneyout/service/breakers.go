@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -110,15 +111,58 @@ func (b *Breakers) Record(ctx context.Context, bmw, rail string, k breaker.Kind,
 	return nil
 }
 
+// Force sets a breaker OPEN or CLOSED for an operator (RUNBOOK), journaled
+// as BreakerChanged (reason forced) with who did it. changed is false when it
+// already was in that state.
+func (b *Breakers) Force(ctx context.Context, bmw, rail string, to breaker.State, actor string) (changed bool, err error) {
+	if to != breaker.Open && to != breaker.Closed {
+		return false, fmt.Errorf("breaker: can only force OPEN or CLOSED, not %q", to)
+	}
+	if actor == "" {
+		return false, errors.New("breaker: say who forces it")
+	}
+	var notes []note
+	err = b.store.InTx(ctx, func(tx *repository.Tx) error {
+		r, err := tx.LockBreaker(ctx, bmw, rail)
+		if err != nil {
+			return err
+		}
+		next, c := b.cfg.Force(r, to, b.now())
+		if c == nil {
+			return nil
+		}
+		changed = true
+		notes, err = b.saveBy(ctx, tx, r, next, c, actor)
+		return err
+	})
+	if err != nil {
+		logger.FromContext(ctx).ErrorContext(ctx, "breaker not updated", "event", "transfer.breaker", "outcome", "failure",
+			"reason", "pg_error", "bank_middleware", bmw, "rail", rail, "error", err, "actor", actor)
+		return false, err
+	}
+	for _, n := range notes {
+		n(ctx)
+	}
+	return changed, nil
+}
+
 // save writes next (read as prev) and journals c, if any, as BreakerChanged.
 func (b *Breakers) save(ctx context.Context, tx *repository.Tx, prev, next breaker.Row, c *breaker.Change) ([]note, error) {
+	return b.saveBy(ctx, tx, prev, next, c, "")
+}
+
+// saveBy is save with the operator who forced the change ("" for none).
+func (b *Breakers) saveBy(ctx context.Context, tx *repository.Tx, prev, next breaker.Row, c *breaker.Change, actor string) ([]note, error) {
 	if c == nil {
 		return nil, tx.SaveBreaker(ctx, next, nil)
 	}
 	id := prev.BankMiddleware + "/" + prev.Rail
-	ev, err := contract.NewEvent(contract.EventBreakerChanged, contract.StreamBreaker, id, prev.Version+1, b.now(), "", map[string]any{
-		"bank_middleware": prev.BankMiddleware, "rail": prev.Rail, "from_state": c.From, "to_state": c.To, "reason": c.Reason,
-		"failures": prev.Failures, "calls": prev.Calls, "consecutive": prev.Consecutive})
+	payload := map[string]any{"bank_middleware": prev.BankMiddleware, "rail": prev.Rail, "from_state": c.From, "to_state": c.To,
+		"reason": c.Reason, "failures": prev.Failures, "calls": prev.Calls, "consecutive": prev.Consecutive}
+	if actor != "" {
+		payload["actor"] = actor
+	}
+	ev, err := contract.NewEvent(contract.EventBreakerChanged, contract.StreamBreaker, id, prev.Version+1, b.now(), "", payload)
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +173,9 @@ func (b *Breakers) save(ctx context.Context, tx *repository.Tx, prev, next break
 		attrs := []any{"event", "transfer.breaker", "outcome", "success", "reason", c.Reason, "bank_middleware", prev.BankMiddleware,
 			"rail", prev.Rail, "from_state", string(c.From), "to_state", string(c.To), "consecutive", prev.Consecutive,
 			"calls", prev.Calls, "failures", prev.Failures}
+		if actor != "" {
+			attrs = append(attrs, "actor", actor)
+		}
 		log := logger.FromContext(ctx)
 		if c.To == breaker.Open {
 			log.WarnContext(ctx, "circuit breaker opened", attrs...)

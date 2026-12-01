@@ -1,0 +1,130 @@
+# Money-out runbook
+
+**For the on-call engineer.** The commands below use the local compose stack (`make up-money-out`). Anywhere else, run the same binary with the same environment.
+
+**Ops API reads need a client from `MOM_CLIENTS`:**
+```bash
+TOK=dev-ops-token     # local only
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/transfers/<transfer_id> | jq
+```
+
+**Ground rules:**
+- **Nothing here edits a database by hand.** Every action below is a command that journals what it did, and who did it (`--by`).
+- **Never resolve a transfer before you know the bank's answer.** Resolving `FAILED` voids the user's debit and gives the money back. If the bank did pay, the money has now gone out twice.
+
+## 1. Reading a reconciliation report
+
+The daily run reconciles yesterday (WIB) at 01:00 WIB. To run, or re-run, any date:
+
+```bash
+docker compose run --rm money-out-middleware recon --date 2026-11-29     # prints the report as JSON
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/reconciliation/2026-11-29 | jq
+```
+
+**Re-running a date is safe.** It never raises an exception twice, and never changes a transfer except to journal a new exception. `GET` returns the date's **latest** run and **every** exception raised for the date.
+
+**The report (`run.report`):**
+
+| Field | Meaning |
+| :--- | :--- |
+| `transfers`, `amount`, `currency` | Transfers received on the date, and their sum in minor units |
+| `matched` / `mismatched` | Of those, how many have no exception / at least one |
+| `exceptions`, `new_exceptions` | Found by this run (including stale transfers from other days), and how many for the first time |
+| `by_route` | The same totals by the transfer's current bank middleware and rail (`-`: no attempt, e.g. a `CUTOFF`) |
+| `checks.<name>` | Each check's `checked`, `matched`, `mismatched`, `unverified` and `skipped` |
+
+**The checks:**
+- **The five:** `bank`, `core`, `commands`, `journal` and `stale`.
+- **`statements` reads `not_implemented`:** no bank contract has a statement API.
+- **`unverified` is not a mismatch:** there was nothing to compare yet. Examples: a middleware or ledger-api didn't answer, an ack was still due, or the row was too fresh for the journal.
+- **`skipped`:** the item was outside the bank's look-back, the check isn't configured, or the command was invalid.
+
+**Each exception, and what to do:**
+
+| `type` (check) | `mom_value` vs `external_value` | What it means | Do |
+| :--- | :--- | :--- | :--- |
+| `bank_status_mismatch` (1) | MOM's attempt status vs the bank's | The bank disagrees with what MOM recorded for an attempt. **MOM `FAILED`, bank `SUCCEEDED`**: the bank paid, and the core has probably voided the debit, so money went out without a debit. **MOM `SUCCEEDED`, bank `FAILED`**: the user was debited for a payment the bank didn't make. A transfer that isn't final is parked (`review_reason` `recon`). | Confirm with the bank (its reference is on the attempt). For a parked transfer, resolve it (§2). For a terminal one, MOM can't move it: raise a core correction (`payout-correction:<transfer_id>:<n>`, T§2.3) with finance. |
+| `core_ack_missing` (2) | e.g. `SUCCEEDED core_ack=pending` | The core never acknowledged the result | Check payout-adapter (`make logs-payout`). Is it consuming `money-out.results.v1`? Is its payout `RELEASING`? See §4. |
+| `core_entry_missing` (2) | the entry expected vs `not found` | The acknowledged core transaction doesn't exist | Escalate: the ack and the core disagree. |
+| `core_entry_mismatch` (2) | the entry expected vs the core's (`DEBIT VOIDED …`) | The core's entry isn't the one the outcome maps to. For example, a paid transfer's debit was voided, so the user got the money back. | Escalate to finance: a correction is needed. |
+| `command_missing` (2) | `no transfer` vs `do_transfer <amount>` | A valid command on the topic never became a transfer | Check MOM's `transfer.receive` events for it. The payout is `REQUESTED` and its money sits in `payout_clearing`. |
+| `journal_mismatch` (3) | `STATE vN` vs `missing vK` / `OTHER vN` | MOM's row and its journal disagree | Check the outbox relay (`outbox.publish` errors, `outbox.lag`). Don't resolve until the journal is whole. |
+| `stale` (4) | the state | `ACCEPTED`/`PROCESSING`/`UNKNOWN`/`NEEDS_MANUAL_REVIEW` for over `MOM_RECON_STALE_AFTER` | Listed, never parked. A stale `NEEDS_MANUAL_REVIEW` is waiting for you (§2). |
+
+**When a check pages.** Alert `money-out-recon-mismatch` fires on any of these but `stale`.
+
+## 2. Handling `NEEDS_MANUAL_REVIEW`
+
+**Find them:**
+```bash
+docker compose exec postgres psql -U auth -d money_out -c \
+  "SELECT transfer_id, review_reason, current_attempt, updated_at FROM transfers WHERE state = 'NEEDS_MANUAL_REVIEW' ORDER BY updated_at"
+```
+Then `GET /transfers/{id}` for its attempts (each with `bank_middleware`, `request_id`, `bank_reference`, `bank_raw_code`) and its routing.
+
+**What a parked transfer owes the core.** Nothing terminal has gone to the core. The user's money is held in `payout_clearing` until you resolve it.
+
+| `review_reason` | Why it's parked | Before you resolve |
+| :--- | :--- | :--- |
+| `inquiry_deadline` | The bank still hadn't given a final answer after `MOM_INQUIRY_FOR`. A later final answer from the bank still finishes it by itself (Q4). | Ask the bank about the current attempt (`request_id`, `bank_reference`). |
+| `late_event` | A bank reported `SUCCEEDED`/`PROCESSING`/`ACCEPTED` for an attempt MOM had already failed or failed over from: **a possible double payment** (alert `money-out-late-event`). It never finishes by itself. | Ask the bank about **every** attempt, not just the current one. |
+| `recon` | Reconciliation found a mismatch on it (§1). It never finishes by itself. | Read the exception, then ask the bank. |
+
+**Resolve it as the bank answered:**
+```bash
+# The bank paid:
+docker compose run --rm money-out-middleware resolve --transfer <transfer_id> --status SUCCEEDED \
+  --bank-reference <the bank's reference, if MOM has none> --by <your name>
+
+# The bank did not pay, and no other attempt did either:
+docker compose run --rm money-out-middleware resolve --transfer <transfer_id> --status FAILED --reason BANK_REJECTED --by <your name>
+```
+
+**What resolving does.**
+- **It journals `TransferResolved`** (who and what), then the terminal event.
+- **It sends the transfer's one result to the core.** payout-adapter then finalizes the debit (`SUCCEEDED`) or voids it (`FAILED`), and acknowledges.
+- **It updates the current attempt** if that attempt is still open.
+
+**It's logged** as `transfer.resolve` (warn, with `actor`). A transfer that isn't parked is refused with `not_parked`, and nothing changes.
+
+**When two attempts both paid.** This can happen with `late_event`.
+1. Resolve `SUCCEEDED`: the user's debit pays for one of them.
+2. Recover the second payment from that bank, outside MOM.
+3. If it can't be recovered, finance books the loss as a core correction (Q2).
+
+## 3. Forcing a circuit breaker
+
+**Read the breakers:**
+```bash
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/bank-middlewares/health | jq '.bank_middlewares[] | select(.state != "CLOSED")'
+```
+
+**Force one:**
+```bash
+docker compose run --rm money-out-middleware breaker --bank-middleware bank-middleware-a --rail BIFAST --state OPEN   --by <your name>
+docker compose run --rm money-out-middleware breaker --bank-middleware bank-middleware-a --rail BIFAST --state CLOSED --by <your name>
+```
+
+**What forcing does:**
+- **It's journaled** as `BreakerChanged` (reason `forced`, with `actor`) and logged as `transfer.breaker`.
+- **Every MOM instance applies it** within a second (each instance's breaker view refreshes every second).
+- **Inquiries ignore the breaker.** Open or not, in-flight transfers on that bank keep being inquired there.
+
+**A forced OPEN is not a stop.** It half-opens after `MOM_BREAKER_COOLDOWN` like any other open breaker, and the next transfer probes it. **To keep a bank middleware out of routing**, use the kill switch instead:
+1. Set `enabled: false` on it in `config/money-out/routing.yaml`.
+2. MOM reloads the file within `MOM_ROUTING_RELOAD` and logs `transfer.routing_config` `reloaded`.
+3. Remove the line to bring it back.
+
+**When to force CLOSED.** After the bank's incident is over, if you don't want to wait for a probe. If the bank still fails, the breaker opens again on its own.
+
+## 4. Other alerts and stuck work
+
+| Alert / sign | Look at | Usually |
+| :--- | :--- | :--- |
+| `money-out-late-event` | `transfer.late_event`; the transfer (`late_event`) | A possible double payment: §2 |
+| `money-out-core-mismatch` | `payout.result_applied` and `transfer.core_ack` errors | **`void_refused`:** the core refused to void a failed payout's debit, e.g. someone voided it by hand. The payout stays `RELEASING` and its money in `payout_clearing`; reconcile it with finance. **`conflicting_result`:** MOM sent two different results (it never should); nothing was applied. **`mismatch`:** an ack for the wrong entry; `core_ack` stays `pending`. |
+| `money-out-recon-mismatch` | `GET /reconciliation/{date}` | §1 |
+| A payout stuck `DEBITING` | `GET /internal/v1/payouts/{id}` (payout-adapter, `:8087`), `payout.request` failures | ledger-api down or answering `202`/`409`. The resume job retries with the same key; `core_rejected` (error) means the adapter's token or grant is wrong. |
+| A payout stuck `RELEASING` | `payout.result_applied` failures | The void isn't settled yet (ledger-api down: retried by `payout_release_resume`), or `void_refused` (above). |
+| `core_ack = pending` for long | payout-adapter's results consumer (`payout_results_poll`) | The adapter is down or behind. When it catches up, each result's ack follows, and redelivered results are deduplicated. |
+| `outbox.lag` warn | MOM's or payout-adapter's relay (`outbox.publish`) | Kafka is down. Committed changes wait in the outbox and are published once it's back. |

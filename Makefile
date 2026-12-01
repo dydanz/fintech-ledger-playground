@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout
+.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -29,6 +29,9 @@ logs-money-out:
 
 logs-payout:
 	docker compose logs -f payout-adapter
+
+test-money-out-e2e: ## money-out's e2e suite (P§5's 16 scenarios) in its own compose project, torn down after (E2E_KEEP=1 keeps it)
+	./scripts/money-out-e2e.sh
 
 migrate-version: ## the schema version recorded by golang-migrate
 	docker compose run --rm migrate version

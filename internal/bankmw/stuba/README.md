@@ -53,3 +53,10 @@ The shared ones (`MOM_PUBLIC_KEYS[_FILE]`, `MOM_SIGNATURE_SKEW`, `BMW_BANK_TIMEO
 ## Logs
 
 There's one `bank.call` per API call (step `token`, `inquiry`, `transfer` or `status`), with the HTTP status, `bank_raw_code` and duration. The account number is masked to its last 4 digits. Tokens, secrets and signatures are never logged.
+
+## In MOM's routing
+
+- **Rails:** `BIFAST`, `RTOL` (`config/money-out/routing.yaml`). It is BIFAST's first candidate.
+- **Status-inquiry look-back:** `inquiry_lookback_days`, default 31. S:A states no limit; that's an assumption (A).
+- **What the breaker counts:** a refusal before the bank (token, inquiry or connection) is `RAIL_UNAVAILABLE` or `AUTH_ERROR`, not reached, and counts. `INVALID_ACCOUNT` is the bank answering, so it doesn't.
+- **e2e** (`make test-money-out-e2e`): P§5 #1 (A), #4 (timeout, then inquiry), #5 (a refusal before the bank fails over), #6 (`INVALID_ACCOUNT`), #7 (pending forever), #8 (signatures), #15 (breaker) and #16 (reconciliation).

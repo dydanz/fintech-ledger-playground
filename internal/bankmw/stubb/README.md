@@ -68,3 +68,9 @@ These are all required, with no defaults in code:
 - `BANK_B_SOURCE_ACCOUNT`.
 
 The shared ones are listed in `internal/config/bankmw.go`.
+
+## In MOM's routing
+
+- **Rails:** `INTRABANK` to its home bank 014 only (`home_bank: "014"`). `intrabank_preference` puts it ahead of every interbank rail for a beneficiary at 014.
+- **Status-inquiry look-back:** `inquiry_lookback_days`, default 31 (A).
+- **e2e:** P§5 #1 (B), #13 (a payout to 014), #16 (the reconciliation's MOM-FAILED, bank-SUCCEEDED direction).

@@ -1,0 +1,189 @@
+# money-out's Kafka topics and events (TRD §7). AsyncAPI 3.0.
+asyncapi: 3.0.0
+info:
+  title: money-out events
+  version: "1"
+  description: >-
+    Every message is the core's event envelope (TRD L§7.3, internal/moneyout/contract.Envelope) with stream_type transfer
+    (or breaker) and stream_id the transfer_id, keyed by transfer_id, with headers traceparent, event_type and
+    schema_version. Producers write through a transactional outbox, so delivery is at least once and in order per
+    transfer; consumers order on (stream_id, stream_version), deduplicate on event_id, and commit offsets only after
+    processing. Retention 7 days locally (Q6: the journal's long-term retention).
+servers:
+  local:
+    host: "kafka:9092"
+    protocol: kafka
+    description: The compose broker (127.0.0.1:9094 from the host)
+channels:
+  commands:
+    address: money-out.commands.v1
+    description: "payout-adapter (outbox) → money-out-middleware: do_transfer, after the core's debit settled (P§2.1, T§3.2)"
+    messages: {TransferRequested: {$ref: '#/components/messages/TransferRequested'}}
+  results:
+    address: money-out.results.v1
+    description: "money-out-middleware (outbox, same transaction as the terminal state) → payout-adapter: exactly one terminal result per transfer (P§2.2, T§3.3)"
+    messages:
+      TransferSucceeded: {$ref: '#/components/messages/TransferSucceeded'}
+      TransferFailed: {$ref: '#/components/messages/TransferFailed'}
+  coreAcks:
+    address: money-out.core-acks.v1
+    description: "payout-adapter (outbox) → money-out-middleware: the core entry a result maps to (T§3.4); the ack's event_id derives from the result's"
+    messages: {TransferAcknowledged: {$ref: '#/components/messages/TransferAcknowledged'}}
+  bankEvents:
+    address: money-out.bank-events.v1
+    description: "bank middlewares (direct) → money-out-middleware: asynchronous statuses (T§3.6). Lost events are recovered by status inquiry."
+    messages: {BankStatusReported: {$ref: '#/components/messages/BankStatusReported'}}
+  journal:
+    address: money-out.journal.v1
+    description: "money-out-middleware (outbox) → audit, reconciliation: every transition and record of each transfer (P§3.5), and each breaker's"
+    messages:
+      JournalEvent: {$ref: '#/components/messages/JournalEvent'}
+      BreakerChanged: {$ref: '#/components/messages/BreakerChanged'}
+operations:
+  sendCommand: {action: send, channel: {$ref: '#/channels/commands'}, summary: payout-adapter}
+  receiveCommand: {action: receive, channel: {$ref: '#/channels/commands'}, summary: money-out-middleware (intake, the idempotency gate)}
+  sendResult: {action: send, channel: {$ref: '#/channels/results'}, summary: money-out-middleware}
+  receiveResult: {action: receive, channel: {$ref: '#/channels/results'}, summary: payout-adapter (finalize or void)}
+  sendAck: {action: send, channel: {$ref: '#/channels/coreAcks'}, summary: payout-adapter}
+  receiveAck: {action: receive, channel: {$ref: '#/channels/coreAcks'}, summary: money-out-middleware (core_ack = done)}
+  sendBankEvent: {action: send, channel: {$ref: '#/channels/bankEvents'}, summary: bank middlewares}
+  receiveBankEvent: {action: receive, channel: {$ref: '#/channels/bankEvents'}, summary: money-out-middleware}
+  sendJournal: {action: send, channel: {$ref: '#/channels/journal'}, summary: money-out-middleware}
+components:
+  messages:
+    TransferRequested:
+      name: TransferRequested
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                additionalProperties: false
+                required: [command, transfer_id, amount, beneficiary, requested_at]
+                properties:
+                  command: {const: do_transfer}
+                  transfer_id: {type: string, format: uuid}
+                  amount: {$ref: 'openapi/common.yaml#/components/schemas/Amount'}
+                  beneficiary: {$ref: 'openapi/common.yaml#/components/schemas/Beneficiary'}
+                  requested_at: {type: string, format: date-time}
+                  metadata: {type: object, description: "Passed through untouched; core_transaction_id is the core's debit"}
+    TransferSucceeded:
+      name: TransferSucceeded
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload: {allOf: [{$ref: '#/components/schemas/Envelope'}, {type: object, properties: {payload: {$ref: '#/components/schemas/TransferResult'}}}]}
+    TransferFailed:
+      name: TransferFailed
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload: {allOf: [{$ref: '#/components/schemas/Envelope'}, {type: object, properties: {payload: {$ref: '#/components/schemas/TransferResult'}}}]}
+    TransferAcknowledged:
+      name: TransferAcknowledged
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                required: [transfer_id, result_event_id, core_entry, core_transaction_id]
+                properties:
+                  transfer_id: {type: string, format: uuid}
+                  result_event_id: {type: string, format: uuid}
+                  core_entry: {type: string, enum: [DEBIT_FINAL, VOID], description: "H1: SUCCEEDED → the debit was final; FAILED → the debit was voided"}
+                  core_transaction_id: {type: string, format: uuid, description: "The debit, or the void"}
+    BankStatusReported:
+      name: BankStatusReported
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                required: [transfer_id, request_id, bank_middleware, result, reported_at]
+                properties:
+                  transfer_id: {type: string, format: uuid}
+                  request_id: {type: string, format: uuid}
+                  bank_middleware: {type: string}
+                  result: {$ref: 'openapi/common.yaml#/components/schemas/BankResult'}
+                  reported_at: {type: string, format: date-time}
+    JournalEvent:
+      name: JournalEvent
+      summary: >-
+        One per transition or record, event_type one of TransferReceived, TransferRejected, TransferRouted,
+        AttemptDispatching, AttemptAccepted, AttemptProcessing, AttemptUnknown, AttemptFailed, TransferSucceeded,
+        TransferFailed, TransferNeedsReview, TransferResolved, BankStatusReceived, CoreAcknowledged, ReconExceptionRaised. stream_version is
+        the transfer's version after it: gapless from 1.
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                required: [to_state]
+                properties:
+                  transfer_id: {type: string, format: uuid}
+                  attempt_no: {type: integer}
+                  from_state: {type: string}
+                  to_state: {type: string, description: "The state after the event (unchanged for a record)"}
+                  core_transaction_id: {type: string}
+                  detail: {type: object, description: "Per event: the result, the routing decision, the bank status, the exception"}
+    BreakerChanged:
+      name: BreakerChanged
+      summary: A circuit breaker transition; stream_type breaker, stream_id <bank_middleware>/<rail>.
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                properties:
+                  bank_middleware: {type: string}
+                  rail: {type: string}
+                  from_state: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
+                  to_state: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
+                  reason: {type: string, enum: [consecutive_failures, error_rate, cooldown, probe_succeeded, probe_failed, forced]}
+                  actor: {type: string, description: "Who forced it (reason forced)"}
+                  consecutive: {type: integer}
+                  calls: {type: integer}
+                  failures: {type: integer}
+  schemas:
+    Headers:
+      type: object
+      properties:
+        traceparent: {type: string, description: "W3C: the producer's trace, a new span"}
+        event_type: {type: string}
+        schema_version: {type: string, const: "1"}
+    Envelope:
+      type: object
+      required: [event_id, event_type, schema_version, stream_type, stream_id, stream_version, occurred_at, trace_id, payload]
+      properties:
+        event_id: {type: string, format: uuid, description: UUIDv7; consumers deduplicate on it}
+        event_type: {type: string}
+        schema_version: {const: 1}
+        stream_type: {type: string, enum: [transfer, breaker]}
+        stream_id: {type: string}
+        stream_version: {type: integer}
+        occurred_at: {type: string, format: date-time, description: RFC 3339 UTC}
+        trace_id: {type: string}
+        payload: {type: object}
+    TransferResult:
+      type: object
+      required: [transfer_id, status, attempts, completed_at]
+      properties:
+        transfer_id: {type: string, format: uuid}
+        status: {type: string, enum: [SUCCEEDED, FAILED]}
+        reason: {$ref: 'openapi/common.yaml#/components/schemas/Reason'}
+        bank_middleware: {type: string}
+        rail: {type: string}
+        bank_reference: {type: string}
+        attempts: {type: integer}
+        completed_at: {type: string, format: date-time}
