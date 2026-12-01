@@ -1,7 +1,9 @@
 # money-out's end-to-end suite (P§5's 16 scenarios, P§8: "all section 5
 # scenarios pass in CI"): `make test-money-out-e2e` builds the whole
 # money-out stack in its own compose project, runs e2e/moneyout, and tears it
-# down. It also runs the unit and integration suites the same stack serves.
+# down.
+# `make vet test` (no database) runs first. The integration suite
+# (make test-integration) is not part of this job.
 name: money-out e2e
 
 on:
