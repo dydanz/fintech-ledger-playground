@@ -401,9 +401,10 @@ func TestP5_14_OutboxPublishesOnceAfterACrash(t *testing.T) {
 	produce(t, command(t, id, "1000000.00", "022"))
 	wait(t, id, 30, "DISPATCHING")
 	compose(t, "stop", "kafka")
-	t.Cleanup(func() { // whatever happened: Kafka and both instances back for the next scenario
+	t.Cleanup(func() { // whatever happened: Kafka and both instances back, and consuming, for the next scenario
 		_ = exec.Command("docker", "compose", "up", "-d", "--wait", "--no-deps", "kafka").Run()
 		_ = exec.Command("docker", "compose", "up", "-d", "--wait", "--no-deps", "money-out-middleware", "money-out-middleware-2").Run()
+		waitConsuming(t)
 	})
 	for end := time.Now().Add(60 * time.Second); psql(t, "money_out", "SELECT state FROM transfers WHERE transfer_id = '"+id+"'") != "SUCCEEDED"; time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(end) {
