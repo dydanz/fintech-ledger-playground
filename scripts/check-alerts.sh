@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the ledger observability wiring against a running stack (make up):
-#   1. Grafana loaded the provisioned ledger alert rules;
-#   2. every query in the ledger dashboard parses and runs on Loki;
+#   1. Grafana loaded the provisioned alert rules (ledger and money-out);
+#   2. every query in the ledger and money-out dashboards parses and runs on Loki;
 #   3. every alert is quiet on a healthy stack, then goes Pending/Firing on
 #      synthetic log lines pushed to Loki.
 # Step 3 leaves those alerts firing for up to 10 minutes, so prefer a
@@ -11,8 +11,9 @@ set -euo pipefail
 GRAFANA="${GRAFANA_URL:-http://localhost:3000}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
-DASHBOARD="$(dirname "$0")/../deploy/grafana/dashboards/ledger.json"
-RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing)
+DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json")
+RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
+  money-out-late-event money-out-core-mismatch money-out-recon-mismatch)
 
 fail() { echo "FAIL $*"; exit 1; }
 
@@ -35,7 +36,8 @@ print(" ".join(f"{k}={out.get(k, missing)}" for k in sorted(want)))
 wait_states() {
   local bad=$1 deadline=$(( $(date +%s) + $2 ))
   while :; do
-    states=$(rule_states)
+    states=$(rule_states) || fail "cannot read the rules' states"
+    [[ -n "$states" ]] || fail "no rule states read"
     grep -qE "=($bad)( |$)" <<<"$states" || return 0
     (( $(date +%s) < deadline )) || return 1
     sleep 5
@@ -59,11 +61,11 @@ done
 echo "ok   ${#RULES[@]} alert rules provisioned"
 
 # 2. Dashboard queries run on Loki.
-python3 - "$DASHBOARD" "$LOKI" <<'PY'
+python3 - "$LOKI" "${DASHBOARDS[@]}" <<'PY'
 import json, sys, time, urllib.parse, urllib.request
-dash, loki = sys.argv[1], sys.argv[2]
+loki, dashes = sys.argv[1], sys.argv[2:]
 n = 0
-for p in json.load(open(dash))["panels"]:
+for p in [p for d in dashes for p in json.load(open(d))["panels"]]:
     for t in p.get("targets", []):
         q = urllib.parse.urlencode({"query": t["expr"], "start": int((time.time() - 3600) * 1e9),
                                     "end": int(time.time() * 1e9), "step": "60"})
@@ -74,7 +76,7 @@ for p in json.load(open(dash))["panels"]:
         if body.get("status") != "success":
             sys.exit(f"FAIL panel {p['id']} ({p['title']}): {body}")
         n += 1
-print(f"ok   {n} dashboard queries run on Loki")
+print(f"ok   {n} dashboard queries run on Loki ({len(dashes)} dashboards)")
 PY
 
 # Baseline: on a healthy stack every rule settles to inactive (the outbox.lag
@@ -108,15 +110,23 @@ worker.append(line(level="error", service="ledger-worker", message="archive step
                    outcome="failure", reason="verify_failed", step="verify", table="journal_entries", month="2019-03"))
 fraud = [line(level="error", service="fraud-engine", message="fraud freeze still failing, retrying", event="fraud.decision",
               outcome="failure", reason="freeze_call_failed", rule="topup_velocity")]
+# Money-out, shaped like the code's own lines (service/dispatch.go, payout/results.go, service/recon.go).
+mom = [line(level="error", service="money-out-middleware", message="bank reports money moving on an attempt MOM had given up on",
+            event="transfer.late_event", outcome="failure", reason="possible_double_payment", transfer_id="00000000-0000-0000-0000-000000000001",
+            bank_middleware="bank-middleware-a", status="SUCCEEDED", parked=True),
+       line(level="error", service="money-out-middleware", message="reconciliation exception", event="transfer.recon",
+            outcome="failure", reason="bank_status_mismatch", check=1, transfer_id="00000000-0000-0000-0000-000000000002")]
+payout = [line(level="error", service="payout-adapter", message="payout void refused by the core, retrying",
+               event="payout.result_applied", outcome="failure", reason="void_refused", transfer_id="00000000-0000-0000-0000-000000000003")]
 streams = []
-for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud)):
+for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout)):
     for i, l in enumerate(lines):
         streams.append({"stream": {"service": svc, "level": json.loads(l)["level"], "synthetic": "true"},
                         "values": [[str(now + i), l]]})
 req = urllib.request.Request(f"{loki}/loki/api/v1/push", json.dumps({"streams": streams}).encode(),
                              {"Content-Type": "application/json"})
 urllib.request.urlopen(req, timeout=10)
-print(f"ok   pushed {len(api) + len(worker) + len(fraud)} synthetic lines")
+print(f"ok   pushed {len(api) + len(worker) + len(fraud) + len(mom) + len(payout)} synthetic lines")
 PY
 
 wait_states "inactive|normal|missing|nodata" 150 || fail "alerts did not trip within 150s: $states"

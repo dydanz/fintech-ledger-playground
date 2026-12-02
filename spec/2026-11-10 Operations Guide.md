@@ -55,7 +55,7 @@ When the reconciler reports drift, `make rebuild-projections` recomputes the pro
 - partitions running out;
 - archiver failing.
 
-`make check-alerts` checks that the rules load, the dashboard queries run, and the alerts trip on synthetic log lines.
+`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json` and `money-out.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
 
 ## 2. Logging and observability
 

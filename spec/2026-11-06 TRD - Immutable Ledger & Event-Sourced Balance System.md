@@ -857,7 +857,7 @@ P3 adds `deploy/grafana/provisioning/alerting/ledger.yaml`: folder `ledger`, gro
   - **P5.1:** "reconcile failure" is any `ledger.reconcile` failure in 5 m (page). This includes `pg_error`, because a run that can't complete proves nothing.
   - **P5.3:** "partitions running out" is any `ledger.partition` failure in 2 h (ticket). The job runs hourly.
   - **P6.1:** "archiver failing" is any `ledger.archive` failure in 25 h (ticket). The job runs daily. A legal-hold skip is `denied`, so it doesn't fire.
-- **Verification.** `make check-alerts` (`scripts/check-alerts.sh`) checks four things:
+- **Verification.** `make check-alerts` (`scripts/check-alerts.sh`) checks four things, for these rules and for money-out's three (`spec/money-out` TRD §9):
   - the rules are provisioned;
   - every dashboard query runs on Loki;
   - every rule is quiet on a healthy stack;
