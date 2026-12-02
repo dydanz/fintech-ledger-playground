@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e
+.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -6,6 +6,9 @@ up: ## build and start everything, then load any new alert rules into Grafana
 
 down:
 	docker compose down
+
+rename-volumes: ## one-time copy of the old auth-api_* volumes into fintech-ledger_* (stop both stacks first; see the Operations Guide)
+	./scripts/rename-volumes.sh auth-api fintech-ledger
 
 reset: ## drop all volumes (the next `up` migrates an empty database)
 	docker compose down -v

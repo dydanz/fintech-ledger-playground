@@ -1,4 +1,4 @@
-name: auth-api
+name: fintech-ledger
 
 # Container stdout is kept by the json-file driver (rotated) and tailed from
 # the Docker socket by Grafana Alloy, which ships it to Loki. Only containers
@@ -31,7 +31,7 @@ services:
       context: .
       args:
         CMD: api
-    image: auth-api:local
+    image: fintech-ledger:local
     environment:
       SERVICE_NAME: auth-api
       HTTP_ADDR: ":8080"
