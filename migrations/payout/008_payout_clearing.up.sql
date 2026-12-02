@@ -1,7 +1,8 @@
 -- 008_payout_clearing.up.sql (spec/money-out TRD §2.2, H1)
--- The SYSTEM ledger payouts are debited into: its balance (the sum of its
--- journal lines) is exactly the money in flight to the banks. A payout's
--- debit moves the amount here; a failed payout's void moves it back.
+-- The SYSTEM ledger payouts are debited into. A payout's debit moves the
+-- amount here; a failed payout's void moves it back; a succeeded payout makes
+-- no entry, so its money stays (H1). The balance (the sum of its journal
+-- lines) is the money in flight plus everything paid out (TRD §2.2, Q11).
 --
 -- This lives in migrations/payout, not migrations/: it is applied by its own
 -- migrate service (version table payout_schema_migrations), so the core's
