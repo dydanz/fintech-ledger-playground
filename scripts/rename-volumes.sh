@@ -5,13 +5,16 @@
 # <from>_<name>, it creates <to>_<name> with compose's labels, so compose adopts
 # it, and copies the data. The source volumes are only read, never changed or
 # deleted. Refuses while a container of either project exists, or if a target
-# volume already holds data.
+# volume already holds data. Files, ownership, modes, times and extended
+# attributes are copied.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 from=${1:?usage: $0 <from-project> <to-project>}
 to=${2:?usage: $0 <from-project> <to-project>}
 [[ "$from" != "$to" ]] || { echo "rename-volumes: from and to are the same" >&2; exit 2; }
-image=alpine:3.22
+# GNU cp: its -a keeps extended attributes, which the archive store keeps its
+# bucket settings in (Object Lock). BusyBox cp -a (alpine) drops them.
+image=debian:bookworm-slim
 
 for p in "$from" "$to"; do
   if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$p")" ]]; then
