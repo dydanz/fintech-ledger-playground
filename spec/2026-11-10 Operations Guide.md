@@ -6,7 +6,17 @@ How to run, observe, migrate and test the stack locally. API details are in the 
 
 `make up` builds and starts everything with `docker compose`. It then reloads Grafana's alert rules (`scripts/grafana-reload.sh`), because Grafana only reads them at startup.
 
-**Compose project name:** the project is still called `auth-api` (`name:` in `docker-compose.yml`), so the data volumes are `auth-api_pgdata`, `auth-api_kafkadata` and so on. The name was kept on purpose when the project became `fintech-ledger-playground`, because changing it would make Docker start on new, empty volumes. Throwaway runs override it with `COMPOSE_PROJECT_NAME=…`.
+**Compose project name:** `fintech-ledger` (`name:` in `docker-compose.yml`), so the containers are `fintech-ledger-<service>-1` and the data volumes `fintech-ledger_pgdata`, `fintech-ledger_kafkadata` and so on. The auth service's image is `fintech-ledger:local`; the service itself is still called auth-api (its `SERVICE_NAME`, log label and dashboard). Throwaway runs override the project with `COMPOSE_PROJECT_NAME=…`.
+
+**Coming from the old name `auth-api`:** a renamed project starts on new, empty volumes. To keep your data, copy the old volumes once, then start as usual:
+
+```bash
+docker compose -p auth-api down        # stop the old stack; its volumes are kept
+make rename-volumes                    # copies each auth-api_<volume> into fintech-ledger_<volume>
+make up
+```
+
+`make rename-volumes` refuses while any `auth-api` or `fintech-ledger` container exists, or when a target volume already has data. It never changes or deletes the old volumes: once the new stack looks right, remove them with `docker volume rm auth-api_pgdata …`. The old `auth-api:local` image can go too (`docker image rm auth-api:local`).
 
 | Service | Where | What it does |
 | :--- | :--- | :--- |
