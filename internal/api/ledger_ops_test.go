@@ -345,17 +345,19 @@ func TestOpsAccountTransactions(t *testing.T) {
 // keep the actor and the rule, never the reason.
 func TestOpsAccountEventsOmitFreezeReason(t *testing.T) {
 	h := newOpsHarness(t)
-	if w := h.do("POST", "/internal/v1/accounts/"+h.acct+"/freeze", opsToken, "f-1", `{"reason":"customer called about card 4111","rule":"topup_velocity"}`); w.Code != http.StatusOK {
+	if w := h.do("POST", "/internal/v1/accounts/"+h.acct+"/freeze", opsToken, "f-1", `{"reason":"customer called about card 4111111111111111","rule":"topup_velocity"}`); w.Code != http.StatusOK {
 		t.Fatalf("freeze: %d %s", w.Code, w.Body)
 	}
-	if w := h.do("POST", "/internal/v1/accounts/"+h.acct+"/unfreeze", opsToken, "u-1", `{"reason":"verified by phone 0812"}`); w.Code != http.StatusOK {
+	if w := h.do("POST", "/internal/v1/accounts/"+h.acct+"/unfreeze", opsToken, "u-1", `{"reason":"verified by phone 081234567890"}`); w.Code != http.StatusOK {
 		t.Fatalf("unfreeze: %d %s", w.Code, w.Body)
 	}
 	w := h.do("GET", "/internal/v1/accounts/"+h.acct+"/events", opsToken, "", "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("account events: %d %s", w.Code, w.Body)
 	}
-	for _, secret := range []string{"4111", "0812", "customer called", "verified by"} {
+	// Full numbers: a 4-digit fragment such as "4111" also turns up by chance in
+	// timestamps and ids (e.g. occurred_at 13:20:08.411194Z) and failed the test.
+	for _, secret := range []string{"4111111111111111", "081234567890", "customer called", "verified by"} {
 		if strings.Contains(w.Body.String(), secret) {
 			t.Fatalf("account events contain %q:\n%s", secret, w.Body)
 		}
