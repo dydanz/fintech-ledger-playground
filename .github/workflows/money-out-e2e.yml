@@ -47,8 +47,10 @@ jobs:
       - name: e2e (P§5's 16 scenarios)
         timeout-minutes: 15
         run: E2E_KEEP=1 make test-money-out-e2e   # kept for the logs below
-      - name: Compose logs on failure
-        if: failure()
+      # cancelled() too: a job past its timeout-minutes is cancelled, not
+      # failed, and run 46567832504 hit the 45-minute limit without logs.
+      - name: Compose logs on failure or timeout
+        if: failure() || cancelled()
         run: |
           export COMPOSE_PROJECT_NAME=money-out-e2e COMPOSE_FILE=$PWD/docker-compose.yml:$PWD/deploy/e2e/money-out.yml COMPOSE_PROFILES=money-out
           docker compose logs --no-color --tail=200 || true

@@ -180,10 +180,12 @@ func TestHappyPath(t *testing.T) {
 	if code != 200 || m["final_state"] != "SETTLED" || m["debited_amt"] != 1502500.0 || m["core_settlement_id"] == "" {
 		t.Fatalf("execute: %d %v", code, m)
 	}
-	// The bank marks a webhook delivered once our 200 reaches it.
+	// The bank marks a webhook delivered once our 200 reaches it, in the
+	// goroutine that sent it: ACK-1's mark can land after ACK-2's on a slow
+	// runner, so wait for both (CI run 46856102261).
 	var s map[string]any
 	for i := 0; i < 50; i++ {
-		if s = e.status("TRX-C-1"); s["ack_2_completed"] == true {
+		if s = e.status("TRX-C-1"); s["ack_1_completed"] == true && s["ack_2_completed"] == true {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
