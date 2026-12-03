@@ -23,6 +23,8 @@ func (r TransferRequest) Validate() error {
 		return fmt.Errorf("%w: transfer_id must be a lowercase UUID", ErrInvalidRequest)
 	case r.AttemptNo < 1:
 		return fmt.Errorf("%w: attempt_no must be 1 or more", ErrInvalidRequest)
+	case r.AttemptSeq < 0:
+		return fmt.Errorf("%w: attempt_seq must not be negative", ErrInvalidRequest)
 	case !ValidRail(r.Rail):
 		return fmt.Errorf("%w: unknown rail %q", ErrInvalidRequest, r.Rail)
 	case !bankCodePattern.MatchString(r.Beneficiary.BankCode):
@@ -42,6 +44,9 @@ func (r TransferRequest) Validate() error {
 func (q StatusInquiry) Validate() error {
 	if !uuidPattern.MatchString(q.TransferID) || !uuidPattern.MatchString(q.RequestID) {
 		return fmt.Errorf("%w: transfer_id and request_id must be lowercase UUIDs", ErrInvalidRequest)
+	}
+	if q.AttemptSeq < 0 {
+		return fmt.Errorf("%w: attempt_seq must not be negative", ErrInvalidRequest)
 	}
 	return nil
 }

@@ -30,7 +30,7 @@ type bank struct {
 	result    contract.BankResult
 	delay     time.Duration
 	transfers []contract.TransferRequest
-	inquiries [][2]string
+	inquiries []contract.StatusInquiry
 }
 
 func (b *bank) Transfer(ctx context.Context, req contract.TransferRequest) contract.BankResult {
@@ -45,10 +45,10 @@ func (b *bank) Transfer(ctx context.Context, req contract.TransferRequest) contr
 	return res
 }
 
-func (b *bank) InquireStatus(_ context.Context, transferID, requestID string) contract.BankResult {
+func (b *bank) InquireStatus(_ context.Context, q contract.StatusInquiry) contract.BankResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.inquiries = append(b.inquiries, [2]string{transferID, requestID})
+	b.inquiries = append(b.inquiries, q)
 	return b.result
 }
 
@@ -85,7 +85,7 @@ func newEnv(t *testing.T, foreign bool, timeout time.Duration) *env {
 
 func request() contract.TransferRequest {
 	return contract.TransferRequest{RequestID: "01a210a5-5380-7000-8000-000000000001", TransferID: "01a1d000-0000-7000-8000-000000000001",
-		AttemptNo: 1, Rail: "BIFAST", Amount: contract.Amount{Value: "750965.00", Currency: "IDR"},
+		AttemptNo: 1, AttemptSeq: 1001, Rail: "BIFAST", Amount: contract.Amount{Value: "750965.00", Currency: "IDR"},
 		Beneficiary: contract.Beneficiary{BankCode: "014", AccountNo: "0201245681"}}
 }
 
@@ -98,7 +98,7 @@ func TestTransferSignedAndAnswered(t *testing.T) {
 		t.Fatalf("outcome = %+v", o)
 	}
 	if len(e.bank.transfers) != 1 || e.bank.transfers[0].Nonce == "" || e.bank.transfers[0].IssuedAt.IsZero() ||
-		e.bank.transfers[0].RequestID != request().RequestID {
+		e.bank.transfers[0].RequestID != request().RequestID || e.bank.transfers[0].AttemptSeq != request().AttemptSeq {
 		t.Fatalf("bank saw %+v", e.bank.transfers)
 	}
 	// Each call is a fresh nonce: a second one isn't a replay.
@@ -110,8 +110,9 @@ func TestTransferSignedAndAnswered(t *testing.T) {
 func TestInquire(t *testing.T) {
 	e := newEnv(t, false, 5*time.Second)
 	e.bank.result = contract.BankResult{Status: contract.StatusProcessing, ReachedBank: true}
-	o := e.client.Inquire(e.ctx, "bmw-a", request().TransferID, request().RequestID)
-	if o.Result.Status != contract.StatusProcessing || o.Reason != "ok" || len(e.bank.inquiries) != 1 || e.bank.inquiries[0][1] != request().RequestID {
+	q := contract.StatusInquiry{TransferID: request().TransferID, RequestID: request().RequestID, AttemptSeq: request().AttemptSeq}
+	o := e.client.Inquire(e.ctx, "bmw-a", q)
+	if o.Result.Status != contract.StatusProcessing || o.Reason != "ok" || len(e.bank.inquiries) != 1 || e.bank.inquiries[0] != q {
 		t.Fatalf("outcome = %+v, bank saw %v", o, e.bank.inquiries)
 	}
 }

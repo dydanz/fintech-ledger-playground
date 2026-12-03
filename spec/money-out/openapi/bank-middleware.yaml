@@ -26,6 +26,7 @@ paths:
                 request_id: {type: string, format: uuid, description: "One per attempt: the bank-side idempotency key"}
                 transfer_id: {type: string, format: uuid}
                 attempt_no: {type: integer, minimum: 1}
+                attempt_seq: {type: integer, format: int64, minimum: 1, description: "MOM's sequence number for the attempt, unique across all transfers. For a bank whose reference field is too short for request_id (bank B's 8-character TransactionID); others ignore it. Absent for an attempt from before it"}
                 rail: {$ref: 'common.yaml#/components/schemas/Rail'}
                 amount: {$ref: 'common.yaml#/components/schemas/Amount'}
                 beneficiary: {$ref: 'common.yaml#/components/schemas/Beneficiary'}
@@ -49,6 +50,7 @@ paths:
               properties:
                 transfer_id: {type: string, format: uuid}
                 request_id: {type: string, format: uuid}
+                attempt_seq: {type: integer, format: int64, minimum: 1, description: "As sent with the attempt's transfer request; absent if it had none"}
       responses:
         "200": {description: The canonical answer, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/BankResult'}}}}
         "400": {description: invalid_input, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}

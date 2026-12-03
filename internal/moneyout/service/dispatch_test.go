@@ -64,6 +64,7 @@ type scripted struct {
 	onTransfer func(contract.TransferRequest) // runs before answering
 	transfers  []contract.TransferRequest
 	inquiries  int
+	asked      []contract.StatusInquiry
 }
 
 func (s *scripted) Transfer(ctx context.Context, req contract.TransferRequest) contract.BankResult {
@@ -82,11 +83,12 @@ func (s *scripted) Transfer(ctx context.Context, req contract.TransferRequest) c
 	return res
 }
 
-func (s *scripted) InquireStatus(_ context.Context, transferID, _ string) contract.BankResult {
+func (s *scripted) InquireStatus(_ context.Context, q contract.StatusInquiry) contract.BankResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inquiries++
-	if r, ok := s.inquiryFor[transferID]; ok {
+	s.asked = append(s.asked, q)
+	if r, ok := s.inquiryFor[q.TransferID]; ok {
 		return r
 	}
 	return s.inquiry
@@ -311,6 +313,17 @@ func TestTimeoutThenInquirySucceedsNoOtherBank(t *testing.T) {
 	if e.banks["bmw-c"].calls()+e.banks["bmw-d"].calls() != 0 || e.banks["bmw-a"].calls() != 1 {
 		t.Fatalf("calls a=%d c=%d d=%d", e.banks["bmw-a"].calls(), e.banks["bmw-c"].calls(), e.banks["bmw-d"].calls())
 	}
+	// The inquiry names the attempt the way it was sent: its request_id and
+	// attempt_seq (bank B's TransactionID, #99).
+	sent, a := e.banks["bmw-a"].transfers[0], e.attempts(id)[0]
+	if sent.AttemptSeq < 1 || sent.AttemptSeq != a.AttemptSeq {
+		t.Fatalf("sent attempt_seq %d, stored %d", sent.AttemptSeq, a.AttemptSeq)
+	}
+	for _, q := range e.banks["bmw-a"].asked {
+		if q != (contract.StatusInquiry{TransferID: id, RequestID: sent.RequestID, AttemptSeq: sent.AttemptSeq}) {
+			t.Fatalf("inquiry %+v, want attempt %s / seq %d", q, sent.RequestID, sent.AttemptSeq)
+		}
+	}
 }
 
 // P§5 #5: A definitively rejects with RAIL_UNAVAILABLE → failover → C succeeds.
@@ -326,6 +339,12 @@ func TestRailUnavailableFailsOver(t *testing.T) {
 	as := e.attempts(id)
 	if len(as) != 2 || as[0].Status != "FAILED" || as[0].Reason != "RAIL_UNAVAILABLE" || as[1].BankMiddleware != "bmw-c" {
 		t.Fatalf("attempts = %+v", as)
+	}
+	// Each attempt has its own attempt_seq, sent with it.
+	if as[0].AttemptSeq < 1 || as[1].AttemptSeq <= as[0].AttemptSeq ||
+		e.banks["bmw-a"].transfers[0].AttemptSeq != as[0].AttemptSeq || e.banks["bmw-c"].transfers[0].AttemptSeq != as[1].AttemptSeq {
+		t.Fatalf("attempt_seq: stored %d, %d; sent %d, %d", as[0].AttemptSeq, as[1].AttemptSeq,
+			e.banks["bmw-a"].transfers[0].AttemptSeq, e.banks["bmw-c"].transfers[0].AttemptSeq)
 	}
 }
 

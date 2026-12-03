@@ -135,9 +135,15 @@ const (
 // TransferRequest is MOM's signed request to a bank middleware, one per
 // attempt (P§2.3).
 type TransferRequest struct {
-	RequestID   string      `json:"request_id"`
-	TransferID  string      `json:"transfer_id"`
-	AttemptNo   int         `json:"attempt_no"`
+	RequestID  string `json:"request_id"`
+	TransferID string `json:"transfer_id"`
+	AttemptNo  int    `json:"attempt_no"`
+	// AttemptSeq is the attempt's number from MOM's attempts sequence:
+	// unique across all transfers, unlike attempt_no. It's for a bank whose
+	// reference field is too short for request_id (bank B's 8-character
+	// TransactionID, #99); other bank middlewares ignore it. 0 means unset
+	// (an attempt created before it existed).
+	AttemptSeq  int64       `json:"attempt_seq,omitempty"`
 	Rail        string      `json:"rail"`
 	Amount      Amount      `json:"amount"`
 	Beneficiary Beneficiary `json:"beneficiary"`
@@ -149,6 +155,7 @@ type TransferRequest struct {
 type StatusInquiry struct {
 	TransferID string `json:"transfer_id"`
 	RequestID  string `json:"request_id"`
+	AttemptSeq int64  `json:"attempt_seq,omitempty"` // as on the attempt's TransferRequest
 }
 
 // BankStatusReported is an asynchronous status from a bank middleware

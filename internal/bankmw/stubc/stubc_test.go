@@ -435,9 +435,9 @@ func TestRestartMidHandshakeNeverExecutes(t *testing.T) {
 	e.waitLog(`"reason":"shutdown"`)
 	e.start() // and starts again, with no sessions
 	e.waitLog(`"reason":"unknown_session"`)
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusProcessing, "", false, true, "AWAITING_EXECUTE")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusProcessing, "", false, true, "AWAITING_EXECUTE")
 	time.Sleep(500 * time.Millisecond)
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusFailed, contract.ReasonOther, true, true, "EXPIRED")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusFailed, contract.ReasonOther, true, true, "EXPIRED")
 	if c := e.calls(); c["execute"] != 0 {
 		t.Fatalf("executed after a restart: %v", c)
 	}
@@ -454,7 +454,7 @@ func TestInitiateTimeoutIsUnknownAndNeverExecutes(t *testing.T) {
 	if c := e.calls(); c["aaa-verify"] != 0 || c["execute"] != 0 {
 		t.Fatalf("calls = %v", c)
 	}
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusProcessing, "", false, true, "AWAITING_AAA_VERIFY")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusProcessing, "", false, true, "AWAITING_AAA_VERIFY")
 }
 
 func TestInitiateRefusals(t *testing.T) {
@@ -619,7 +619,7 @@ func TestLostTerminalReportRecoveredByInquiry(t *testing.T) {
 	req := e.bifast()
 	want(t, e.bank.Transfer(e.ctx, req), contract.StatusAccepted, "", false, true, "")
 	e.waitLog(`"reason":"report_failed"`)
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusSucceeded, "", false, true, "SETTLED")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusSucceeded, "", false, true, "SETTLED")
 }
 
 func TestCloseStopsSessions(t *testing.T) {
@@ -667,7 +667,7 @@ func TestInquireStatusMapping(t *testing.T) {
 			}))
 			defer srv.Close()
 			e := newEnv(t, opts{bankURL: srv.URL})
-			got := e.bank.InquireStatus(e.ctx, tid, "01a210a5-5380-7000-8000-0000000000ff")
+			got := e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: "01a210a5-5380-7000-8000-0000000000ff"})
 			want(t, got, w.status, w.reason, w.retry, w.reached, state)
 			if state == "SETTLED" && got.BankReference != "CORE-1" {
 				t.Fatalf("bank_reference = %q", got.BankReference)
@@ -675,9 +675,9 @@ func TestInquireStatusMapping(t *testing.T) {
 		})
 	}
 	e := std(t)
-	want(t, e.bank.InquireStatus(e.ctx, tid, "01a210a5-5380-7000-8000-0000000000ff"), contract.StatusFailed, contract.ReasonOther, true, false, "NOT_FOUND")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: "01a210a5-5380-7000-8000-0000000000ff"}), contract.StatusFailed, contract.ReasonOther, true, false, "NOT_FOUND")
 	e.fault(`{"match":{"step":"status"},"action":"status","http_status":500}`)
-	want(t, e.bank.InquireStatus(e.ctx, tid, "01a210a5-5380-7000-8000-0000000000ff"), contract.StatusUnknown, "", false, true, "")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: "01a210a5-5380-7000-8000-0000000000ff"}), contract.StatusUnknown, "", false, true, "")
 }
 
 // The AAA digest and signature from the contract's own example (S:C §3),

@@ -22,6 +22,7 @@ func TestTransferRequestValidate(t *testing.T) {
 		"request_id":  func(r *contract.TransferRequest) { r.RequestID = "x" },
 		"transfer_id": func(r *contract.TransferRequest) { r.TransferID = "01A1D000-0000-7000-8000-000000000001" },
 		"attempt_no":  func(r *contract.TransferRequest) { r.AttemptNo = 0 },
+		"attempt_seq": func(r *contract.TransferRequest) { r.AttemptSeq = -1 },
 		"rail":        func(r *contract.TransferRequest) { r.Rail = "SWIFT" },
 		"rail case":   func(r *contract.TransferRequest) { r.Rail = "bifast" },
 		"amount":      func(r *contract.TransferRequest) { r.Amount.Value = "2500000.50" },
@@ -44,7 +45,14 @@ func TestStatusInquiryValidate(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []contract.StatusInquiry{{TransferID: ok.TransferID}, {RequestID: ok.RequestID}, {TransferID: "x", RequestID: "y"}} {
+	withSeq := ok
+	withSeq.AttemptSeq = 42
+	if err := withSeq.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	negative := ok
+	negative.AttemptSeq = -1
+	for _, bad := range []contract.StatusInquiry{{TransferID: ok.TransferID}, {RequestID: ok.RequestID}, {TransferID: "x", RequestID: "y"}, negative} {
 		if err := bad.Validate(); !errors.Is(err, contract.ErrInvalidRequest) {
 			t.Errorf("%+v: %v", bad, err)
 		}

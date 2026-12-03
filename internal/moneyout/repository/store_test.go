@@ -159,8 +159,9 @@ func TestOneOpenAttemptPerTransfer(t *testing.T) {
 	e.insert(tr)
 	attempt := func(no int) error {
 		return e.store.InTx(e.ctx, func(tx *repository.Tx) error {
-			return tx.InsertAttempt(e.ctx, repository.Attempt{TransferID: tr.ID, AttemptNo: no, RequestID: uuid.NewString(),
+			_, err := tx.InsertAttempt(e.ctx, repository.Attempt{TransferID: tr.ID, AttemptNo: no, RequestID: uuid.NewString(),
 				BankMiddleware: "bank-middleware-a", Rail: contract.RailBIFAST, Status: string(transfer.Dispatching)})
+			return err
 		})
 	}
 	if err := attempt(1); err != nil {
@@ -262,5 +263,34 @@ func TestOutboxRepo(t *testing.T) {
 	}
 	if pending, _, err := ob.Lag(e.ctx); err != nil || pending != 1 {
 		t.Fatalf("lag pending = %d, %v", pending, err)
+	}
+}
+
+// #99: every attempt gets its own attempt_seq from a database sequence, the
+// id a bank with a short reference field (bank B) sees. It's returned on
+// insert and read back with the attempt, and never repeats.
+func TestAttemptSeqUniquePerAttempt(t *testing.T) {
+	e := newEnv(t)
+	seen := map[int64]bool{}
+	var last int64
+	for i := 0; i < 3; i++ {
+		tr := newTransfer()
+		e.insert(tr)
+		var seq int64
+		if err := e.store.InTx(e.ctx, func(tx *repository.Tx) error {
+			var err error
+			seq, err = tx.InsertAttempt(e.ctx, repository.Attempt{TransferID: tr.ID, AttemptNo: 1, RequestID: uuid.NewString(),
+				BankMiddleware: "bank-middleware-b", Rail: contract.RailIntrabank, Status: string(transfer.Dispatching)})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if seq < 1 || seq <= last || seen[seq] {
+			t.Fatalf("attempt_seq %d after %d (seen %v)", seq, last, seen)
+		}
+		seen[seq], last = true, seq
+		if _, as, err := e.store.GetTransfer(e.ctx, tr.ID); err != nil || len(as) != 1 || as[0].AttemptSeq != seq {
+			t.Fatalf("read back %+v, %v; want attempt_seq %d", as, err, seq)
+		}
 	}
 }

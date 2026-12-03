@@ -149,7 +149,8 @@ func (b *Bank) Transfer(ctx context.Context, req contract.TransferRequest) contr
 
 // InquireStatus asks S:A about the transfer sent as partnerReferenceNo =
 // request_id (T§11.1 status rows).
-func (b *Bank) InquireStatus(ctx context.Context, transferID, requestID string) contract.BankResult {
+func (b *Bank) InquireStatus(ctx context.Context, q contract.StatusInquiry) contract.BankResult {
+	transferID, requestID := q.TransferID, q.RequestID
 	a := b.call(ctx, "status", "/v1.0/transfer/status", contract.TransferRequest{TransferID: transferID, RequestID: requestID},
 		map[string]any{"originalPartnerReferenceNo": requestID, "serviceCode": "18",
 			"transactionDate": b.cfg.Now().In(wib).Format(time.RFC3339)})

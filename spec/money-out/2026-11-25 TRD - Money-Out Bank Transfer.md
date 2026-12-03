@@ -230,7 +230,7 @@ Its own Postgres database on the compose server, user `money_out`, migrated from
 | Table | Columns (main) | Notes |
 | :--- | :--- | :--- |
 | `transfers` | `transfer_id` PK, `payload_hash`, `amount BIGINT`, `currency`, `bank_code`, `account_no`, `metadata JSONB`, `state`, `version`, `routing JSONB` (candidates and why each was chosen or skipped), `current_attempt`, `core_ack` (`none / pending / done`), `core_transaction_id`, `created_at`, `updated_at` | The unique `transfer_id` is the idempotency gate. Every state change is `UPDATE … WHERE transfer_id = $1 AND version = $2` (P§3.2). CHECK on `state`, and `amount > 0`. |
-| `attempts` | `(transfer_id, attempt_no)` PK, `request_id` UNIQUE, `bank_middleware`, `rail`, `status`, `reason`, `retry_elsewhere`, `bank_reference`, `bank_raw_code`, `reached_bank`, `next_inquiry_at`, `inquiry_deadline`, timestamps | At most one open attempt per transfer: a partial unique index on `transfer_id WHERE status IN ('DISPATCHING','ACCEPTED','PROCESSING','UNKNOWN')` |
+| `attempts` | `(transfer_id, attempt_no)` PK, `request_id` UNIQUE, `attempt_seq` UNIQUE (one sequence across all transfers, up to 36⁸ − 1; NULL for attempts from before it, #99), `bank_middleware`, `rail`, `status`, `reason`, `retry_elsewhere`, `bank_reference`, `bank_raw_code`, `reached_bank`, `next_inquiry_at`, `inquiry_deadline`, timestamps | At most one open attempt per transfer: a partial unique index on `transfer_id WHERE status IN ('DISPATCHING','ACCEPTED','PROCESSING','UNKNOWN')` |
 | `outbox` | as `ledger.outbox`: `id`, `topic`, `key`, `event_id`, `payload`, `headers`, `published_at` | Written in the same transaction as each state change (P§3.5) |
 | `processed_events` | `event_id` PK, `topic`, `processed_at` | Consumer dedupe (bank events, core acks, commands) |
 | `breakers` | `(bank_middleware, rail)` PK, `state`, `failures`, `window_start`, `opened_at`, `probes_in_flight`, `version` | Shared across MOM instances (P§3.3) |
@@ -374,6 +374,7 @@ Rows marked **(A)** are assumptions: the contract shows only the success path fo
 | Beneficiary inquiry `AccountStatus: ACTIVE` | continue | — |
 | `AccountStatus: CLOSED` **(A)**, `DORMANT` **(A)** | FAILED | `ACCOUNT_CLOSED`, false |
 | Transfer `Status: Success` | SUCCEEDED | — |
+| Transfer `409` duplicate `TransactionID` **(A)** | UNKNOWN | — (the status inquiry decides) |
 | Transfer error body `ErrorCode` **(A, schema not in contract)** | FAILED per code | per code |
 | Transfer timeout or 5xx | UNKNOWN | — |
 | Status `SettlementState: SETTLED` | SUCCEEDED | — |
@@ -440,6 +441,7 @@ Webhooks are accepted only for a live session in this process, matching `bank_se
 7. **S:C debits a fee from our vault on top of the amount** (`debited_amt = remit_amt + fee_amt`). The beneficiary gets the full amount. Who bears the fee (Q9)?
 8. **S:B's single transfer has no beneficiary bank code.** BCA's corporate transfer is BCA-to-BCA. So B is treated as an intrabank rail to 014, with an RTOL assumption (A).
 9. **Source account per BMW** (`sourceAccountNo`, `SourceAccountNumber`, `source_vault_id`, `funding-acct-no`) is configuration. Values come from the contract examples.
+10. **S:B's `TransactionID` is 8 characters**, too short for `request_id`. The BMW sends the attempt's `attempt_seq` (MOM's sequence) in base36, so two attempts never share one (#99). A hash of `request_id` could collide, and the colliding transfer's status inquiry would read the other transfer's status. Unconfirmed with the bank (A): the scope of uniqueness (per day or forever), whether letters are allowed, and whether the status lookup also matches `OriginalReferenceID`.
 
 ### 12.2 Questions (Q1–Q10 answered 2026-11-25: Q1 H1, Q2–Q10 as recommended; Q11 answered 2026-12-01)
 

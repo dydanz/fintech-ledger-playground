@@ -325,7 +325,7 @@ func (b *Bank) run(s *session) {
 				return
 			}
 			polls++
-			res := b.InquireStatus(ctx, s.req.TransferID, s.ref())
+			res := b.InquireStatus(ctx, contract.StatusInquiry{TransferID: s.req.TransferID, RequestID: s.ref()})
 			switch {
 			case res.Status == contract.StatusProcessing:
 				failedInARow = 0
@@ -403,7 +403,8 @@ func (a statusAnswer) result() contract.BankResult {
 
 // InquireStatus is the status poll, by pg_trx_ref (= request_id). It needs
 // no session, so it works after a restart.
-func (b *Bank) InquireStatus(ctx context.Context, transferID, requestID string) contract.BankResult {
+func (b *Bank) InquireStatus(ctx context.Context, q contract.StatusInquiry) contract.BankResult {
+	transferID, requestID := q.TransferID, q.RequestID
 	r := b.call(ctx, "status", http.MethodGet, "/v2/remit/async/status/"+url.PathEscape(requestID),
 		contract.TransferRequest{TransferID: transferID, RequestID: requestID}, nil)
 	if r.Status == http.StatusNotFound {

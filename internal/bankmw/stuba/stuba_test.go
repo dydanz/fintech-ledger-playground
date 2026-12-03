@@ -159,7 +159,7 @@ func TestTimeoutIsUnknownThenInquirySucceeds(t *testing.T) {
 	e.fault(`{"match":{"step":"transfer"},"action":"timeout","delay_ms":3000}`)
 	req := e.request(contract.RailBIFAST)
 	want(t, e.bank.Transfer(e.ctx, req), contract.StatusUnknown, "", false, true, "")
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusSucceeded, "", false, true, "00")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusSucceeded, "", false, true, "00")
 }
 
 // T§11.1 (A): limit and source funds are ours or this bank's: retry elsewhere.
@@ -223,12 +223,12 @@ func TestInquireStatusMapping(t *testing.T) {
 	e.fault(`{"match":{"step":"transfer"},"action":"pending_then_fail","polls":1}`)
 	req := e.request(contract.RailBIFAST)
 	e.bank.Transfer(e.ctx, req)
-	want(t, e.bank.InquireStatus(e.ctx, tid, req.RequestID), contract.StatusProcessing, "", false, true, "03")
-	want(t, e.bank.InquireStatus(e.ctx, tid, req.RequestID), contract.StatusFailed, contract.ReasonBankRejected, true, true, "06")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: req.RequestID}), contract.StatusProcessing, "", false, true, "03")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: req.RequestID}), contract.StatusFailed, contract.ReasonBankRejected, true, true, "06")
 	// 07: the bank has no such transfer; it can't have moved money.
-	want(t, e.bank.InquireStatus(e.ctx, tid, "01a1d000-0000-7000-8000-00000000ffff"), contract.StatusFailed, contract.ReasonOther, true, false, "07")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: "01a1d000-0000-7000-8000-00000000ffff"}), contract.StatusFailed, contract.ReasonOther, true, false, "07")
 	e.fault(`{"match":{"step":"status"},"action":"status","http_status":503}`)
-	want(t, e.bank.InquireStatus(e.ctx, tid, req.RequestID), contract.StatusUnknown, "", false, true, "")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: req.RequestID}), contract.StatusUnknown, "", false, true, "")
 }
 
 // Connection refused: provably never reached the bank, so MOM may retry here.

@@ -64,8 +64,8 @@ func (c *Client) Transfer(ctx context.Context, bmw string, req contract.Transfer
 }
 
 // Inquire asks for an attempt's status.
-func (c *Client) Inquire(ctx context.Context, bmw, transferID, requestID string) Outcome {
-	body, err := json.Marshal(contract.StatusInquiry{TransferID: transferID, RequestID: requestID})
+func (c *Client) Inquire(ctx context.Context, bmw string, q contract.StatusInquiry) Outcome {
+	body, err := json.Marshal(q)
 	if err != nil {
 		return notSent("invalid_input", true)
 	}
