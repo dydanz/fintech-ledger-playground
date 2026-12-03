@@ -296,8 +296,8 @@ func TestRemitTimeoutOr5xxIsUnknown(t *testing.T) {
 	e.fault(`{"match":{"step":"remit-single"},"action":"timeout","delay_ms":2000}`)
 	req := e.bifast()
 	want(t, e.bank.Transfer(e.ctx, req), contract.StatusUnknown, "", false, true, "")
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusProcessing, "", false, true, "IN_CLEARING")
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusSucceeded, "", false, true, "SETTLED")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusProcessing, "", false, true, "IN_CLEARING")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusSucceeded, "", false, true, "SETTLED")
 	time.Sleep(50 * time.Millisecond)
 	if n := len(e.rep.all()); n != 0 {
 		t.Fatalf("an UNKNOWN transfer started a poller: %d reports", n)
@@ -327,18 +327,18 @@ func TestLostEventRecoveredByInquiry(t *testing.T) {
 	req := e.bifast()
 	want(t, e.bank.Transfer(e.ctx, req), contract.StatusAccepted, "", false, true, "")
 	e.waitLog(`"reason":"report_failed"`)
-	want(t, e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID), contract.StatusSucceeded, "", false, true, "SETTLED")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID}), contract.StatusSucceeded, "", false, true, "SETTLED")
 }
 
 func TestInquireUnknownOrderIsFailedNotReached(t *testing.T) {
 	e := std(t)
-	want(t, e.bank.InquireStatus(e.ctx, tid, "01a210a5-5380-7000-8000-00000000ffff"), contract.StatusFailed, contract.ReasonOther, true, false, "14")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: "01a210a5-5380-7000-8000-00000000ffff"}), contract.StatusFailed, contract.ReasonOther, true, false, "14")
 }
 
 func TestInquire5xxIsUnknown(t *testing.T) {
 	e := std(t)
 	e.fault(`{"match":{"step":"remit-status"},"action":"status","http_status":500}`)
-	want(t, e.bank.InquireStatus(e.ctx, tid, "01a210a5-5380-7000-8000-00000000ffff"), contract.StatusUnknown, "", false, true, "")
+	want(t, e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: tid, RequestID: "01a210a5-5380-7000-8000-00000000ffff"}), contract.StatusUnknown, "", false, true, "")
 }
 
 // After SUBMITTED, an "order not found" must never be reported as FAILED:

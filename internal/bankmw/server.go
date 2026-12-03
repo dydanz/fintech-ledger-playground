@@ -27,7 +27,7 @@ import (
 // API and the bank's answers onto the canonical status (P§2.4).
 type Bank interface {
 	Transfer(ctx context.Context, req contract.TransferRequest) contract.BankResult
-	InquireStatus(ctx context.Context, transferID, requestID string) contract.BankResult
+	InquireStatus(ctx context.Context, q contract.StatusInquiry) contract.BankResult
 }
 
 // The MOM-facing routes (T§3.5).
@@ -157,7 +157,7 @@ func (s *server) status(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	start := time.Now()
-	res, ok := s.checked(ctx, "bank.inquiry", s.d.Bank.InquireStatus(ctx, q.TransferID, q.RequestID), q.TransferID, q.RequestID)
+	res, ok := s.checked(ctx, "bank.inquiry", s.d.Bank.InquireStatus(ctx, q), q.TransferID, q.RequestID)
 	if !ok {
 		c.JSON(http.StatusOK, res)
 		return

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -65,11 +64,16 @@ func newEnv(t *testing.T, tokenTTL, timeout time.Duration, transport http.RoundT
 func (e *env) request(rail, bankCode string) contract.TransferRequest {
 	e.n++
 	return contract.TransferRequest{RequestID: "01a210a5-5380-7000-8000-0000000000" + string(rune('a'+e.n/10)) + string(rune('0'+e.n%10)),
-		TransferID: tid, AttemptNo: 1, Rail: rail, Amount: contract.Amount{Value: "750965.00", Currency: "IDR"},
+		TransferID: tid, AttemptNo: 1, AttemptSeq: int64(1000 + e.n), Rail: rail, Amount: contract.Amount{Value: "750965.00", Currency: "IDR"},
 		Beneficiary: contract.Beneficiary{BankCode: bankCode, AccountNo: acct}, IssuedAt: time.Now(), Nonce: "n"}
 }
 
 func (e *env) intrabank() contract.TransferRequest { return e.request(contract.RailIntrabank, "014") }
+
+// inquire asks about req's attempt, as MOM does: by its attempt_seq.
+func (e *env) inquire(req contract.TransferRequest) contract.BankResult {
+	return e.bank.InquireStatus(e.ctx, contract.StatusInquiry{TransferID: req.TransferID, RequestID: req.RequestID, AttemptSeq: req.AttemptSeq})
+}
 
 func (e *env) fault(body string) {
 	e.t.Helper()
@@ -113,7 +117,7 @@ func TestHappyPath(t *testing.T) {
 	if got.BankReference == "" {
 		t.Fatal("no bank_reference")
 	}
-	st := e.bank.InquireStatus(e.ctx, req.TransferID, req.RequestID)
+	st := e.inquire(req)
 	want(t, st, contract.StatusSucceeded, "", false, true, "SETTLED")
 	if !strings.HasPrefix(st.BankReference, "STLB") {
 		t.Fatalf("status reference = %q, want BankSettlementRef", st.BankReference)
@@ -193,19 +197,20 @@ func TestInquireStatusMapping(t *testing.T) {
 	e.fault(`{"match":{"step":"transfer"},"action":"pending_then_fail","polls":1,"code":"ACCOUNT_DORMANT"}`)
 	req := e.intrabank()
 	e.bank.Transfer(e.ctx, req)
-	want(t, e.bank.InquireStatus(e.ctx, tid, req.RequestID), contract.StatusProcessing, "", false, true, "PENDING")
-	want(t, e.bank.InquireStatus(e.ctx, tid, req.RequestID), contract.StatusFailed, contract.ReasonAccountClosed, false, true, "ACCOUNT_DORMANT")
+	want(t, e.inquire(req), contract.StatusProcessing, "", false, true, "PENDING")
+	want(t, e.inquire(req), contract.StatusFailed, contract.ReasonAccountClosed, false, true, "ACCOUNT_DORMANT")
 
 	e.fault(`{"match":{"step":"transfer"},"action":"pending_then_fail","code":"SOMETHING_ELSE"}`)
 	other := e.intrabank()
 	e.bank.Transfer(e.ctx, other)
-	e.bank.InquireStatus(e.ctx, tid, other.RequestID) // PENDING
-	want(t, e.bank.InquireStatus(e.ctx, tid, other.RequestID), contract.StatusFailed, contract.ReasonBankRejected, false, true, "SOMETHING_ELSE")
+	e.inquire(other) // PENDING
+	want(t, e.inquire(other), contract.StatusFailed, contract.ReasonBankRejected, false, true, "SOMETHING_ELSE")
 
 	// Not found: the bank has no such transfer, so it can't have moved money.
-	want(t, e.bank.InquireStatus(e.ctx, tid, "01a210a5-5380-7000-8000-00000000ffff"), contract.StatusFailed, contract.ReasonOther, true, false, "ESB-82-404")
+	unsent := e.intrabank()
+	want(t, e.inquire(unsent), contract.StatusFailed, contract.ReasonOther, true, false, "ESB-82-404")
 	e.fault(`{"match":{"step":"status"},"action":"status","http_status":503}`)
-	want(t, e.bank.InquireStatus(e.ctx, tid, req.RequestID), contract.StatusUnknown, "", false, true, "")
+	want(t, e.inquire(req), contract.StatusUnknown, "", false, true, "")
 }
 
 // A 401 at a call refreshes the token and retries once; if it repeats, AUTH_ERROR.
@@ -232,17 +237,19 @@ func TestTokenCached(t *testing.T) {
 	}
 }
 
-// T§12.1 (A): TransactionID is 8 characters, derived from request_id, so the
-// stateless BMW can ask about it later; TransactionDate comes from the
-// UUIDv7 request_id, so a status asked after midnight names the right day.
+// T§12.1 (A): TransactionID is the attempt's attempt_seq (MOM's sequence) in
+// 8 base36 characters, so two attempts never share one; TransactionDate comes
+// from the UUIDv7 request_id, so a status asked after midnight names the
+// right day.
 func TestTransactionIdentity(t *testing.T) {
-	id1, id2 := stubb.TransactionID("01a210a5-5380-7000-8000-0000000000a1"), stubb.TransactionID("01a210a5-5380-7000-8000-0000000000a2")
-	if len(id1) != 8 || id1 == id2 || id1 != stubb.TransactionID("01a210a5-5380-7000-8000-0000000000a1") {
-		t.Fatalf("ids %q %q", id1, id2)
+	for seq, id := range map[int64]string{1: "00000001", 35: "0000000Z", 36: "00000010", 1295: "000000ZZ", 2821109907455: "ZZZZZZZZ"} {
+		if got, err := stubb.TransactionID(seq); err != nil || got != id {
+			t.Fatalf("TransactionID(%d) = %q, %v; want %q", seq, got, err, id)
+		}
 	}
-	for _, c := range id1 {
-		if !strings.ContainsRune("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", c) {
-			t.Fatalf("id %q has %q", id1, c)
+	for _, seq := range []int64{0, -1, 2821109907456} { // unset, or past 8 characters
+		if got, err := stubb.TransactionID(seq); err == nil {
+			t.Fatalf("TransactionID(%d) = %q, want an error", seq, got)
 		}
 	}
 	// 0x01a210a55380 ms = 2026-11-25T10:00+07:00; a v4 id falls back to now.
@@ -302,20 +309,51 @@ func TestServerErrorWithMappedCodeIsUnknown(t *testing.T) {
 	}
 }
 
-// The 8 characters use the whole base36 alphabet; 20,000 request_ids give no
-// collision (base 10 would make one likely: 10^8 values).
-func TestTransactionIDSpread(t *testing.T) {
-	seen := map[string]bool{}
-	letters := false
-	for i := 0; i < 20000; i++ {
-		id := stubb.TransactionID(fmt.Sprintf("01a210a5-5380-7000-8000-%012d", i))
-		if seen[id] {
-			t.Fatalf("collision at %d: %s", i, id)
-		}
-		seen[id] = true
-		letters = letters || strings.ContainsAny(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+// The collision the hash allowed (#99): two attempts whose ids would have
+// matched now differ, so the second is sent, not refused as a duplicate, and
+// each inquiry reads its own transfer.
+func TestDistinctAttemptsNeverShareATransactionID(t *testing.T) {
+	e := std(t)
+	e.fault(`{"match":{"step":"transfer"},"action":"pending_then_fail","code":"ACCOUNT_DORMANT"}`)
+	failing := e.intrabank()
+	e.bank.Transfer(e.ctx, failing)
+	paid := e.intrabank()
+	got := e.bank.Transfer(e.ctx, paid)
+	want(t, got, contract.StatusSucceeded, "", false, true, "Success")
+	if id, _ := stubb.TransactionID(paid.AttemptSeq); got.BankReference != id {
+		t.Fatalf("bank_reference = %q, want %q", got.BankReference, id)
 	}
-	if !letters {
-		t.Fatal("no letters: not base36")
+	e.inquire(failing) // PENDING
+	want(t, e.inquire(failing), contract.StatusFailed, contract.ReasonAccountClosed, false, true, "ACCOUNT_DORMANT")
+	want(t, e.inquire(paid), contract.StatusSucceeded, "", false, true, "SETTLED")
+}
+
+// Without an attempt_seq (a MOM that predates it, or a bug) there's no
+// TransactionID to send: refused before any call, so another route can take it.
+func TestTransferWithoutAttemptSeqIsNotSent(t *testing.T) {
+	e := std(t)
+	req := e.intrabank()
+	req.AttemptSeq = 0
+	want(t, e.bank.Transfer(e.ctx, req), contract.StatusFailed, contract.ReasonOther, true, false, "")
+	if c := e.calls(); len(c) != 0 {
+		t.Fatalf("calls = %v, want none", c)
+	}
+}
+
+// An attempt sent before attempt_seq existed (no seq) went out with the old
+// hash id, and is still asked about by it: asking by any other id would get
+// "not found", FAILED with failover, for a transfer that may have been paid.
+func TestLegacyAttemptInquiredByItsHashID(t *testing.T) {
+	for r, id := range map[string]string{"01a210a5-5380-7000-8000-0000000000a1": "G1C0UVSC", "01a210a5-5380-7000-8000-0000000000a2": "B61X2E7M"} {
+		if got := stubb.LegacyTransactionID(r); got != id {
+			t.Fatalf("LegacyTransactionID(%s) = %q, want %q (the id it was sent with)", r, got, id)
+		}
+	}
+	e := std(t)
+	req := e.intrabank()
+	req.AttemptSeq = 0
+	want(t, e.inquire(req), contract.StatusFailed, contract.ReasonOther, true, false, "ESB-82-404")
+	if c := e.calls(); c["status"] != 1 {
+		t.Fatalf("calls = %v, want one status inquiry", c)
 	}
 }

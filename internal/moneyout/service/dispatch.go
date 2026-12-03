@@ -24,7 +24,7 @@ import (
 // BankClient is the signed call to a bank middleware (bmwclient.Client).
 type BankClient interface {
 	Transfer(ctx context.Context, bmw string, req contract.TransferRequest) bmwclient.Outcome
-	Inquire(ctx context.Context, bmw, transferID, requestID string) bmwclient.Outcome
+	Inquire(ctx context.Context, bmw string, q contract.StatusInquiry) bmwclient.Outcome
 }
 
 type DispatchConfig struct {
@@ -163,7 +163,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		next, deadline := now.Add(d.cfg.StaleDispatch), now.Add(d.cfg.InquiryFor)
 		a = repository.Attempt{TransferID: t.ID, AttemptNo: t.CurrentAttempt + 1, RequestID: uuid.Must(uuid.NewV7()).String(),
 			BankMiddleware: cand.BankMiddleware, Rail: cand.Rail, Status: "DISPATCHING", NextInquiryAt: &next, InquiryDeadline: &deadline}
-		if err := tx.InsertAttempt(ctx, a); err != nil {
+		if a.AttemptSeq, err = tx.InsertAttempt(ctx, a); err != nil {
 			return err
 		}
 		if err := tx.UpdateAttempt(ctx, a); err != nil {
@@ -201,7 +201,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 	if !started {
 		return nil
 	}
-	req := contract.TransferRequest{RequestID: a.RequestID, TransferID: t.ID, AttemptNo: a.AttemptNo, Rail: a.Rail,
+	req := contract.TransferRequest{RequestID: a.RequestID, TransferID: t.ID, AttemptNo: a.AttemptNo, AttemptSeq: a.AttemptSeq, Rail: a.Rail,
 		Amount: contract.AmountOf(ledger.Money{Amount: t.Amount, Currency: t.Currency}), Beneficiary: contract.Beneficiary{BankCode: t.BankCode, AccountNo: t.AccountNo}}
 	out := d.bank.Transfer(ctx, a.BankMiddleware, req)
 	logCall(ctx, "transfer.dispatch", a, out)
@@ -284,7 +284,7 @@ func (d *Dispatch) inquireOne(ctx context.Context, ref repository.AttemptRef) er
 	if !ask {
 		return nil
 	}
-	out := d.bank.Inquire(ctx, a.BankMiddleware, a.TransferID, a.RequestID)
+	out := d.bank.Inquire(ctx, a.BankMiddleware, a.Inquiry())
 	logCall(ctx, "transfer.inquiry", a, out)
 	if ctx.Err() != nil {
 		return nil

@@ -36,10 +36,10 @@ func (b *fakeBank) Transfer(_ context.Context, r contract.TransferRequest) contr
 	return b.result
 }
 
-func (b *fakeBank) InquireStatus(_ context.Context, transferID, requestID string) contract.BankResult {
+func (b *fakeBank) InquireStatus(_ context.Context, q contract.StatusInquiry) contract.BankResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.inquiries = append(b.inquiries, contract.StatusInquiry{TransferID: transferID, RequestID: requestID})
+	b.inquiries = append(b.inquiries, q)
 	return b.result
 }
 
@@ -291,9 +291,10 @@ func TestInvalidBankResultBecomesUnknown(t *testing.T) {
 func TestStatusInquiry(t *testing.T) {
 	e := newEnv(t, nil)
 	nonce, _ := signing.NewNonce()
-	body := []byte(`{"transfer_id":"01a1d000-0000-7000-8000-000000000001","request_id":"01a1d000-0000-7000-8000-0000000000aa"}`)
+	body := []byte(`{"transfer_id":"01a1d000-0000-7000-8000-000000000001","request_id":"01a1d000-0000-7000-8000-0000000000aa","attempt_seq":42}`)
 	code, m := e.serve(e.signed("/internal/v1/transfers/status", body, e.now, nonce, e.signer))
-	if code != 200 || m["status"] != "SUCCEEDED" || len(e.bank.inquiries) != 1 || e.bank.inquiries[0].RequestID != "01a1d000-0000-7000-8000-0000000000aa" {
+	if code != 200 || m["status"] != "SUCCEEDED" || len(e.bank.inquiries) != 1 || e.bank.inquiries[0].RequestID != "01a1d000-0000-7000-8000-0000000000aa" ||
+		e.bank.inquiries[0].AttemptSeq != 42 {
 		t.Fatalf("status %d %v %+v", code, m, e.bank.inquiries)
 	}
 	// Signed for the transfer route, replayed at the status route.

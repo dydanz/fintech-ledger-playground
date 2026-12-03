@@ -35,7 +35,7 @@ var ErrReconBusy = errors.New("recon: a run for that date is in progress")
 
 // BankInquirer asks a bank middleware for an attempt's status (bmwclient).
 type BankInquirer interface {
-	Inquire(ctx context.Context, bmw, transferID, requestID string) bmwclient.Outcome
+	Inquire(ctx context.Context, bmw string, q contract.StatusInquiry) bmwclient.Outcome
 }
 
 type ReconConfig struct {
@@ -280,7 +280,7 @@ func (r *Reconciler) checkBanks(ctx context.Context, d time.Time, runID int64, a
 			continue
 		}
 		t.Checked++
-		o := r.banks.Inquire(ctx, a.BankMiddleware, a.TransferID, a.RequestID)
+		o := r.banks.Inquire(ctx, a.BankMiddleware, a.Inquiry())
 		bank := o.Result.Status
 		momFinal := a.Status == string(contract.StatusSucceeded) || a.Status == string(contract.StatusFailed)
 		bankFinal := terminal(bank)

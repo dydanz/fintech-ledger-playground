@@ -20,19 +20,27 @@ S:B's single transfer has **no beneficiary bank code** (T§12.1 #8). A transfer 
 
 ## Identity at the bank (A)
 
-The BMW keeps no state, so it derives everything from `request_id`:
+The BMW keeps no state, so it takes everything from MOM's request, which carries the same values at the transfer and at every status inquiry:
 
 | S:B field | Value |
 | :--- | :--- |
-| `TransactionID` (8 characters) | base36 of SHA-256(`request_id`). About 2.8 × 10¹² values. |
+| `TransactionID` (8 characters) | The attempt's `attempt_seq` (MOM's database sequence, unique across all transfers) in base36, zero-padded: `1` is `00000001`, the last is `ZZZZZZZZ` (36⁸ − 1 ≈ 2.8 × 10¹²). Two attempts never share one (#99). |
 | `ReferenceID` | `request_id` |
 | `TransactionDate` | The date in WIB of the UUIDv7 `request_id`'s timestamp, so the transfer and a later status inquiry name the same day. Otherwise, today. |
 | `InquiryRef` | The same as `TransactionID` |
 
-**Residual risk:**
-- Two attempts whose `TransactionID`s collide: the second transfer gets a duplicate refusal (409, so `UNKNOWN`).
-- Its status inquiry would then read the *first* transfer.
-- That's unlikely at this scale. A real integration would ask the bank for a longer ID field.
+**Why not a hash of `request_id`** (what this BMW did before #99): two hashes can collide. The second transfer then gets a duplicate refusal (409, so `UNKNOWN`), and its status inquiry reads the *first* transfer's status. If that one settled, an unpaid transfer is marked `SUCCEEDED`, and reconciliation can't see it: it asks the same status call.
+
+**Without an `attempt_seq`:**
+- A transfer isn't sent: `FAILED OTHER`, `retry_elsewhere` true.
+- A status inquiry is for an attempt from before #99 (migration `money_out/006`). It asks by that attempt's old hash id (`LegacyTransactionID`), the id the bank saw. Asking by any other id would get "not found", read as `FAILED` with failover, for a transfer that may have been paid. Remove the fallback once no such attempt is open.
+
+**Before a real integration:** the sequence is enough for the stub. Settle these with the bank first (the detail is on `TransactionID` in `stubb.go`):
+- the scope of `TransactionID`'s uniqueness (per day, or forever) and whether ids may be reused;
+- whether only digits are allowed, which leaves 10⁸ ids;
+- disjoint ranges for every MOM database that can hand out ids (regions, DR, a restore from backup);
+- whether the status lookup also matches `OriginalReferenceID` and echoes it back, so the BMW can check it;
+- whether a `409` duplicate is guaranteed not to execute.
 
 ## Status mapping (T§11.2)
 
@@ -45,7 +53,7 @@ The BMW keeps no state, so it derives everything from `request_id`:
 | Inquiry: any other `AccountStatus` **(BMW)** | FAILED | `INVALID_ACCOUNT`, false, true |
 | Inquiry `ErrorCode` `ESB-82-001` / `ESB-82-002` **(A)** | FAILED | `INVALID_ACCOUNT` / `ACCOUNT_CLOSED`, false, true |
 | Inquiry: any other error, 5xx or timeout **(BMW)** | FAILED | `RAIL_UNAVAILABLE`, true, false (no transfer was sent) |
-| Transfer `Status: Success` | SUCCEEDED | `bank_reference = TransactionID` |
+| Transfer `Status: Success` | SUCCEEDED | `bank_reference = TransactionID` (the `attempt_seq` in base36) |
 | Transfer 4xx `ErrorCode` **(A)**: `ESB-82-001` invalid account, `ESB-82-002` closed, `ESB-14-021` insufficient funds, `ESB-14-022` limit, `ESB-99-009` unavailable | FAILED | `INVALID_ACCOUNT` false; `ACCOUNT_CLOSED` false; `INSUFFICIENT_SOURCE_FUNDS` true; `LIMIT_EXCEEDED` true; `RAIL_UNAVAILABLE` true; reached |
 | Transfer timeout, 5xx (incl. `504 ESB-99-504` in progress), `409` duplicate, or an unmapped code | UNKNOWN | — (the status inquiry decides) |
 | `401` at any step | refresh the token, retry once | if it repeats: FAILED `AUTH_ERROR`, true, false |

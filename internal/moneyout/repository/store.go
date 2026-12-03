@@ -62,6 +62,7 @@ type Attempt struct {
 	TransferID      string
 	AttemptNo       int
 	RequestID       string
+	AttemptSeq      int64 // from the attempt_seq sequence; 0 for an attempt from before it (#99)
 	BankMiddleware  string
 	Rail            string
 	Status          string
@@ -74,6 +75,11 @@ type Attempt struct {
 	UpdatedAt       time.Time
 	NextInquiryAt   *time.Time
 	InquiryDeadline *time.Time
+}
+
+// Inquiry is the status inquiry for the attempt, naming it as it was sent.
+func (a Attempt) Inquiry() contract.StatusInquiry {
+	return contract.StatusInquiry{TransferID: a.TransferID, RequestID: a.RequestID, AttemptSeq: a.AttemptSeq}
 }
 
 // Open reports an attempt still in flight.
@@ -170,13 +176,13 @@ func (s *Store) GetTransfer(ctx context.Context, id string) (Transfer, []Attempt
 
 const attemptColumns = `transfer_id::text, attempt_no, request_id::text, bank_middleware, rail, status, coalesce(reason, ''),
 	retry_elsewhere, reached_bank, coalesce(bank_reference, ''), coalesce(bank_raw_code, ''), created_at, updated_at,
-	next_inquiry_at, inquiry_deadline`
+	next_inquiry_at, inquiry_deadline, coalesce(attempt_seq, 0)`
 
 func scanAttempt(row pgx.Row) (Attempt, error) {
 	var a Attempt
 	err := row.Scan(&a.TransferID, &a.AttemptNo, &a.RequestID, &a.BankMiddleware, &a.Rail, &a.Status, &a.Reason,
 		&a.RetryElsewhere, &a.ReachedBank, &a.BankReference, &a.BankRawCode, &a.CreatedAt, &a.UpdatedAt,
-		&a.NextInquiryAt, &a.InquiryDeadline)
+		&a.NextInquiryAt, &a.InquiryDeadline, &a.AttemptSeq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Attempt{}, ErrNotFound
 	}
@@ -257,19 +263,21 @@ func (x *Tx) Record(ctx context.Context, id string, version int64, ev contract.E
 	return version + 1, x.Enqueue(ctx, contract.TopicJournal, ev)
 }
 
-// InsertAttempt adds an attempt. A second open attempt for the transfer is
-// ErrAttemptOpen (the partial unique index, P§3.2).
-func (x *Tx) InsertAttempt(ctx context.Context, a Attempt) error {
-	_, err := x.tx.Exec(ctx, `INSERT INTO attempts (transfer_id, attempt_no, request_id, bank_middleware, rail, status)
-		VALUES ($1, $2, $3, $4, $5, $6)`, a.TransferID, a.AttemptNo, a.RequestID, a.BankMiddleware, a.Rail, a.Status)
+// InsertAttempt adds an attempt and returns its attempt_seq. A second open
+// attempt for the transfer is ErrAttemptOpen (the partial unique index,
+// P§3.2).
+func (x *Tx) InsertAttempt(ctx context.Context, a Attempt) (int64, error) {
+	var seq int64
+	err := x.tx.QueryRow(ctx, `INSERT INTO attempts (transfer_id, attempt_no, request_id, bank_middleware, rail, status)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING attempt_seq`, a.TransferID, a.AttemptNo, a.RequestID, a.BankMiddleware, a.Rail, a.Status).Scan(&seq)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == "attempts_one_open" {
-		return ErrAttemptOpen
+		return 0, ErrAttemptOpen
 	}
 	if err != nil {
-		return fmt.Errorf("insert attempt: %w", err)
+		return 0, fmt.Errorf("insert attempt: %w", err)
 	}
-	return nil
+	return seq, nil
 }
 
 // Enqueue writes envelopes to the outbox for topic.

@@ -211,7 +211,8 @@ func (r remitAnswer) result() contract.BankResult {
 }
 
 // InquireStatus asks remit-status about the order sent as request_id.
-func (b *Bank) InquireStatus(ctx context.Context, transferID, requestID string) contract.BankResult {
+func (b *Bank) InquireStatus(ctx context.Context, q contract.StatusInquiry) contract.BankResult {
+	transferID, requestID := q.TransferID, q.RequestID
 	a := b.call(ctx, "remit-status", contract.TransferRequest{TransferID: transferID, RequestID: requestID},
 		map[string]any{"pg-order-id": requestID})
 	if a.Status == http.StatusNotFound && a.Code == "14" {
@@ -279,7 +280,7 @@ func (b *Bank) poll(transferID, requestID string) {
 			return
 		}
 		polls++
-		res := b.InquireStatus(ctx, transferID, requestID)
+		res := b.InquireStatus(ctx, contract.StatusInquiry{TransferID: transferID, RequestID: requestID})
 		switch {
 		case res.Status == contract.StatusProcessing && !processing:
 			processing = b.rep.Report(ctx, transferID, requestID, res) == nil

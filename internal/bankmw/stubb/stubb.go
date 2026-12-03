@@ -119,8 +119,14 @@ func (b *Bank) Transfer(ctx context.Context, req contract.TransferRequest) contr
 	if err != nil {
 		return failed(contract.ReasonOther, false, false, "")
 	}
+	// Every new attempt has an attempt_seq: without one there's no
+	// TransactionID that can't collide, so nothing is sent (#99).
+	txID, err := TransactionID(req.AttemptSeq)
+	if err != nil {
+		return failed(contract.ReasonOther, true, false, "")
+	}
 	a := b.call(ctx, "inquiry", http.MethodPost, "/banking/v3/corporates/transfers/inquiry", req, map[string]string{
-		"CorpCode": b.cfg.CorporateID, "InquiryRef": TransactionID(req.RequestID), "TargetBank": req.Beneficiary.BankCode,
+		"CorpCode": b.cfg.CorporateID, "InquiryRef": txID, "TargetBank": req.Beneficiary.BankCode,
 		"DestAcctNo": req.Beneficiary.AccountNo})
 	if r, ok := a.preBank(); ok {
 		return r
@@ -139,7 +145,6 @@ func (b *Bank) Transfer(ctx context.Context, req contract.TransferRequest) contr
 		return failed(contract.ReasonRailUnavailable, true, false, a.Code) // no transfer was sent
 	}
 
-	txID := TransactionID(req.RequestID)
 	a = b.call(ctx, "transfer", http.MethodPost, "/banking/corporates/transfers", req, map[string]string{
 		"CorporateID": b.cfg.CorporateID, "SourceAccountNumber": b.cfg.SourceAccount, "TransactionID": txID,
 		"TransactionDate": TransactionDate(req.RequestID, b.cfg.Now()), "ReferenceID": req.RequestID, "CurrencyCode": money.Currency,
@@ -164,12 +169,20 @@ func (b *Bank) Transfer(ctx context.Context, req contract.TransferRequest) contr
 	return unknown(a.Code)
 }
 
-// InquireStatus asks about the transfer sent as TransactionID(request_id).
-func (b *Bank) InquireStatus(ctx context.Context, transferID, requestID string) contract.BankResult {
+// InquireStatus asks about the transfer sent as TransactionID(attempt_seq),
+// or, for an attempt from before attempt_seq, as LegacyTransactionID.
+func (b *Bank) InquireStatus(ctx context.Context, q contract.StatusInquiry) contract.BankResult {
+	txID, err := TransactionID(q.AttemptSeq)
+	if q.AttemptSeq == 0 {
+		txID, err = LegacyTransactionID(q.RequestID), nil
+	}
+	if err != nil { // out of range: never sent with this id
+		return unknown("")
+	}
 	a := b.call(ctx, "status", http.MethodPost, "/banking/v3/corporates/transfers/status",
-		contract.TransferRequest{TransferID: transferID, RequestID: requestID}, map[string]string{
-			"CorporateID": b.cfg.CorporateID, "OriginalTransactionID": TransactionID(requestID), "OriginalReferenceID": requestID,
-			"TransactionDate": TransactionDate(requestID, b.cfg.Now())})
+		contract.TransferRequest{TransferID: q.TransferID, RequestID: q.RequestID}, map[string]string{
+			"CorporateID": b.cfg.CorporateID, "OriginalTransactionID": txID, "OriginalReferenceID": q.RequestID,
+			"TransactionDate": TransactionDate(q.RequestID, b.cfg.Now())})
 	if a.Status == http.StatusNotFound && a.Code == "ESB-82-404" {
 		return failed(contract.ReasonOther, true, false, a.Code) // the bank has no such transfer
 	}
@@ -201,14 +214,53 @@ func (b *Bank) InquireStatus(ctx context.Context, transferID, requestID string) 
 	return unknown(out.SettlementState)
 }
 
+// maxSeq is the largest attempt_seq 8 base36 characters can carry: 36^8 - 1.
+const maxSeq = 2821109907455
+
 // TransactionID is the 8-character S:B TransactionID for an attempt (A):
-// base36 of SHA-256(request_id), so a stateless BMW can ask about it later.
-// About 2.8e12 values: a collision would be refused as a duplicate (409,
-// UNKNOWN), but its status inquiry would read the other transfer (see
-// README).
-func TransactionID(requestID string) string {
+// MOM's attempt_seq in base36, zero-padded. The sequence never repeats a
+// value, so two attempts never share an id, and the BMW stays stateless: the
+// seq comes with every transfer and inquiry (#99).
+//
+// This is enough for the stub. A real bank B integration has more to settle
+// with the bank before go-live:
+//
+//   - Uniqueness scope. Banks enforce a short id per corporate, per day
+//     (TransactionDate) or forever, and some reuse it after archiving. A
+//     global sequence is safe under all three; an id reset daily, as some
+//     bank samples suggest ("00000105"), needs the date in every lookup.
+//   - Capacity. 36^8 ≈ 2.8e12 attempts: the database sequence stops at
+//     maxSeq rather than wrap. If the bank only allows digits, 10^8 = 100
+//     million attempts is reachable, and the id must be scoped by day.
+//   - Several MOM databases (regions, a DR cut-over, a rebuild from backup)
+//     each need a disjoint range, or a restored sequence would hand out ids
+//     the bank has already seen: a duplicate refusal, then an inquiry that
+//     reads another transfer's status.
+//   - Status lookups by OriginalTransactionID alone. Ask whether the bank
+//     also matches OriginalReferenceID (request_id) and echoes it back; if
+//     it does, check the echo, so a wrong id can never pass as this
+//     transfer's result.
+//   - The bank's 409 duplicate. Confirm it is never executed; then a
+//     duplicate with a different body could fail over instead of UNKNOWN.
+func TransactionID(seq int64) (string, error) {
+	if seq < 1 || seq > maxSeq {
+		return "", fmt.Errorf("stubb: attempt_seq %d outside 1..%d", seq, int64(maxSeq))
+	}
+	return base36(uint64(seq)), nil
+}
+
+// LegacyTransactionID is the id attempts were sent with before attempt_seq:
+// base36 of SHA-256(request_id). Only the status inquiry of such an attempt
+// uses it; asking by a new id would get "not found", read as FAILED with
+// failover, for a transfer the bank may have paid. Two hashes can collide
+// (the reason it was replaced), so remove it once no attempt older than the
+// upgrade is open.
+func LegacyTransactionID(requestID string) string {
 	sum := sha256.Sum256([]byte(requestID))
-	n := binary.BigEndian.Uint64(sum[:8]) % 2821109907456 // 36^8
+	return base36(binary.BigEndian.Uint64(sum[:8]) % (maxSeq + 1))
+}
+
+func base36(n uint64) string {
 	const digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	out := make([]byte, 8)
 	for i := 7; i >= 0; i-- {
