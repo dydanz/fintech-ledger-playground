@@ -77,7 +77,7 @@ A repeated webhook is answered `200` and ignored (`duplicate: true`). A replayed
 
 `bank_raw_code` carries the bank's `error`, `aaa_status`, `final_state` or `acct_status`, unchanged.
 
-**Fee (T§12.1 #7, Q9).** S:C debits `remit_amt + fee_amt` from the source vault, and the beneficiary gets `remit_amt`. The BMW ignores `fee_amt` and `debited_amt`; who bears the fee is still open.
+**Fee (T§12.1 #7, Q9).** S:C debits `remit_amt + fee_amt` from the source vault, and the beneficiary gets `remit_amt`. Q9 (decided 2026-11-25): the aggregator bears the fee, outside the user's ledger, not in this phase. So the BMW ignores `fee_amt` and `debited_amt`, and nothing records them: the vault at bank C drops by the sum of fees more than the payouts MOM records, and only bank C's statement shows the fees.
 
 ## Configuration
 
