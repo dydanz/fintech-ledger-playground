@@ -1,0 +1,107 @@
+# Money-out configuration
+
+Every environment variable the money-out services read, with its default in the code and what it decides. A service checks its whole configuration at startup: a missing required value or a bad one is logged as `app.lifecycle` `config_invalid` (every problem at once), and the process exits non-zero.
+
+- **Default** is the value used when the variable is unset. *required* means there is none.
+- **Compose** is what `docker-compose.yml` sets, when it differs from the default. Tokens and secrets there are dev values; `.env.example` lists them.
+- **Durations** use Go's form: `500ms`, `5s`, `30m`, `24h`. Each must be positive.
+- **Never logged:** tokens, token files' contents, signing keys, database URLs.
+
+The routes are in [`openapi/`](openapi/), the design in [ARCHITECTURE.md](ARCHITECTURE.md), and operating procedures in [RUNBOOK.md](RUNBOOK.md).
+
+## money-out-middleware (MOM)
+
+### Core
+
+| Variable | Default | Compose | Meaning |
+| :--- | :--- | :--- | :--- |
+| `MOM_HTTP_ADDR` | `:8085` | | Listen address of the read-only ops API, `/healthz` and `/readyz`. |
+| `MOM_DATABASE_URL` | *required* | the `money_out` database | MOM's own database, separate from the core's. |
+| `MOM_CLIENTS` | *required* | `ops` (token `dev-ops-token`) | Who may call the ops API: `id:sha256hex;id:sha256hex`, the hex SHA-256 of each bearer token. Duplicate ids or hashes are refused. |
+| `MOM_CONSUMER_GROUP` | `money-out-middleware` | | Consumer group on `money-out.commands.v1` (the `do_transfer` commands). |
+| `MOM_BANK_EVENTS_GROUP` | `money-out-middleware-bank-events` | | Consumer group on `money-out.bank-events.v1` (async bank statuses). |
+| `MOM_CORE_ACKS_GROUP` | `money-out-middleware-core-acks` | | Consumer group on `money-out.core-acks.v1` (the core's acknowledgements). |
+| `MOM_ROUTING_FILE` | `config/money-out/routing.yaml` | `/etc/money-out/routing.yaml` | The routing rules (P§3.1). A bad file at startup stops the process; a bad change while running is logged as `transfer.routing_config` `invalid_config` and the last good rules stay. |
+| `MOM_ROUTING_RELOAD` | `5s` | | How often the routing file is checked for a change. |
+
+### Dispatch to the bank middlewares
+
+Dispatch, inquiries and the circuit breakers run only when `MOM_BANK_MIDDLEWARES` is set.
+
+| Variable | Default | Compose | Meaning |
+| :--- | :--- | :--- | :--- |
+| `MOM_BANK_MIDDLEWARES` | empty (no dispatch) | the four `bank-middleware-<a..d>=http://bank-middleware-<x>:8086` | `name=http(s)://host,…`. The names must be the ones the routing file uses. |
+| `MOM_SIGNING_KEY` / `MOM_SIGNING_KEY_FILE` | *required with dispatch* | `/keys/mom-signing.key` (made by `money-out-keys-init`) | The Ed25519 seed, base64, that signs every request to a bank middleware (ADR 002). The variable wins over the file. |
+| `MOM_SIGNING_KID` | `mom-1` | | The key id sent with each signature. Each bank middleware must have this kid in `MOM_PUBLIC_KEYS`, or every call is a `401`. Change it to rotate keys: publish the new public key to the middlewares first. |
+| `MOM_BMW_TIMEOUT` | `25s` | | One call to a bank middleware. No answer in time makes the attempt `UNKNOWN`, then it's inquired; it is never re-sent. |
+| `MOM_STALE_DISPATCH` | `1m` | | A `DISPATCHING` attempt older than this (MOM stopped mid-call) is inquired. Must be longer than `MOM_BMW_TIMEOUT`. Also how long a half-open breaker's probe may stay unanswered. |
+| `MOM_INQUIRY_INTERVAL` | `5s` | | How often an `UNKNOWN` or pending attempt is inquired. |
+| `MOM_INQUIRY_FOR` | `30m` | | After this, a transfer still without a final answer goes to `NEEDS_MANUAL_REVIEW` (`transfer.review`). A later final answer still finishes it. |
+| `MOM_RETRY_BASE` / `MOM_RETRY_MAX` | `1s` / `30s` | | Backoff for retrying a transfer that provably never left (connection refused) on the same middleware. Max must be at least base. |
+
+### Circuit breakers
+
+One breaker per bank middleware and rail (P§3.3). Failures are connection failures, timeouts, middleware 5xx, `UNKNOWN`, `RAIL_UNAVAILABLE`, `BANK_REJECTED` and `AUTH_ERROR`; a business refusal never counts. While one is open, the routing rule `breaker_open` skips that candidate and the dispatcher checks again before each attempt; inquiries ignore breakers.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `MOM_BREAKER_FAILURES` | `5` | Consecutive failures that open it. At least 1. |
+| `MOM_BREAKER_ERROR_RATE` | `50` | Opens when failures × 100 / calls in the window reaches this percent. `0` turns the rate rule off. |
+| `MOM_BREAKER_MIN_CALLS` | `10` | Calls in the window before the error rate counts. |
+| `MOM_BREAKER_WINDOW` | `1m` | The rolling window of the error rate. |
+| `MOM_BREAKER_COOLDOWN` | `30s` | Open → half-open. |
+| `MOM_BREAKER_PROBES` | `1` | Dispatches allowed at once while half-open. At least 1. |
+
+An operator can force one open or closed: `money-out-middleware breaker` (RUNBOOK).
+
+### Reconciliation (TRD §8)
+
+| Variable | Default | Compose | Meaning |
+| :--- | :--- | :--- | :--- |
+| `MOM_RECON_AT` | `01:00` | | `HH:MM`, WIB: when the daily run for the previous business day (D−1) starts. `money-out-middleware recon --date` runs one by hand. |
+| `MOM_RECON_ACK_AFTER` | `15m` | | Check 2: a terminal transfer the core hasn't acknowledged by then is `core_ack_missing`. |
+| `MOM_RECON_STALE_AFTER` | `24h` | | Check 4: an open transfer older than this is listed as `stale`. |
+| `MOM_RECON_JOURNAL_SETTLE` | `1m` | | Check 3 skips a row changed more recently than this, so a journal write still in flight isn't a mismatch. |
+| `MOM_LEDGER_URL` | empty (core comparison skipped) | `http://ledger-api:8081` | ledger-api, for check 2's comparison with the core's transactions. |
+| `MOM_LEDGER_TOKEN` / `MOM_LEDGER_TOKEN_FILE` | *required with `MOM_LEDGER_URL`* | `dev-money-out-token` | ledger-api client `money-out` (read only). The variable wins over the file. |
+| `MOM_LEDGER_TIMEOUT` | `5s` | | One call to ledger-api. |
+
+### Shared with the core services
+
+`KAFKA_BROKERS` (default `localhost:9094`; compose `kafka:9092`), `LOG_LEVEL` (`info`), `SERVICE_NAME`, `TRUSTED_PROXIES`, `SHUTDOWN_TIMEOUT` (`15s`), and the outbox's `OUTBOX_POLL_INTERVAL` (`200ms`), `OUTBOX_BATCH_SIZE` (`500`, 1–10000), `OUTBOX_RETENTION` (`72h`), `OUTBOX_PUBLISH_TIMEOUT` (`10s`). They mean what they mean for ledger-worker ([Operations Guide](<../2026-11-10 Operations Guide.md>)).
+
+## payout-adapter
+
+| Variable | Default | Compose | Meaning |
+| :--- | :--- | :--- | :--- |
+| `PAYOUT_HTTP_ADDR` | `:8087` | | Listen address of `/internal/v1/payouts`, `/healthz` and `/readyz`. |
+| `PAYOUT_DATABASE_URL` | *required* | the core database | The core's database (schema `payout`). |
+| `PAYOUT_CLIENTS` | *required* | `payments` (token `dev-payments-token`) | Who may request payouts, in `MOM_CLIENTS`' form. |
+| `PAYOUT_LEDGER_URL` | *required* | `http://ledger-api:8081` | ledger-api's internal API: the debit into `payout_clearing`, and the void when a transfer fails. |
+| `PAYOUT_LEDGER_TOKEN` / `PAYOUT_LEDGER_TOKEN_FILE` | *required* | `dev-payout-token` | ledger-api client `payout` (debit, void, read). The variable wins over the file. |
+| `PAYOUT_LEDGER_TIMEOUT` | `5s` | | One call to ledger-api. |
+| `PAYOUT_RESULTS_GROUP` | `payout-adapter-results` | | Consumer group on `money-out.results.v1`. |
+| `PAYOUT_RESUME_INTERVAL` | `1s` | | How often debits and voids left unsettled (ledger-api unreachable or pending) are retried. |
+| `PAYOUT_RETRY_BASE` / `PAYOUT_RETRY_MAX` | `1s` / `30s` | | Their backoff. Max must be at least base. |
+
+Also `KAFKA_BROKERS`, `LOG_LEVEL`, `SERVICE_NAME`, `TRUSTED_PROXIES`, `SHUTDOWN_TIMEOUT` and the `OUTBOX_*` settings, as for MOM.
+
+## Bank middlewares (bank-middleware-a … d)
+
+Every bank middleware shares these. Each bank's own credentials and timing (`BANK_A_*` … `BANK_D_*`) are in its README: [A](../../internal/bankmw/stuba/README.md), [B](../../internal/bankmw/stubb/README.md), [C](../../internal/bankmw/stubc/README.md), [D](../../internal/bankmw/stubd/README.md).
+
+| Variable | Default | Compose | Meaning |
+| :--- | :--- | :--- | :--- |
+| `BMW_NAME` | the binary's name, `bank-middleware-<x>` | the same | The middleware's name in logs and events. Must match MOM's `MOM_BANK_MIDDLEWARES` entry. |
+| `BMW_HTTP_ADDR` | `:8086` | | Listen address. Compose publishes A–D on `127.0.0.1:8181`–`8184`. |
+| `MOM_PUBLIC_KEYS` / `MOM_PUBLIC_KEYS_FILE` | *required* | `/keys/mom-public.keys` | MOM's public keys, `kid=base64,…`. A request signed with a kid not listed is refused. During a key rotation list both. The variable wins over the file. |
+| `MOM_SIGNATURE_SKEW` | `5m` | | A signed request whose timestamp is further than this from the middleware's clock is refused (`bank.request_verify` `stale`). Each nonce is remembered until its timestamp plus this skew. |
+| `BMW_NONCE_CACHE_SIZE` | `100000` | | Replay protection: the nonces seen within the skew. A soft cap: past it the cache grows rather than forget a live nonce, and logs `bank.nonce_cache` `over_cap` once. |
+| `BMW_BANK_TIMEOUT` | `20s` | | One call to the bank's API. Keep it below MOM's `MOM_BMW_TIMEOUT`. |
+| `KAFKA_BROKERS` | empty | `kafka:9092` for C and D | Where async banks report statuses (`money-out.bank-events.v1`). Required by C and D, which settle asynchronously; A and B don't publish. |
+
+Also `LOG_LEVEL`, `SERVICE_NAME`, `TRUSTED_PROXIES` and `SHUTDOWN_TIMEOUT`.
+
+## Bank simulators (bank-sim-a … d)
+
+Local stand-ins for the four banks, for development and the e2e suite only. `SIM_BANK` (`a`–`d`) picks the bank, and `SIM_<X>_*` hold the credentials the matching middleware's `BANK_<X>_*` must agree with: compose passes the same values to both. They listen on `127.0.0.1:8191`–`8194`.

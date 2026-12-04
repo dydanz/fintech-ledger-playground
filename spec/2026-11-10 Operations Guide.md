@@ -57,6 +57,22 @@ When the reconciler reports drift, `make rebuild-projections` recomputes the pro
 
 `make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json` and `money-out.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
 
+### 1.1 Money-out
+
+Money-out (bank transfers out of the core) is off in `make up`. `make up-money-out` starts the stack with the compose profile `money-out`, which adds:
+
+| Service | Where | What it does |
+| :--- | :--- | :--- |
+| payout-adapter | http://localhost:8087, bound to 127.0.0.1 | `POST /internal/v1/payouts` and `GET /internal/v1/payouts/{transfer_id}` (`PAYOUT_CLIENTS`; dev token `dev-payments-token`). Debits the user into `payout_clearing` through ledger-api, sends `do_transfer`, and applies the result: nothing more on success, a void on failure |
+| money-out-middleware (MOM) | http://localhost:8085, bound to 127.0.0.1 | Routes, dispatches and inquires; runs the breakers and the daily reconciliation. Its read-only ops API (`MOM_CLIENTS`; dev token `dev-ops-token`): `GET /transfers/{id}`, `/bank-middlewares/health`, `/reconciliation/{date}`. Operator commands (`recon`, `breaker`, `resolve`) are in the [Runbook](<money-out/RUNBOOK.md>) |
+| bank-middleware-a … d | `127.0.0.1:8181`–`8184` (`:8086` in containers) | One per bank: verifies MOM's signature, calls its bank, answers in the canonical model. C and D settle asynchronously and report on Kafka |
+| bank-sim-a … d | `127.0.0.1:8191`–`8194` (`:8090` in containers) | The four simulated banks |
+| money-out-db-init, migrate-money-out, migrate-payout, money-out-kafka-init, money-out-keys-init | one-shot | Create MOM's `money_out` database, migrate it and the core's `payout` schema (§3), create the five `money-out.*` topics (12 partitions, 7 days), and generate MOM's signing key and bank A's key pair into the `moneyoutkeys` volume |
+
+- **Configuration:** every variable, its default and what it decides is in [Money-out configuration](<money-out/CONFIGURATION.md>).
+- **Observability:** dashboard **money-out overview** (`money-out.json`); alert rules `money-out-late-event`, `money-out-core-mismatch` and `money-out-recon-mismatch` in folder **ledger**. The events are in the catalog (`transfer.*`, `bank.*`, `payout.*`).
+- **Design:** [Architecture](<money-out/ARCHITECTURE.md>), the [TRD](<money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), the ADRs and the OpenAPI and AsyncAPI files in [`money-out/`](money-out/).
+
 ## 2. Logging and observability
 
 Every log line is one JSON object on stdout:
@@ -99,6 +115,10 @@ sum by (route) (rate({service="auth-api"} | json | message="http_request" [1m]))
 - **Starting over:** `make reset` drops all volumes; the next `up` migrates an empty database.
 - **Production:** run the same `migrate` image, or the CLI, against the database before deploying the services.
 
+**Money-out migrations** (`make up-money-out`) are separate from the core's:
+- `migrations/money_out/` is MOM's own database `money_out`, applied by `migrate-money-out` (its version table is that database's `schema_migrations`).
+- `migrations/payout/` is the `payout` schema in the core database, applied by `migrate-payout` after `migrate`, with its own version table `payout_schema_migrations`. Its numbers (008–) follow the core's.
+
 **Partitions:** `002_ledger.up.sql` creates the `ledger` schema with monthly partitions for the current month and 3 ahead. The `partitions` job keeps them 3 months ahead and raises a ticket alert when fewer than 2 future months exist. By hand: `SELECT ledger.ensure_partitions((now() AT TIME ZONE 'UTC')::date, 4);`
 
 ## 4. Tests
@@ -115,6 +135,7 @@ sum by (route) (rate({service="auth-api"} | json | message="http_request" [1m]))
 | `make check-alerts` | alert rules load, dashboard queries run, alerts trip | `make up` |
 | `make load` | the TRD §13.4 load test (below) | `make load-up` |
 | `make chaos FAULT=…` | a TRD §13.5 fault drill (below) | `make load-up`, in a throwaway project |
+| `make test-money-out-e2e` | Money-out's end-to-end suite (P§5's 16 scenarios and the runbook procedures) in its own compose project (`money-out-e2e`, `E2E_PROJECT` to change it) on its own ports, so it runs alongside your stack; torn down after; `E2E_KEEP=1` keeps it | Docker |
 | `make load-credits` | the older credits-only outbox lag check (k6 at `RATE`/s for `DURATION`) | `make up` |
 
 **Integration tests.**
