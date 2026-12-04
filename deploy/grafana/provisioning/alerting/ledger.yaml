@@ -328,3 +328,36 @@ groups:
             commands topic or MOM's own journal disagree. Nothing was corrected: a transfer that wasn't final is parked in
             NEEDS_MANUAL_REVIEW (review_reason recon), a terminal one is unchanged. Read GET /reconciliation/{date} and
             resolve each exception (RUNBOOK: reading a reconciliation report).
+
+      - uid: app-panic
+        title: Recovered panic (app.panic)
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # Every service built on api.newEngine / NewBaseEngine; one alert instance per service.
+              expr: sum by (service) (count_over_time({level="error"} | json | event="app.panic" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        # Ticket: the process recovered and keeps serving; only the request that panicked got a 500. If panics cost real
+        # traffic, ledger-success-ratio pages.
+        labels: {severity: ticket}
+        annotations:
+          summary: '{{ $labels.service }} recovered from {{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}a{{ end }} panic(s) in 5 min.'
+          description: >-
+            A request handler panicked (a code bug). api.Recovery answered it 500 internal_error and the service kept running.
+            The app.panic line carries panic and stack, and request_id / trace_id lead to the request:
+            {service="<service>"} | json | event="app.panic". Fix the bug; nothing needs replaying, the caller got a 500.

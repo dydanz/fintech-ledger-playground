@@ -53,9 +53,10 @@ When the reconciler reports drift, `make rebuild-projections` recomputes the pro
 - fraud freeze failing;
 - reconcile failure;
 - partitions running out;
-- archiver failing.
+- archiver failing;
+- recovered panic in any service (`app-panic`, ticket: one alert per service).
 
-`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json` and `money-out.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
+`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json`, `money-out.json` and `auth-api.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
 
 ### 1.1 Money-out
 
