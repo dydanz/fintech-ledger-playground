@@ -16,7 +16,7 @@ import (
 
 // FraudRules are the rule names a freeze may cite (logging rule: `rule` comes
 // from a fixed set).
-var FraudRules = []string{"topup_velocity", "debit_volume"}
+var FraudRules = []string{"topup_velocity", "debit_volume", "payout_volume"}
 
 type FreezeCommand struct {
 	Request

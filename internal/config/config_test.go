@@ -144,11 +144,18 @@ func TestLoadFraud(t *testing.T) {
 		cfg.DebitWindow != time.Hour || cfg.DebitMaxCount != 30 || cfg.DebitLimits["IDR"] != 50_000_000 || cfg.FreezeRetry != 30*time.Second {
 		t.Fatalf("defaults = %+v", cfg)
 	}
+	// #109: payouts' own rule.
+	if len(cfg.PayoutClients) != 1 || cfg.PayoutClients[0] != "payout" || cfg.PayoutWindow != time.Hour || cfg.PayoutMaxCount != 10 ||
+		cfg.PayoutLimits["IDR"] != 500_000_000 {
+		t.Fatalf("payout defaults = %+v", cfg)
+	}
 	t.Setenv("FRAUD_CLIENT_TOKEN", "")
 	t.Setenv("FRAUD_TOPUP_MAX", "0")
 	t.Setenv("FRAUD_DEBIT_LIMITS", "IDR:x")
+	t.Setenv("FRAUD_PAYOUT_LIMITS", "IDR:-1")
+	t.Setenv("FRAUD_PAYOUT_MAX_COUNT", "0")
 	_, err = config.LoadFraud()
-	for _, want := range []string{"FRAUD_CLIENT_TOKEN", "FRAUD_TOPUP_MAX", "FRAUD_DEBIT_LIMITS"} {
+	for _, want := range []string{"FRAUD_CLIENT_TOKEN", "FRAUD_TOPUP_MAX", "FRAUD_DEBIT_LIMITS", "FRAUD_PAYOUT_LIMITS", "FRAUD_PAYOUT_MAX_COUNT"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error %v does not mention %s", err, want)
 		}

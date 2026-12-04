@@ -65,6 +65,7 @@ func run(cfg config.FraudConfig, log *slog.Logger) error {
 	eval, err := fraud.NewEvaluator(fraud.NewRedisWindowStore(rdb), fraud.Config{
 		TopupMax: cfg.TopupMax, TopupWindow: cfg.TopupWindow,
 		DebitWindow: cfg.DebitWindow, DebitMaxCount: cfg.DebitMaxCount, DebitLimits: cfg.DebitLimits,
+		PayoutClients: cfg.PayoutClients, PayoutWindow: cfg.PayoutWindow, PayoutMaxCount: cfg.PayoutMaxCount, PayoutLimits: cfg.PayoutLimits,
 	})
 	if err != nil {
 		return err

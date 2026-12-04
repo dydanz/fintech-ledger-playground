@@ -9,6 +9,7 @@ import (
 const (
 	RuleTopupVelocity = "topup_velocity"
 	RuleDebitVolume   = "debit_volume"
+	RulePayoutVolume  = "payout_volume"
 )
 
 // Config holds the thresholds (TRD §16 Q7). A rule fires on more than Max
@@ -19,6 +20,14 @@ type Config struct {
 	DebitWindow   time.Duration    // FRAUD_DEBIT_WINDOW
 	DebitMaxCount int              // FRAUD_DEBIT_MAX_COUNT
 	DebitLimits   map[string]int64 // FRAUD_DEBIT_LIMITS: per currency, minor units; none = count only
+
+	// payout_volume (#109): debits requested by one of PayoutClients are
+	// judged here instead of by debit_volume. No clients: payouts are plain
+	// debits and the rest is unused.
+	PayoutClients  []string         // FRAUD_PAYOUT_CLIENTS: ledger client ids
+	PayoutWindow   time.Duration    // FRAUD_PAYOUT_WINDOW
+	PayoutMaxCount int              // FRAUD_PAYOUT_MAX_COUNT
+	PayoutLimits   map[string]int64 // FRAUD_PAYOUT_LIMITS: per currency, minor units
 }
 
 // Point is one event in a window: its transaction, event time and amount.
@@ -32,7 +41,7 @@ type Point struct {
 type Decision struct {
 	Rule        string
 	AccountID   string
-	Currency    string    // debit_volume only
+	Currency    string    // debit_volume and payout_volume
 	WindowStart time.Time // event time of the earliest event in the offending window
 	WindowEnd   time.Time
 	Count       int
@@ -112,5 +121,18 @@ func DebitVolume(accountID, currency string, points []Point, t time.Time, cfg Co
 		return Decision{}, false
 	}
 	return Decision{Rule: RuleDebitVolume, AccountID: accountID, Currency: currency, WindowStart: start, WindowEnd: end,
+		Count: n, Sum: sum}, true
+}
+
+// PayoutVolume: within cfg.PayoutWindow, more than cfg.PayoutMaxCount
+// settled payout debits, or more than the currency's payout limit in total,
+// on one account (#109).
+func PayoutVolume(accountID, currency string, points []Point, t time.Time, cfg Config) (Decision, bool) {
+	start, end, n, sum, ok := firstBreach(points, t, cfg.PayoutWindow,
+		limits{MaxCount: cfg.PayoutMaxCount, MaxSum: cfg.PayoutLimits[currency]})
+	if !ok {
+		return Decision{}, false
+	}
+	return Decision{Rule: RulePayoutVolume, AccountID: accountID, Currency: currency, WindowStart: start, WindowEnd: end,
 		Count: n, Sum: sum}, true
 }

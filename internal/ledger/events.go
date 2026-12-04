@@ -93,6 +93,11 @@ type TransactionSettled struct {
 	Type     TransactionType `json:"type,omitempty"`
 	Amount   int64           `json:"amount,omitempty"`
 	Currency string          `json:"currency,omitempty"`
+	// Who asked for it (the ledger client id), and for a void the transaction
+	// it voided: the fraud engine judges payout debits by their own rule and
+	// takes a voided debit out of its window (#109). Absent on earlier events.
+	RequestedBy           string `json:"requested_by,omitempty"`
+	OriginalTransactionID string `json:"original_transaction_id,omitempty"`
 }
 
 type TransactionFailed struct {

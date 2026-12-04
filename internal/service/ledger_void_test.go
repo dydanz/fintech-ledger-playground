@@ -75,6 +75,13 @@ func TestVoidOfCreditAndOfDebit(t *testing.T) {
 		debit.ID, v.ID, testTrace); n != 1 {
 		t.Fatalf("TransactionVoided on the original's stream: %d", n)
 	}
+	// The void's own settled event names what it voided, so the fraud engine
+	// can take that debit out of its window (#109).
+	if n := e.count(`SELECT count(*) FROM ledger.events WHERE stream_id = $1 AND event_type = 'TransactionSettled'
+		AND payload->>'type' = 'VOID' AND payload->>'original_transaction_id' = $2::text AND payload->>'requested_by' = 'ops'`,
+		v.ID, debit.ID); n != 1 {
+		t.Fatalf("the void's TransactionSettled lacks original_transaction_id/requested_by: %d", n)
+	}
 	if n := e.count(`SELECT count(*) FROM ledger.outbox WHERE headers->>'event_type' = 'TransactionVoided'`); n != 1 {
 		t.Fatalf("TransactionVoided outbox rows: %d", n)
 	}
