@@ -311,6 +311,10 @@ type FraudConfig struct {
 	DebitWindow     time.Duration
 	DebitMaxCount   int
 	DebitLimits     map[string]int64
+	PayoutClients   []string
+	PayoutWindow    time.Duration
+	PayoutMaxCount  int
+	PayoutLimits    map[string]int64
 }
 
 // LoadFraud reads the fraud-engine environment. The thresholds are TRD §16
@@ -346,6 +350,7 @@ func LoadFraud() (FraudConfig, error) {
 		{&cfg.RedisDB, "REDIS_DB", 0, 0},
 		{&cfg.TopupMax, "FRAUD_TOPUP_MAX", 3, 1},
 		{&cfg.DebitMaxCount, "FRAUD_DEBIT_MAX_COUNT", 30, 1},
+		{&cfg.PayoutMaxCount, "FRAUD_PAYOUT_MAX_COUNT", 10, 1},
 	} {
 		if *n.dst, err = getInt(n.key, n.def); err != nil {
 			errs = append(errs, err)
@@ -362,6 +367,7 @@ func LoadFraud() (FraudConfig, error) {
 		{&cfg.FreezeRetry, "FRAUD_FREEZE_RETRY", 30 * time.Second},
 		{&cfg.TopupWindow, "FRAUD_TOPUP_WINDOW", 5 * time.Minute},
 		{&cfg.DebitWindow, "FRAUD_DEBIT_WINDOW", time.Hour},
+		{&cfg.PayoutWindow, "FRAUD_PAYOUT_WINDOW", time.Hour},
 	} {
 		if *d.dst, err = getDuration(d.key, d.def); err != nil {
 			errs = append(errs, err)
@@ -369,7 +375,13 @@ func LoadFraud() (FraudConfig, error) {
 			errs = append(errs, fmt.Errorf("%s must be positive", d.key))
 		}
 	}
-	if cfg.DebitLimits, err = ParseCurrencyLimits(getEnv("FRAUD_DEBIT_LIMITS", "IDR:50000000")); err != nil {
+	if cfg.DebitLimits, err = parseCurrencyLimits("FRAUD_DEBIT_LIMITS", getEnv("FRAUD_DEBIT_LIMITS", "IDR:50000000")); err != nil {
+		errs = append(errs, err)
+	}
+	// #109: debits by these ledger clients are payouts, judged by
+	// payout_volume instead of debit_volume. Empty: payouts are plain debits.
+	cfg.PayoutClients = splitList(getEnv("FRAUD_PAYOUT_CLIENTS", "payout"))
+	if cfg.PayoutLimits, err = parseCurrencyLimits("FRAUD_PAYOUT_LIMITS", getEnv("FRAUD_PAYOUT_LIMITS", "IDR:500000000")); err != nil {
 		errs = append(errs, err)
 	}
 	return cfg, errors.Join(errs...)
@@ -378,6 +390,12 @@ func LoadFraud() (FraudConfig, error) {
 // ParseCurrencyLimits parses FRAUD_DEBIT_LIMITS: "IDR:50000000,USD:5000",
 // amounts in minor units. A currency may appear once; empty means no limits.
 func ParseCurrencyLimits(v string) (map[string]int64, error) {
+	return parseCurrencyLimits("FRAUD_DEBIT_LIMITS", v)
+}
+
+// parseCurrencyLimits is ParseCurrencyLimits for the variable called name
+// (FRAUD_DEBIT_LIMITS or FRAUD_PAYOUT_LIMITS), which its errors name.
+func parseCurrencyLimits(name, v string) (map[string]int64, error) {
 	out := map[string]int64{}
 	for _, entry := range splitList(v) {
 		cur, amount, ok := strings.Cut(entry, ":")
@@ -385,11 +403,11 @@ func ParseCurrencyLimits(v string) (map[string]int64, error) {
 		n, err := strconv.ParseInt(strings.TrimSpace(amount), 10, 64)
 		switch {
 		case !ok || !currencyPattern.MatchString(cur):
-			return nil, fmt.Errorf("FRAUD_DEBIT_LIMITS: %q must be CUR:amount with an ISO 4217 code", entry)
+			return nil, fmt.Errorf("%s: %q must be CUR:amount with an ISO 4217 code", name, entry)
 		case err != nil || n <= 0:
-			return nil, fmt.Errorf("FRAUD_DEBIT_LIMITS: %s limit must be a positive integer (minor units)", cur)
+			return nil, fmt.Errorf("%s: %s limit must be a positive integer (minor units)", name, cur)
 		case out[cur] != 0:
-			return nil, fmt.Errorf("FRAUD_DEBIT_LIMITS: %s appears twice", cur)
+			return nil, fmt.Errorf("%s: %s appears twice", name, cur)
 		}
 		out[cur] = n
 	}

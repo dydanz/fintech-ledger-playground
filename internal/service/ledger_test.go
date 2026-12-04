@@ -300,6 +300,11 @@ func TestCreditThenDebitSettle(t *testing.T) {
 		AND payload->>'type' = 'CREDIT' AND (payload->>'amount')::bigint = 1000 AND payload->>'currency' = 'IDR'`, cr.ID); n != 1 {
 		t.Fatalf("TransactionSettled lacks type/amount/currency (%d)", n)
 	}
+	// And who asked for it: the fraud engine judges payout debits by their own rule (#109).
+	if n := e.count(`SELECT count(*) FROM ledger.events WHERE stream_id = $1 AND event_type = 'TransactionSettled'
+		AND payload->>'requested_by' = 'payments' AND NOT payload ? 'original_transaction_id'`, cr.ID); n != 1 {
+		t.Fatalf("TransactionSettled lacks requested_by (%d)", n)
+	}
 	wantEvent(t, e.logs, "ledger.credit", map[string]any{"outcome": "success", "level": "info", "transaction_id": cr.ID,
 		"ledger_id": cr.LedgerID, "amount": float64(1000), "balance_after": float64(1000)})
 

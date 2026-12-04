@@ -13,6 +13,7 @@ const actorName: Record<string, string> = { 'fraud-engine': 'the fraud engine' }
 const ruleName: Record<string, string> = {
   topup_velocity: 'too many top-ups in a short time',
   debit_volume: 'spending over the limit',
+  payout_volume: 'bank transfers out over the limit',
 };
 
 // historyLine says what an account event did, by whom and under which rule.

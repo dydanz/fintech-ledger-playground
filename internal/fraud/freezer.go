@@ -37,12 +37,12 @@ func NewHTTPFreezer(baseURL, token string, timeout time.Duration) *HTTPFreezer {
 }
 
 // IdempotencyKey is fraud:<rule>:<account_id>:<window_start_ms>, plus
-// :<currency> for debit_volume (its windows are per currency), with the
+// :<currency> for debit_volume and payout_volume (their windows are per currency), with the
 // rule's "_" as "-" (Idempotency-Key allows [A-Za-z0-9._:-]). A replayed
 // decision reuses the key, so the freeze is replayed, not repeated.
 func IdempotencyKey(d Decision) string {
 	key := "fraud:" + strings.ReplaceAll(d.Rule, "_", "-") + ":" + d.AccountID + ":" + strconv.FormatInt(d.WindowStart.UnixMilli(), 10)
-	if d.Rule == RuleDebitVolume {
+	if d.Rule == RuleDebitVolume || d.Rule == RulePayoutVolume {
 		key += ":" + d.Currency
 	}
 	return key
@@ -56,8 +56,8 @@ func IdempotencyKey(d Decision) string {
 // The count and sum are in the fraud.decision log line instead.
 func Reason(d Decision) string {
 	from := d.WindowStart.UTC().Format("2006-01-02T15:04:05.000Z")
-	if d.Rule == RuleDebitVolume {
-		return "debit_volume " + d.Currency + ": window from " + from
+	if d.Rule == RuleDebitVolume || d.Rule == RulePayoutVolume {
+		return d.Rule + " " + d.Currency + ": window from " + from
 	}
 	return "topup_velocity: window from " + from
 }

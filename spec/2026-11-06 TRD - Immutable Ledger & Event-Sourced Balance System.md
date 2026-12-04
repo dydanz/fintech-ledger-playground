@@ -174,7 +174,7 @@ Each event belongs to one stream. `(stream_id, stream_version)` is unique and st
 | :--- | :--- | :--- | :--- |
 | `transaction` | transaction id | `TransactionRequested` | `type, amount, currency, counterparty, original_transaction_id?, reference?, requested_by` |
 | | | `TransactionProcessing` | `ledger_id` |
-| | | `TransactionSettled` | `journal_entry_ids[], ledger_sequence, balance_after, type, amount, currency` (the last three added in P4.1, additive within `schema_version` 1, for the fraud engine) |
+| | | `TransactionSettled` | `journal_entry_ids[], ledger_sequence, balance_after, type, amount, currency, requested_by, original_transaction_id` (`type`, `amount`, `currency` added in P4.1; `requested_by` (the ledger client) and, on a void, `original_transaction_id` added for #109; all additive within `schema_version` 1, for the fraud engine) |
 | | | `TransactionFailed` | `reason` (§6.5 codes) |
 | | | `TransactionVoided` | `void_transaction_id` |
 | `account` | account id | `AccountOpened` | `user_id` |
@@ -553,7 +553,7 @@ COMMIT
 `unfreeze` is restricted to the `ops` client by default (§16 Q6). It is enforced at config load: `LEDGER_CLIENTS` may grant `unfreeze` only to clients listed in `LEDGER_UNFREEZE_CLIENTS` (default `ops`), and ledger-api refuses to start otherwise.
 
 Implemented in P2.3:
-- **Bodies.** `freeze` takes `{reason, rule?}` and `unfreeze` takes `{reason}`. `reason` is 1–64 characters, stored in the event and never logged. `rule` must be one of `topup_velocity` or `debit_volume`.
+- **Bodies.** `freeze` takes `{reason, rule?}` and `unfreeze` takes `{reason}`. `reason` is 1–64 characters, stored in the event and never logged. `rule` must be one of `topup_velocity`, `debit_volume` or `payout_volume`.
 - **Response.** Both return 200 `{"account": …}`.
 - **Logging.** The `ledger.freeze` and `ledger.unfreeze` events carry `actor`, `rule` and `changed`. An idempotent no-op logs `changed=false`.
 
@@ -600,24 +600,26 @@ Implemented in P2.3:
 | Rule | Input events | Logic (configurable) | Default |
 | :--- | :--- | :--- | :--- |
 | `topup_velocity` | `TransactionSettled` with `type=CREDIT` | Redis ZSET `fraud:topup:<account_id>`, score = `occurred_at` ms. Trim to the window, then `ZCARD > N`. | `N=3`, window `5m` |
-| `debit_volume` | `TransactionSettled` with `type=DEBIT` | Redis ZSET `fraud:debit:<account_id>:<currency>` (member `tx_id:amount`). Trigger when the window sum > limit or the count > max. | `1h`, limit per currency from config, `max 30` |
+| `debit_volume` | `TransactionSettled` with `type=DEBIT`, not requested by a payout client | Redis ZSET `fraud:debit:<account_id>:<currency>` (member `tx_id:amount`). Trigger when the window sum > limit or the count > max. | `1h`, limit per currency from config, `max 30` |
+| `payout_volume` (#109) | `TransactionSettled` with `type=DEBIT` and `requested_by` in `FRAUD_PAYOUT_CLIENTS` (default `payout`: payout-adapter's debits into `payout_clearing`) | As `debit_volume`, in its own ZSET `fraud:payout:<account_id>:<currency>`, so bank transfers out don't use up the spending limit and vice versa. | `1h`, `IDR:500000000`, `max 10` |
 
 - **Rules (implemented in P4.1, `internal/fraud`).**
-  - **Input.** The rules read `TransactionSettled`, whose payload now carries `type`, `amount` and `currency`. Voids, other events and earlier settlements without those fields are ignored.
+  - **Input.** The rules read `TransactionSettled`, whose payload now carries `type`, `amount` and `currency`. Other events and earlier settlements without those fields are ignored.
+  - **Voids (#109).** A settled void that names its original (`original_transaction_id`) removes that debit from the account's debit or payout window, so money that came back doesn't count. It fires no rule and doesn't undo a freeze already made; voids settled before the field existed are ignored, as before. A debit settled before `requested_by` existed counts as a plain debit.
   - **Windows.** A window is half-open, `(end − w, end]`. Because events can arrive out of order, a late event is judged against every window that contains it, including windows ending at later events.
   - **Storage.** Points are stored for 2 × the window, relative to each event's time, and the key expires after 2 × the window idle. An event up to one window late is still judged correctly.
   - **Duplicates.** ZSET members are `<transaction_id>:<amount>`, so a replayed event counts once.
   - **Decision.** It carries the start of the offending window (the earliest event in it). That makes the freeze idempotency key stable across replays.
 - **Freezing.** When a rule fires, the engine calls `POST /internal/v1/accounts/{id}/freeze`.
-  - Client `fraud-engine`, with `Idempotency-Key: fraud:<rule>:<account_id>:<window_start>` (plus `:<currency>` for `debit_volume`).
+  - Client `fraud-engine`, with `Idempotency-Key: fraud:<rule>:<account_id>:<window_start>` (plus `:<currency>` for `debit_volume` and `payout_volume`).
   - The trace continues from the `traceparent` header of the triggering event: same `trace_id`, new span.
   - The call is retried with backoff for up to `FRAUD_FREEZE_RETRY` (default 30s). After that the engine emits `fraud.decision` with outcome `failure` and **does not commit the offset**, so the event is re-evaluated.
 - **Latency target.** p99 under 2s from the triggering commit to the freeze commit: relay wake + consume + one API call. Debits after the freeze commit are blocked strictly (§7.1). Debits that settle inside that window are an accepted risk of asynchronous detection and appear in the `AccountFrozen` audit context.
 - **Implemented in P4.2** (`cmd/fraud-engine`, `fraud.Engine`, `fraud.HTTPFreezer`):
   - **Batches.** A polled batch is processed in order and committed only when every event in it is handled.
   - **Dedupe.** `fraud:seen:<event_id>` is checked first and set only after an event is fully handled. A crash between the freeze and the mark replays an idempotent freeze rather than losing one.
-  - **Idempotency key.** It is `fraud:<rule>:<account_id>:<window_start_ms>`, plus `:<currency>` for `debit_volume` (its windows are per currency). The rule's `_` is written as `-`, because `Idempotency-Key` allows only `[A-Za-z0-9._:-]`.
-  - **Request body.** The body is fixed per key. Its `reason` is built only from what the key encodes (`topup_velocity: window from <window_start>`, or `debit_volume <currency>: window from <window_start>`). As more events land in a window, its count and end grow, and every later decision for that window sends the identical request, which ledger-api replays. (Before this fix the count was in the body, so under steady top-ups each later call was refused as `idempotency_key_reused`, logged as `freeze_rejected`, and paged. The count and sum are in the `fraud.decision` log line.)
+  - **Idempotency key.** It is `fraud:<rule>:<account_id>:<window_start_ms>`, plus `:<currency>` for `debit_volume` and `payout_volume` (their windows are per currency). The rule's `_` is written as `-`, because `Idempotency-Key` allows only `[A-Za-z0-9._:-]`.
+  - **Request body.** The body is fixed per key. Its `reason` is built only from what the key encodes (`topup_velocity: window from <window_start>`, or `<rule> <currency>: window from <window_start>` for `debit_volume` and `payout_volume`). As more events land in a window, its count and end grow, and every later decision for that window sends the identical request, which ledger-api replays. (Before this fix the count was in the body, so under steady top-ups each later call was refused as `idempotency_key_reused`, logged as `freeze_rejected`, and paged. The count and sum are in the `fraud.decision` log line.)
   - **Tracing.** The engine logs each event with the event's `trace_id` and a new `span_id`, and sends the same pair as `traceparent`. `AccountFrozen` therefore carries the triggering credit's `trace_id`.
   - **Failures.**
     - *Transient* (network, 5xx, 409, 429): retried with backoff. Each `FRAUD_FREEZE_RETRY` that passes logs `fraud.decision` `failure` `freeze_call_failed`, and the event is never skipped.
@@ -918,6 +920,7 @@ Loki labels stay `level` and `service` only. Each new container sets `SERVICE_NA
 | `LEDGER_API_URL` / `FRAUD_CLIENT_TOKEN` | `http://ledger-api:8081` / — | fraud |
 | `FRAUD_TOPUP_MAX` / `FRAUD_TOPUP_WINDOW` | `3` / `5m` | fraud |
 | `FRAUD_DEBIT_WINDOW` / `FRAUD_DEBIT_MAX_COUNT` / `FRAUD_DEBIT_LIMITS` | `1h` / `30` / `IDR:50000000` | fraud |
+| `FRAUD_PAYOUT_CLIENTS` / `FRAUD_PAYOUT_WINDOW` / `FRAUD_PAYOUT_MAX_COUNT` / `FRAUD_PAYOUT_LIMITS` | `payout` / `1h` / `10` / `IDR:500000000` (#109; empty clients: payouts are plain debits) | fraud |
 | `FRAUD_FREEZE_RETRY` | `30s` | fraud |
 | `FRAUD_CONSUMER_GROUP` / `FRAUD_HTTP_ADDR` | `fraud-engine` / `:8083` | fraud |
 

@@ -3,6 +3,7 @@ package fraud
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ type WindowStore interface {
 	Add(ctx context.Context, key string, p Point, retain time.Duration) error
 	// Range returns the points with from <= At <= to.
 	Range(ctx context.Context, key string, from, to time.Time) ([]Point, error)
+	// Remove drops transactionID's point from key, if it is there.
+	Remove(ctx context.Context, key, transactionID string) error
 }
 
 // RedisWindowStore is a ZSET per key: member "<transaction_id>:<amount>",
@@ -64,6 +67,29 @@ func (s *RedisWindowStore) Range(ctx context.Context, key string, from, to time.
 	return out, nil
 }
 
+// Remove finds the member by its transaction id (members are
+// "<transaction_id>:<amount>") and removes it. A window holds at most one
+// window's events for one account, so reading it whole is cheap.
+func (s *RedisWindowStore) Remove(ctx context.Context, key, transactionID string) error {
+	members, err := s.rdb.ZRange(ctx, key, 0, -1).Result()
+	if err != nil {
+		return fmt.Errorf("redis window remove: %w", err)
+	}
+	var drop []any
+	for _, m := range members {
+		if strings.HasPrefix(m, transactionID+":") {
+			drop = append(drop, m)
+		}
+	}
+	if len(drop) == 0 {
+		return nil
+	}
+	if err := s.rdb.ZRem(ctx, key, drop...).Err(); err != nil {
+		return fmt.Errorf("redis window remove: %w", err)
+	}
+	return nil
+}
+
 // Evaluator applies the rules to settlements through a WindowStore.
 type Evaluator struct {
 	store WindowStore
@@ -79,20 +105,54 @@ func NewEvaluator(store WindowStore, cfg Config) (*Evaluator, error) {
 			return nil, fmt.Errorf("fraud: debit limit for %s must be positive", c)
 		}
 	}
+	if len(cfg.PayoutClients) > 0 {
+		if cfg.PayoutWindow <= 0 || cfg.PayoutMaxCount < 1 {
+			return nil, fmt.Errorf("fraud: payout window and max count must be positive with payout clients")
+		}
+		for _, c := range cfg.PayoutClients {
+			if c == "" {
+				return nil, fmt.Errorf("fraud: empty payout client id")
+			}
+		}
+		for c, l := range cfg.PayoutLimits {
+			if l <= 0 {
+				return nil, fmt.Errorf("fraud: payout limit for %s must be positive", c)
+			}
+		}
+	}
 	return &Evaluator{store: store, cfg: cfg}, nil
 }
 
 // Evaluate records s and returns the decision if its rule now fires. Events
 // are kept for twice the window, so an event up to one window late is still
 // judged against its neighbours.
+//
+// A debit requested by a payout client goes to the payout window, any other
+// debit to the debit window. A void removes the debit it voided from both
+// (it is in one of them); it never fires a rule, and it doesn't undo a
+// freeze already made (#109).
 func (e *Evaluator) Evaluate(ctx context.Context, s Settlement) (Decision, bool, error) {
+	debitKey := "fraud:debit:" + s.AccountID + ":" + s.Currency
+	payoutKey := "fraud:payout:" + s.AccountID + ":" + s.Currency
 	var key string
 	var w time.Duration
+	payout := false
 	switch s.Type {
 	case ledger.Credit:
 		key, w = "fraud:topup:"+s.AccountID, e.cfg.TopupWindow
 	case ledger.Debit:
-		key, w = "fraud:debit:"+s.AccountID+":"+s.Currency, e.cfg.DebitWindow
+		if payout = slices.Contains(e.cfg.PayoutClients, s.RequestedBy) && s.RequestedBy != ""; payout {
+			key, w = payoutKey, e.cfg.PayoutWindow
+		} else {
+			key, w = debitKey, e.cfg.DebitWindow
+		}
+	case ledger.Void:
+		for _, k := range []string{debitKey, payoutKey} {
+			if err := e.store.Remove(ctx, k, s.OriginalTransactionID); err != nil {
+				return Decision{}, false, err
+			}
+		}
+		return Decision{}, false, nil
 	default:
 		return Decision{}, false, nil
 	}
@@ -106,6 +166,10 @@ func (e *Evaluator) Evaluate(ctx context.Context, s Settlement) (Decision, bool,
 	}
 	if s.Type == ledger.Credit {
 		d, ok := TopupVelocity(s.AccountID, points, p.At, e.cfg)
+		return d, ok, nil
+	}
+	if payout {
+		d, ok := PayoutVolume(s.AccountID, s.Currency, points, p.At, e.cfg)
 		return d, ok, nil
 	}
 	d, ok := DebitVolume(s.AccountID, s.Currency, points, p.At, e.cfg)

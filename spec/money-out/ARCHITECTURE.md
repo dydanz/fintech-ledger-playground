@@ -300,3 +300,5 @@ stateDiagram-v2
 | `FAILED` | `VOID` of the debit (key `payout-release:<transfer_id>`, `reference = transfer_id`) | − amount |
 
 **What `payout_clearing` holds.** Its balance is the money in flight plus everything paid out. `SUCCEEDED` makes no entry, so paid-out money stays there. The money still in flight is `payout_clearing` minus the sum of `SUCCEEDED` payouts, apart from manual corrections. This is accepted (T§2.2, Q11). Reconciliation's check 2 matches each terminal transfer with its one core entry.
+
+**Fraud rules (#109).** The core's fraud engine sees these entries on `ledger.events.v1` like any other. A payout's debit is requested by ledger client `payout`, so it is judged by its own rule, `payout_volume` (default: more than 10 payouts or Rp 500 m in an hour freezes the account), not by the spending rule `debit_volume` (Rp 50 m). The `VOID` of a failed payout takes its debit back out of the window. A freeze blocks the account's next debits; it never stops a payout whose debit already settled. Settings: `FRAUD_PAYOUT_*` in the core TRD's configuration table.
