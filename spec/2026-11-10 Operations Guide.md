@@ -100,7 +100,8 @@ Alloy is used instead of Promtail because Promtail reached end of life in March 
 
 ```logql
 {service="auth-api"} | json | status >= 500
-{service="auth-api"} | json | message="login failed" | line_format "{{.reason}} {{.client_ip}}"
+{service="auth-api"} | json | event="auth.login" | outcome="denied" | line_format "{{.reason}} {{.user_id}}"
+sum by (event, reason) (count_over_time({service="auth-api", level="error"} | json | event!="" [5m]))
 sum by (route) (rate({service="auth-api"} | json | message="http_request" [1m]))
 {service="ledger-worker"} | json | event="outbox.lag"
 ```

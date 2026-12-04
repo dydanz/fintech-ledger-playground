@@ -103,18 +103,27 @@ func validatePassword(pw string) error {
 }
 
 func (s *AuthService) Register(ctx context.Context, email, password string) (repository.User, error) {
+	const event = "auth.register"
+	log := logger.FromContext(ctx)
 	if err := validatePassword(password); err != nil {
+		log.WarnContext(ctx, "registration refused", "event", event, "outcome", "denied", "reason", "invalid_input")
 		return repository.User{}, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.bcryptCost)
 	if err != nil {
+		log.ErrorContext(ctx, "registration failed", "event", event, "outcome", "failure", "reason", "hash_failed", "error", err)
 		return repository.User{}, fmt.Errorf("hash password: %w", err)
 	}
 	u, err := s.users.Create(ctx, normalizeEmail(email), string(hash))
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrEmailTaken):
+		log.WarnContext(ctx, "registration refused", "event", event, "outcome", "denied", "reason", "email_taken")
+		return repository.User{}, err
+	case err != nil:
+		log.ErrorContext(ctx, "registration failed", "event", event, "outcome", "failure", "reason", "pg_error", "error", err)
 		return repository.User{}, err
 	}
-	logger.FromContext(ctx).InfoContext(ctx, "user registered", "user_id", u.ID)
+	log.InfoContext(ctx, "user registered", "event", event, "outcome", "success", "user_id", u.ID)
 	return u, nil
 }
 
@@ -136,24 +145,30 @@ type LoginResult struct {
 // before the Redis session, so no usable token can exist without an audit
 // record.
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, error) {
+	const event = "auth.login"
 	log := logger.FromContext(ctx)
+	failed := func(reason string, err error, attrs ...any) {
+		log.ErrorContext(ctx, "login failed", append([]any{"event", event, "outcome", "failure", "reason", reason, "error", err}, attrs...)...)
+	}
 
 	u, err := s.users.GetByEmail(ctx, normalizeEmail(in.Email))
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(in.Password))
-		log.WarnContext(ctx, "login failed", "reason", "unknown_email")
+		log.WarnContext(ctx, "login failed", "event", event, "outcome", "denied", "reason", "unknown_email")
 		return LoginResult{}, ErrInvalidCredentials
 	case err != nil:
+		failed("pg_error", err)
 		return LoginResult{}, err
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)); err != nil {
-		log.WarnContext(ctx, "login failed", "reason", "bad_password", "user_id", u.ID)
+		log.WarnContext(ctx, "login failed", "event", event, "outcome", "denied", "reason", "bad_password", "user_id", u.ID)
 		return LoginResult{}, ErrInvalidCredentials
 	}
 
 	raw, err := token.Generate()
 	if err != nil {
+		failed("token_error", err, "user_id", u.ID)
 		return LoginResult{}, err
 	}
 	hash := token.Hash(raw)
@@ -167,21 +182,26 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 		UserAgent: truncate(in.UserAgent, maxUserAgent),
 		ExpiresAt: expiresAt,
 	}); err != nil {
+		failed("pg_error", err, "user_id", u.ID)
 		return LoginResult{}, err
 	}
 
 	if err := s.sessions.Create(ctx, hash, u.ID, s.ttl); err != nil {
+		failed("session_store_error", err, "user_id", u.ID)
 		// The token was never handed out; mark the audit row revoked so the
 		// trail doesn't show a live session that never existed.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		if _, rerr := s.history.Revoke(cctx, hash); rerr != nil {
-			log.ErrorContext(ctx, "failed to revoke orphaned audit record", "error", rerr, "token_hash", hash)
+			log.ErrorContext(ctx, "failed to revoke orphaned audit record", "event", "audit.revoke", "outcome", "partial",
+				"reason", "orphan_compensation_failed", "error", rerr, "user_id", u.ID, "token_hash", hash)
+		} else {
+			log.InfoContext(ctx, "orphaned audit record revoked", "event", "audit.revoke", "outcome", "success", "user_id", u.ID)
 		}
 		return LoginResult{}, err
 	}
 
-	log.InfoContext(ctx, "login succeeded", "user_id", u.ID)
+	log.InfoContext(ctx, "login succeeded", "event", event, "outcome", "success", "user_id", u.ID)
 	return LoginResult{Token: raw, UserID: u.ID, ExpiresAt: expiresAt, ExpiresIn: s.ttl}, nil
 }
 
@@ -190,23 +210,27 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 // update fails the token is already dead, so the failure is logged for
 // reconciliation rather than surfaced to the client.
 func (s *AuthService) Logout(ctx context.Context, tokenHash, userID string) error {
+	const event = "auth.logout"
+	// The Auth middleware already put user_id on the request's logger.
 	log := logger.FromContext(ctx)
 
 	if _, err := s.sessions.Delete(ctx, tokenHash); err != nil {
+		log.ErrorContext(ctx, "logout failed", "event", event, "outcome", "failure", "reason", "session_store_error", "error", err)
 		return err
 	}
+	log.InfoContext(ctx, "logout succeeded", "event", event, "outcome", "success")
 
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	revoked, err := s.history.Revoke(cctx, tokenHash)
 	switch {
 	case err != nil:
-		log.ErrorContext(ctx, "session deleted but audit revoke failed",
-			"error", err, "user_id", userID, "token_hash", tokenHash)
+		log.ErrorContext(ctx, "session deleted but audit revoke failed", "event", "audit.revoke", "outcome", "partial",
+			"reason", "pg_update_failed", "error", err, "token_hash", tokenHash)
 	case !revoked:
-		log.WarnContext(ctx, "no open audit record for token", "user_id", userID, "token_hash", tokenHash)
+		log.WarnContext(ctx, "no open audit record for token", "event", "audit.revoke", "outcome", "failure", "reason", "no_open_record")
 	default:
-		log.InfoContext(ctx, "logout succeeded", "user_id", userID)
+		log.InfoContext(ctx, "audit record revoked", "event", "audit.revoke", "outcome", "success")
 	}
 	return nil
 }

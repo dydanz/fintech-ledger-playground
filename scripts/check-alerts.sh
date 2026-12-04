@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the ledger observability wiring against a running stack (make up):
 #   1. Grafana loaded the provisioned alert rules (ledger and money-out);
-#   2. every query in the ledger and money-out dashboards parses and runs on Loki;
+#   2. every query in the ledger, money-out and auth-api dashboards parses and runs on Loki;
 #   3. every alert is quiet on a healthy stack, then goes Pending/Firing on
 #      synthetic log lines pushed to Loki.
 # Step 3 leaves those alerts firing for up to 10 minutes, so prefer a
@@ -11,7 +11,7 @@ set -euo pipefail
 GRAFANA="${GRAFANA_URL:-http://localhost:3000}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
-DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json")
+DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/auth-api.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
   money-out-late-event money-out-core-mismatch money-out-recon-mismatch)
 

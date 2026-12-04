@@ -131,7 +131,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (event, outcome, reason) (count_over_time({service=~\"ledger-api|ledger-worker|fraud-engine\", level=\"error\"} | json | event=~\"ledger\\\\..+\" [5m]))",
+          "expr": "sum by (event, outcome, reason) (count_over_time({service=~\"ledger-api|ledger-worker|fraud-engine|ledger-console\", level=\"error\"} | json | event=~\"ledger\\\\..+|app\\\\.panic\" [5m]))",
           "legendFormat": "{{event}} {{outcome}} {{reason}}"
         }
       ],

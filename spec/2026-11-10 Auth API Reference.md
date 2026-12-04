@@ -39,7 +39,7 @@ A trigger enforces the append-only contract: `DELETE` and `TRUNCATE` are refused
 - **Logout:**
   - The Redis key is deleted **first**, which makes the token unusable. Then `revoked_at` is set.
   - If that audit update fails, the token is already dead, so the client still gets `204`.
-  - The failure is logged at `error` level for reconciliation (`session deleted but audit revoke failed`, with `token_hash`).
+  - The failure is logged at `error` level for reconciliation: `audit.revoke`, outcome `partial`, reason `pg_update_failed`, with `token_hash`.
 - **Natural expiry:** tokens that expire naturally keep `revoked_at = NULL`. Use `expires_at` to tell them apart.
 
 **Password change and the session index.** Each session is also recorded in a per-user Redis set, `session:user:<user_id>`. The set expires with the user's newest session; `Delete` (logout) removes a session from it. A password change ends every session in the set at once, so a stolen session doesn't outlive the change. The steps, in order:
