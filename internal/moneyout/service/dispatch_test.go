@@ -719,6 +719,11 @@ func TestParkedTransferFailedNoFailover(t *testing.T) {
 func TestUnreachableInquiryIsNotAFailure(t *testing.T) {
 	e := newDispatchEnv(t, dopts{timeout: 150 * time.Millisecond})
 	e.banks["bmw-a"].delay = time.Second
+	// The bank hasn't settled it yet (#108). With the stub's default
+	// (succeeded), an inquiry that runs inside drive, before the middleware
+	// is closed, finishes the transfer as SUCCEEDED and drive never sees
+	// UNKNOWN: a slow CI runner made that race likely.
+	e.banks["bmw-a"].inquiry = unknownRes
 	id := e.receiveAt("022", "750965.00")
 	e.drive(id, transfer.Unknown)
 	e.servers["bmw-a"].Close() // the middleware is gone
