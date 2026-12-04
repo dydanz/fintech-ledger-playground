@@ -53,9 +53,10 @@ When the reconciler reports drift, `make rebuild-projections` recomputes the pro
 - fraud freeze failing;
 - reconcile failure;
 - partitions running out;
-- archiver failing.
+- archiver failing;
+- recovered panic in any service (`app-panic`, ticket: one alert per service).
 
-`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json` and `money-out.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
+`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json`, `money-out.json` and `auth-api.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
 
 ### 1.1 Money-out
 
@@ -100,7 +101,8 @@ Alloy is used instead of Promtail because Promtail reached end of life in March 
 
 ```logql
 {service="auth-api"} | json | status >= 500
-{service="auth-api"} | json | message="login failed" | line_format "{{.reason}} {{.client_ip}}"
+{service="auth-api"} | json | event="auth.login" | outcome="denied" | line_format "{{.reason}} {{.user_id}}"
+sum by (event, reason) (count_over_time({service="auth-api", level="error"} | json | event!="" [5m]))
 sum by (route) (rate({service="auth-api"} | json | message="http_request" [1m]))
 {service="ledger-worker"} | json | event="outbox.lag"
 ```

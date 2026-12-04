@@ -843,6 +843,39 @@
           "legendFormat": "{{event}} {{outcome}} {{reason}} {{actor}}"
         }
       ]
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Panics by service (app.panic; should be 0)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 112
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service) (count_over_time({service=~\"money-out-middleware|payout-adapter|bank-middleware-.+|bank-simulator-.+\", level=\"error\"} | json | event=\"app.panic\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "A recovered panic in a money-out service (api.Recovery): the request got a 500."
     }
   ]
 }

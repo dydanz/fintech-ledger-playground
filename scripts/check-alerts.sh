@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the ledger observability wiring against a running stack (make up):
 #   1. Grafana loaded the provisioned alert rules (ledger and money-out);
-#   2. every query in the ledger and money-out dashboards parses and runs on Loki;
+#   2. every query in the ledger, money-out and auth-api dashboards parses and runs on Loki;
 #   3. every alert is quiet on a healthy stack, then goes Pending/Firing on
 #      synthetic log lines pushed to Loki.
 # Step 3 leaves those alerts firing for up to 10 minutes, so prefer a
@@ -11,9 +11,9 @@ set -euo pipefail
 GRAFANA="${GRAFANA_URL:-http://localhost:3000}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
-DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json")
+DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/auth-api.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
-  money-out-late-event money-out-core-mismatch money-out-recon-mismatch)
+  money-out-late-event money-out-core-mismatch money-out-recon-mismatch app-panic)
 
 fail() { echo "FAIL $*"; exit 1; }
 
@@ -118,15 +118,18 @@ mom = [line(level="error", service="money-out-middleware", message="bank reports
             outcome="failure", reason="bank_status_mismatch", check=1, transfer_id="00000000-0000-0000-0000-000000000002")]
 payout = [line(level="error", service="payout-adapter", message="payout void refused by the core, retrying",
                event="payout.result_applied", outcome="failure", reason="void_refused", transfer_id="00000000-0000-0000-0000-000000000003")]
+# Shaped like api.Recovery's line (any Gin service; auth-api here).
+panic = [line(level="error", service="auth-api", message="panic recovered", event="app.panic", outcome="failure",
+              panic="synthetic", stack="synthetic")]
 streams = []
-for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout)):
+for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout), ("auth-api", panic)):
     for i, l in enumerate(lines):
         streams.append({"stream": {"service": svc, "level": json.loads(l)["level"], "synthetic": "true"},
                         "values": [[str(now + i), l]]})
 req = urllib.request.Request(f"{loki}/loki/api/v1/push", json.dumps({"streams": streams}).encode(),
                              {"Content-Type": "application/json"})
 urllib.request.urlopen(req, timeout=10)
-print(f"ok   pushed {len(api) + len(worker) + len(fraud) + len(mom) + len(payout)} synthetic lines")
+print(f"ok   pushed {len(api) + len(worker) + len(fraud) + len(mom) + len(payout) + len(panic)} synthetic lines")
 PY
 
 wait_states "inactive|normal|missing|nodata" 150 || fail "alerts did not trip within 150s: $states"

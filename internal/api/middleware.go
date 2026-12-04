@@ -108,9 +108,8 @@ func AccessLog() gin.HandlerFunc {
 			slog.Int("response_bytes", max(c.Writer.Size(), 0)),
 			slog.String("user_agent", c.Request.UserAgent()),
 		}
-		if uid := c.GetString(ctxUserID); uid != "" {
-			attrs = append(attrs, slog.String("user_id", uid))
-		}
+		// user_id isn't added here: Auth and SetUserID put it on the request's
+		// logger, which this line is written through (#111: it was twice).
 		if cid := c.GetString(ctxClientID); cid != "" {
 			attrs = append(attrs, slog.String("client_id", cid))
 		}
@@ -132,7 +131,7 @@ func Recovery() gin.HandlerFunc {
 					panic(r)
 				}
 				ctx := c.Request.Context()
-				logger.FromContext(ctx).ErrorContext(ctx, "panic recovered",
+				logger.FromContext(ctx).ErrorContext(ctx, "panic recovered", "event", "app.panic", "outcome", "failure",
 					"panic", r, "stack", string(debug.Stack()))
 				abortError(c, http.StatusInternalServerError, "internal_error", "internal server error")
 			}
@@ -167,23 +166,38 @@ func SetUserID(c *gin.Context, userID string) {
 
 // Auth validates "Authorization: Bearer <token>" against Redis and injects
 // the authenticated user ID into the Gin context. PostgreSQL is never hit.
+// Every refusal or failure is one auth.token event; an accepted token is
+// only in the access log. Neither the token nor its hash is logged.
 func Auth(store SessionLookup) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		log := logger.FromContext(ctx)
+		denied := func(reason string) {
+			log.WarnContext(ctx, "token rejected", "event", "auth.token", "outcome", "denied", "reason", reason)
+		}
 		raw, ok := bearerToken(c.GetHeader("Authorization"))
 		if !ok || !token.WellFormed(raw) {
+			if ok {
+				denied("malformed_token")
+			} else {
+				denied("missing_token")
+			}
 			c.Header("WWW-Authenticate", `Bearer realm="auth-api"`)
 			abortError(c, http.StatusUnauthorized, "unauthorized", "missing or malformed bearer token")
 			return
 		}
 
 		hash := token.Hash(raw)
-		sess, err := store.Get(c.Request.Context(), hash)
+		sess, err := store.Get(ctx, hash)
 		switch {
 		case errors.Is(err, session.ErrNotFound):
+			denied("invalid_or_expired")
 			c.Header("WWW-Authenticate", `Bearer realm="auth-api", error="invalid_token"`)
 			abortError(c, http.StatusUnauthorized, "invalid_token", "token is invalid or expired")
 			return
 		case err != nil:
+			log.ErrorContext(ctx, "token check failed", "event", "auth.token", "outcome", "failure",
+				"reason", "session_store_error", "error", err)
 			_ = c.Error(err)
 			abortError(c, http.StatusServiceUnavailable, "session_store_unavailable", "authentication temporarily unavailable")
 			return
@@ -191,7 +205,6 @@ func Auth(store SessionLookup) gin.HandlerFunc {
 
 		c.Set(ctxUserID, sess.UserID)
 		c.Set(ctxTokenHash, hash)
-		ctx := c.Request.Context()
 		c.Request = c.Request.WithContext(logger.WithContext(ctx, logger.FromContext(ctx).With("user_id", sess.UserID)))
 		c.Next()
 	}

@@ -266,6 +266,138 @@
           "legendFormat": "{{reason}}"
         }
       ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Logins by outcome and reason (auth.login)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=\"auth.login\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "denied: unknown_email, bad_password. failure: pg_error, session_store_error, token_error."
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Logouts and token checks by outcome and reason (auth.logout, auth.token)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (event, outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=~\"auth.logout|auth.token\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "auth.token: a refused or failed bearer token in the Auth middleware (an accepted one is only in the access log)."
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Audit trail out of step with sessions (audit.revoke, not success)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=\"audit.revoke\" | outcome!=\"success\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "partial (error): pg_update_failed (session ended, audit row still open), orphan_compensation_failed (login failed, audit row shows a session that never existed); reconcile by token_hash. failure (warn): no_open_record."
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Errors by event and reason",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 78
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (event, reason) (count_over_time({service=\"auth-api\", level=\"error\"} | json | event!=\"\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "Every error-level critical event in auth-api, app.panic included. Should be ~0."
     }
   ]
 }

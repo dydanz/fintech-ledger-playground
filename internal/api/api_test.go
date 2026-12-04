@@ -35,11 +35,17 @@ type fakeUsers struct {
 	byID        map[string]*repository.User
 	seq         int
 	failPwWrite error // UpdatePasswordHash returns it when set
+	failCreate  error // Create returns it when set
+	failByEmail error // GetByEmail returns it when set
+	failUpdate  error // UpdateProfile returns it when set
 }
 
 func (f *fakeUsers) Create(_ context.Context, email, hash string) (repository.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCreate != nil {
+		return repository.User{}, f.failCreate
+	}
 	for _, u := range f.byID {
 		if strings.EqualFold(u.Email, email) {
 			return repository.User{}, repository.ErrEmailTaken
@@ -55,6 +61,9 @@ func (f *fakeUsers) Create(_ context.Context, email, hash string) (repository.Us
 func (f *fakeUsers) GetByEmail(_ context.Context, email string) (repository.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failByEmail != nil {
+		return repository.User{}, f.failByEmail
+	}
 	for _, u := range f.byID {
 		if strings.EqualFold(u.Email, email) {
 			return *u, nil
@@ -75,6 +84,9 @@ func (f *fakeUsers) GetByID(_ context.Context, id string) (repository.User, erro
 func (f *fakeUsers) UpdateProfile(_ context.Context, id string, p repository.ProfileUpdate) (repository.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failUpdate != nil {
+		return repository.User{}, f.failUpdate
+	}
 	u, ok := f.byID[id]
 	if !ok {
 		return repository.User{}, repository.ErrNotFound
@@ -113,11 +125,16 @@ type fakeHistory struct {
 	mu            sync.Mutex
 	rows          []*historyRow
 	failRevokeAll error // RevokeAllForUser returns it when set
+	failInsert    error // Insert returns it when set
+	failRevoke    error // Revoke returns it when set
 }
 
 func (f *fakeHistory) Insert(_ context.Context, rec repository.TokenRecord) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failInsert != nil {
+		return f.failInsert
+	}
 	f.rows = append(f.rows, &historyRow{rec: rec})
 	return nil
 }
@@ -125,6 +142,9 @@ func (f *fakeHistory) Insert(_ context.Context, rec repository.TokenRecord) erro
 func (f *fakeHistory) Revoke(_ context.Context, hash string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failRevoke != nil {
+		return false, f.failRevoke
+	}
 	for _, r := range f.rows {
 		if r.rec.TokenHash == hash && r.revokedAt == nil {
 			now := time.Now()
@@ -168,6 +188,13 @@ func newHarness(t *testing.T) *harness { return newHarnessWith(t, nil) }
 // newHarnessWith lets a test adjust the router's Deps.
 func newHarnessWith(t *testing.T, adjust func(*api.Deps)) *harness {
 	t.Helper()
+	return newHarnessSessions(t, adjust, nil)
+}
+
+// newHarnessSessions also lets a test wrap the session store AuthService
+// writes to (the Auth middleware still reads the real one).
+func newHarnessSessions(t *testing.T, adjust func(*api.Deps), wrap func(service.SessionStore) service.SessionStore) *harness {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	mr := miniredis.RunT(t)
@@ -178,7 +205,11 @@ func newHarnessWith(t *testing.T, adjust func(*api.Deps)) *harness {
 	history := &fakeHistory{}
 	sessions := session.NewRedisStore(rdb)
 
-	authSvc, err := service.NewAuthService(users, history, sessions, bcrypt.MinCost)
+	var authSessions service.SessionStore = sessions
+	if wrap != nil {
+		authSessions = wrap(sessions)
+	}
+	authSvc, err := service.NewAuthService(users, history, authSessions, bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
