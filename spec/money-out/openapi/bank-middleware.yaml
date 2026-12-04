@@ -7,7 +7,9 @@ info:
     signed by MOM with Ed25519 as a detached JWS over method, path, timestamp, nonce and the body (ADR 002); a missing or bad
     signature, a timestamp outside MOM_SIGNATURE_SKEW (5 min), a reused nonce, or a body whose nonce/issued_at aren't the
     signed ones is a 401 invalid_signature (bank.request_verify) and the bank is never called. Each answers in the
-    canonical model; bank-specific codes stay in bank_raw_code.
+    canonical model; bank-specific codes stay in bank_raw_code. Scope: only the MOM-facing routes. Routes a bank calls
+    are out of scope, because they aren't MOM-signed and each is bank-specific: bank-middleware-c's webhooks
+    POST /callbacks/bank-c/ack-1 and /ack-2 are described in internal/bankmw/stubc/README.md.
 servers: [{url: "http://bank-middleware-a:8086"}, {url: "http://bank-middleware-b:8086"}, {url: "http://bank-middleware-c:8086"}, {url: "http://bank-middleware-d:8086"}]
 security: [{momSignature: []}]
 paths:

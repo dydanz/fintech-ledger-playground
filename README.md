@@ -9,6 +9,14 @@ A Go/Gin playground for reliable money movement, with structured JSON logs shipp
 
 A web console, **ledger-console**, shows whether money is being handled correctly right now, what went wrong, and how the system recovered.
 
+**Money-out** (bank transfers out of the core) is an optional extension, started with `make up-money-out` (compose profile `money-out`):
+
+- **payout-adapter:** the core's outbound port. It debits the user into `payout_clearing`, sends a `do_transfer` command, and voids the debit if the transfer fails.
+- **money-out-middleware (MOM):** routes each transfer to a bank, dispatches it with signed requests, inquires about unknown outcomes, and reconciles daily. It has its own database.
+- **bank-middleware-a … d:** one per bank, each translating MOM's bank-agnostic interface to its bank's API; **bank-sim-a … d** simulate the four banks locally.
+
+Its design, configuration and runbook are in [`spec/money-out/`](spec/money-out/), starting with [ARCHITECTURE.md](spec/money-out/ARCHITECTURE.md).
+
 The design is in [`spec/`](spec/): the BRD, the TRD and the development plan.
 
 I've documented the architecture and key takeaways behind fintech-ledger-playground in a companion blog series. Read it here:
@@ -85,6 +93,8 @@ browser ─► ledger-console ─► auth-api, ledger-api (reads), Loki (what ha
 | `make smoke-fraud` · `make check-alerts` | Fraud end to end · Grafana alert rules |
 | `make load PROFILE=quick` | Load test, about 2 min (after `make load-up`) |
 | `make chaos FAULT=redis\|kafka\|postgres\|worker` | Fault drill; use a throwaway `COMPOSE_PROJECT_NAME` |
+| `make up-money-out` · `make logs-money-out` / `logs-payout` | Start the stack with money-out · follow MOM's or payout-adapter's logs |
+| `make test-money-out-e2e` | Money-out's end-to-end suite (P§5's 16 scenarios) in its own compose project, torn down after |
 
 ## Documentation
 
@@ -96,12 +106,13 @@ browser ─► ledger-console ─► auth-api, ledger-api (reads), Loki (what ha
 | Design and requirements | [TRD](<spec/2026-11-06 TRD - Immutable Ledger & Event-Sourced Balance System.md>), [BRD](<spec/2026-11-06 BRD - Immutable Ledger & Event-Sourced Balance System.md>), [Development Plan](<spec/2026-11-06 Development Plan - Immutable Ledger & Event-Sourced Balance System.md>) |
 | Load test results (§13.4) | [Load Test Results](<spec/2026-11-08 Load Test Results - Immutable Ledger.md>) |
 | Chaos drills and findings (§13.5) | [Chaos Runbook](<spec/2026-11-09 Chaos Runbook - Immutable Ledger.md>) |
+| Money-out: architecture, configuration, runbook, TRD, APIs | [`spec/money-out/`](spec/money-out/): [Architecture](spec/money-out/ARCHITECTURE.md), [Configuration](spec/money-out/CONFIGURATION.md), [Runbook](spec/money-out/RUNBOOK.md), [TRD](<spec/money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), [OpenAPI](spec/money-out/openapi/) |
 | Example passing runs | [`examples/`](examples/) |
 
 ## Layout
 
 ```
-cmd/                 api, ledger-api, ledger-worker, fraud-engine entrypoints
+cmd/                 every service's entrypoint (money-out's included)
 internal/ledger/     domain: money, events, state machines (no I/O)
 internal/service/    auth, profile and ledger business logic
 internal/repository/ PostgreSQL (pgx)
@@ -111,6 +122,10 @@ internal/kafka/      franz-go producer and consumer
 internal/fraud/      velocity rules
 internal/worker/     leader election for ledger-worker jobs
 internal/archive/    Parquet export to write-once S3
+internal/payout/     payout-adapter (money-out)
+internal/moneyout/   money-out-middleware: routing, dispatch, breakers, recon
+internal/bankmw/     bank middleware runtime and the four bank adapters
+internal/banksim/    the four bank simulators
 migrations/          SQL schema (golang-migrate)
 deploy/              Loki, Alloy, Grafana provisioning
 scripts/             smoke, load (k6) and chaos scripts
