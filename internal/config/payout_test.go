@@ -25,7 +25,8 @@ func TestLoadPayoutDefaults(t *testing.T) {
 	}
 	if cfg.ServiceName != "payout-adapter" || cfg.HTTPAddr != ":8087" || cfg.LedgerURL != "http://ledger-api:8081" ||
 		cfg.LedgerTimeout != 5*time.Second || cfg.ResumeInterval != time.Second || cfg.RetryBase != time.Second ||
-		cfg.RetryMax != 30*time.Second || cfg.OutboxBatch != 500 || cfg.ResultsGroup != "payout-adapter-results" || len(cfg.Clients) != 1 || cfg.Clients[0].ID != "payments" {
+		cfg.RetryMax != 30*time.Second || cfg.OutboxBatch != 500 || cfg.ResultsGroup != "payout-adapter-results" || len(cfg.Clients) != 1 || cfg.Clients[0].ID != "payments" ||
+		cfg.InFlightMaxAge != 2*time.Hour || cfg.InFlightCheck != time.Minute {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 }
@@ -49,6 +50,8 @@ func TestLoadPayoutRejects(t *testing.T) {
 		"bad url":       {"PAYOUT_LEDGER_URL", "ledger-api:8081"},
 		"zero timeout":  {"PAYOUT_LEDGER_TIMEOUT", "0s"},
 		"retry max low": {"PAYOUT_RETRY_MAX", "10ms"},
+		"zero max age":  {"PAYOUT_IN_FLIGHT_MAX_AGE", "0s"},
+		"bad check":     {"PAYOUT_IN_FLIGHT_CHECK", "soon"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setPayoutEnv(t)

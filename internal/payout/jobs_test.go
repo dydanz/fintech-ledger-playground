@@ -15,8 +15,8 @@ import (
 // two binaries take turns at one lock, so each job is named payout_*.
 func TestJobNamesDontCollideWithLedgerWorker(t *testing.T) {
 	noop := func(context.Context) error { return nil }
-	jobs := payout.Jobs(noop, noop, noop, noop, time.Second, time.Second)
-	if len(jobs) != 4 {
+	jobs := payout.Jobs(noop, noop, noop, noop, noop, time.Second, time.Second, time.Minute)
+	if len(jobs) != 5 {
 		t.Fatalf("jobs = %d", len(jobs))
 	}
 	ledgerWorker := map[string]bool{"archiver": true, "outbox_relay": true, "outbox_purge": true, "sweeper": true,
@@ -28,4 +28,18 @@ func TestJobNamesDontCollideWithLedgerWorker(t *testing.T) {
 		}
 		seen[j.Name] = true
 	}
+}
+
+// S4: the money-in-flight check runs as its own leader job, at its own interval.
+func TestInFlightJob(t *testing.T) {
+	noop := func(context.Context) error { return nil }
+	for _, j := range payout.Jobs(noop, noop, noop, noop, noop, time.Second, time.Second, time.Minute) {
+		if j.Name == payout.JobInFlight {
+			if j.Name != "payout_in_flight" || j.Interval != time.Minute {
+				t.Fatalf("job %+v", j)
+			}
+			return
+		}
+	}
+	t.Fatal("no payout_in_flight job")
 }

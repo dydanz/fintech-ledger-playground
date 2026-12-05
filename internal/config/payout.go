@@ -33,6 +33,8 @@ type PayoutConfig struct {
 	OutboxBatch     int           // OUTBOX_BATCH_SIZE
 	OutboxRetention time.Duration // OUTBOX_RETENTION
 	OutboxPublish   time.Duration // OUTBOX_PUBLISH_TIMEOUT
+	InFlightMaxAge  time.Duration // PAYOUT_IN_FLIGHT_MAX_AGE: money in flight longer than this is an error (S4)
+	InFlightCheck   time.Duration // PAYOUT_IN_FLIGHT_CHECK: how often the money in flight is checked
 }
 
 func LoadPayout() (PayoutConfig, error) {
@@ -95,6 +97,8 @@ func LoadPayout() (PayoutConfig, error) {
 		{&cfg.OutboxRetention, "OUTBOX_RETENTION", 72 * time.Hour},
 		{&cfg.OutboxPublish, "OUTBOX_PUBLISH_TIMEOUT", 10 * time.Second},
 		{&cfg.ShutdownTimeout, "SHUTDOWN_TIMEOUT", 15 * time.Second},
+		{&cfg.InFlightMaxAge, "PAYOUT_IN_FLIGHT_MAX_AGE", 2 * time.Hour},
+		{&cfg.InFlightCheck, "PAYOUT_IN_FLIGHT_CHECK", time.Minute},
 	} {
 		if *d.dst, err = getDuration(d.key, d.def); err != nil {
 			errs = append(errs, err)

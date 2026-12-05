@@ -10,10 +10,11 @@ import (
 
 // Config tunes the debit retries.
 type Config struct {
-	RetryBase  time.Duration // the first retry's delay; doubles per attempt
-	RetryMax   time.Duration // the longest delay
-	FirstRetry time.Duration // when the resume job first retries a new payout: after the request path's own attempt
-	BatchSize  int           // payouts per resume run
+	RetryBase      time.Duration // the first retry's delay; doubles per attempt
+	RetryMax       time.Duration // the longest delay
+	FirstRetry     time.Duration // when the resume job first retries a new payout: after the request path's own attempt
+	BatchSize      int           // payouts per resume run
+	InFlightMaxAge time.Duration // money in flight longer than this is an error (S4)
 }
 
 // Service records payouts, debits them through ledger-api, and emits one
@@ -174,6 +175,39 @@ func (s *Service) logDecided(ctx context.Context, p Payout, retry bool) {
 		return
 	}
 	log.InfoContext(ctx, "payout already requested", append(attrs, "outcome", "success", "core_transaction_id", p.DebitTransactionID)...)
+}
+
+// CheckInFlight reports the money in flight, per currency (worker job
+// payout_in_flight, T§12.3 S4): payouts in DEBITING (the debit may have
+// settled unseen), REQUESTED (debited, MOM's result not in) or RELEASING
+// (failed, the void not settled). payout_clearing's balance can't show this,
+// because it also holds the paid-out money. A currency with money in flight
+// longer than InFlightMaxAge is an error (alert money-out-in-flight); one
+// with younger money only, or no payouts in flight at all, is one info line.
+func (s *Service) CheckInFlight(ctx context.Context) error {
+	log := logger.FromContext(ctx)
+	rows, err := s.store.InFlight(ctx, s.cfg.InFlightMaxAge)
+	if err != nil {
+		log.WarnContext(ctx, "money in flight not checked", "event", "payout.in_flight", "outcome", "failure",
+			"reason", "pg_error", "dependency", "postgres", "error", err)
+		return err
+	}
+	if len(rows) == 0 {
+		log.InfoContext(ctx, "no money in flight", "event", "payout.in_flight", "outcome", "success", "open", 0)
+		return nil
+	}
+	now := s.now()
+	for _, r := range rows {
+		attrs := []any{"event", "payout.in_flight", "currency", r.Currency, "open", r.Open, "open_amount", r.OpenAmount,
+			"oldest_age_s", int64(now.Sub(r.Oldest).Seconds()), "max_age", s.cfg.InFlightMaxAge.String()}
+		if r.Old == 0 {
+			log.InfoContext(ctx, "money in flight", append(attrs, "outcome", "success")...)
+			continue
+		}
+		log.ErrorContext(ctx, "money in flight too long", append(attrs, "outcome", "failure", "reason", "too_old",
+			"count", r.Old, "amount", r.OldAmount, "transfer_id", r.OldestTransferID)...)
+	}
+	return nil
 }
 
 // Get returns a payout.

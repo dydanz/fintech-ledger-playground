@@ -876,6 +876,107 @@
         }
       ],
       "description": "A recovered panic in a money-out service (api.Recovery): the request got a 500."
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Money in flight: payouts open, and older than PAYOUT_IN_FLIGHT_MAX_AGE (payout.in_flight; too old should be 0)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 120
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (currency) (max_over_time({service=\"payout-adapter\"} | json | event=\"payout.in_flight\" | unwrap open | __error__=\"\" [5m]))",
+          "legendFormat": "open {{currency}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (currency) (max_over_time({service=\"payout-adapter\"} | json | event=\"payout.in_flight\" | reason=\"too_old\" | unwrap count | __error__=\"\" [5m]))",
+          "legendFormat": "too old {{currency}}"
+        }
+      ],
+      "description": "Payouts in DEBITING, REQUESTED or RELEASING (T§12.3 S4), from job payout_in_flight every PAYOUT_IN_FLIGHT_CHECK. Too old: alert money-out-in-flight."
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Money in flight: amount and the oldest payout's age (payout.in_flight)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 120
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (currency) (max_over_time({service=\"payout-adapter\"} | json | event=\"payout.in_flight\" | unwrap oldest_age_s | __error__=\"\" [5m]))",
+          "legendFormat": "oldest age {{currency}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max by (currency) (max_over_time({service=\"payout-adapter\"} | json | event=\"payout.in_flight\" | unwrap open_amount | __error__=\"\" [5m]))",
+          "legendFormat": "amount {{currency}} (minor units)"
+        }
+      ],
+      "description": "The oldest open payout's age (left axis), and the open amount in minor units (right axis)."
     }
   ]
 }

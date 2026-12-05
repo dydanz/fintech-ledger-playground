@@ -329,6 +329,44 @@ groups:
             NEEDS_MANUAL_REVIEW (review_reason recon), a terminal one is unchanged. Read GET /reconciliation/{date} and
             resolve each exception (RUNBOOK: reading a reconciliation report).
 
+      - uid: money-out-in-flight
+        title: Money-out money in flight too long
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # Job payout_in_flight logs one line per currency every PAYOUT_IN_FLIGHT_CHECK (1m); count is the payouts
+              # in flight longer than PAYOUT_IN_FLIGHT_MAX_AGE. One alert instance per currency.
+              expr: >-
+                max by (currency) (max_over_time({service="payout-adapter", level="error"} | json
+                | event="payout.in_flight" | reason="too_old" | unwrap count | __error__="" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        # Ticket: the money is held, not lost. An open transfer past MOM_INQUIRY_FOR is already parked for ops, and
+        # possible double payments page through money-out-late-event.
+        labels: {severity: ticket, service: payout-adapter}
+        annotations:
+          summary: '{{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}Some{{ end }} {{ $labels.currency }} payout(s) in flight longer than PAYOUT_IN_FLIGHT_MAX_AGE.'
+          description: >-
+            Users' money has been debited into payout_clearing (or the debit is still undecided) for longer than
+            PAYOUT_IN_FLIGHT_MAX_AGE (2h), and is neither paid out nor returned (T§12.3 S4). The payout.in_flight line names the
+            oldest (transfer_id), and count / amount the total: {service="payout-adapter"} | json | event="payout.in_flight".
+            Look the transfer up at MOM (GET /transfers/{id}): NEEDS_MANUAL_REVIEW needs resolving (RUNBOOK §2), a stuck
+            DEBITING or RELEASING payout is RUNBOOK §4. The alert clears within 5 min of the last one finishing.
+
       - uid: app-panic
         title: Recovered panic (app.panic)
         condition: B

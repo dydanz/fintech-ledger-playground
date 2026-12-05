@@ -15,15 +15,17 @@ const (
 	JobOutboxPurge   = "payout_outbox_purge"
 	JobDebitResume   = "payout_debit_resume"
 	JobReleaseResume = "payout_release_resume"
+	JobInFlight      = "payout_in_flight"
 )
 
-// Jobs are payout-adapter's leader jobs: the outbox relay and purge, and the
-// retries of unsettled debits and voids.
-func Jobs(relay, purge, resume, release func(context.Context) error, outboxPoll, resumeEvery time.Duration) []worker.Job {
+// Jobs are payout-adapter's leader jobs: the outbox relay and purge, the
+// retries of unsettled debits and voids, and the money-in-flight check (S4).
+func Jobs(relay, purge, resume, release, inFlight func(context.Context) error, outboxPoll, resumeEvery, inFlightEvery time.Duration) []worker.Job {
 	return []worker.Job{
 		{Name: JobOutboxRelay, Interval: outboxPoll, Run: relay},
 		{Name: JobOutboxPurge, Interval: 10 * time.Minute, Run: purge},
 		{Name: JobDebitResume, Interval: resumeEvery, Run: resume},
 		{Name: JobReleaseResume, Interval: resumeEvery, Run: release},
+		{Name: JobInFlight, Interval: inFlightEvery, Run: inFlight},
 	}
 }

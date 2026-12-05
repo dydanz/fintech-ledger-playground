@@ -71,7 +71,7 @@ Money-out (bank transfers out of the core) is off in `make up`. `make up-money-o
 | money-out-db-init, migrate-money-out, migrate-payout, money-out-kafka-init, money-out-keys-init | one-shot | Create MOM's `money_out` database, migrate it and the core's `payout` schema (§3), create the five `money-out.*` topics (12 partitions, 7 days), and generate MOM's signing key and bank A's key pair into the `moneyoutkeys` volume |
 
 - **Configuration:** every variable, its default and what it decides is in [Money-out configuration](<money-out/CONFIGURATION.md>).
-- **Observability:** dashboard **money-out overview** (`money-out.json`); alert rules `money-out-late-event`, `money-out-core-mismatch` and `money-out-recon-mismatch` in folder **ledger**. The events are in the catalog (`transfer.*`, `bank.*`, `payout.*`).
+- **Observability:** dashboard **money-out overview** (`money-out.json`); alert rules `money-out-late-event`, `money-out-core-mismatch`, `money-out-recon-mismatch` and `money-out-in-flight` (ticket) in folder **ledger**. The events are in the catalog (`transfer.*`, `bank.*`, `payout.*`).
 - **Design:** [Architecture](<money-out/ARCHITECTURE.md>), the [TRD](<money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), the ADRs and the OpenAPI and AsyncAPI files in [`money-out/`](money-out/).
 
 ## 2. Logging and observability
