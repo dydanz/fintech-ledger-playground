@@ -20,6 +20,7 @@ import (
 	"fintech-ledger-playground/internal/iam/access"
 	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/iam/catalog"
+	"fintech-ledger-playground/internal/iam/guard"
 	"fintech-ledger-playground/internal/iam/store"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
@@ -245,7 +246,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Logger:         log,
 		Auth:           authSvc,
 		Users:          service.NewUserService(users),
-		Sessions:       sessions,
+		Guard:          guard.New(rdb),
 		TrustedProxies: cfg.TrustedProxies,
 		ConsoleToken:   cfg.ConsoleToken,
 		Ready: func(ctx context.Context) error {

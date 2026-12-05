@@ -6,21 +6,16 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
-	"fintech-ledger-playground/internal/token"
+	"fintech-ledger-playground/internal/iam/guard/guardtest"
 )
 
-// login stores an auth-api session for userID, as POST /auth/login does.
+// login stores an iam-api session for userID with a customer's access, as
+// POST /auth/login does.
 func (h *ledgerHarness) login(userID string) string {
 	h.t.Helper()
-	tok, err := token.Generate()
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if err := h.sess.Create(context.Background(), token.Hash(tok), userID, time.Hour); err != nil {
-		h.t.Fatal(err)
-	}
+	tok := guardtest.Token(h.t)
+	guardtest.Login(h.t, h.rdb, tok, userID, guardtest.Codes("customer")...)
 	return tok
 }
 

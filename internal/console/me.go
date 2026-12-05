@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"fintech-ledger-playground/internal/api"
+	"fintech-ledger-playground/internal/api/reqctx"
 	"fintech-ledger-playground/internal/logger"
 )
 
@@ -34,8 +35,8 @@ const (
 var clientKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,100}$`)
 
 type demo struct {
-	cfg          DemoConfig
-	auth, ledger *proxy
+	cfg    DemoConfig
+	ledger *proxy
 }
 
 type upstreamReply struct {
@@ -92,26 +93,17 @@ func (d *demo) enabled(c *gin.Context) bool {
 	return true
 }
 
-// open creates the caller's account. The user id comes from auth-api with
-// the caller's own token, so nobody can open an account for someone else.
-// The key is fixed per user: a second open returns the same account.
+// open creates the caller's account. The user id is the one the guard
+// found for the caller's own session, so nobody can open an account for
+// someone else. The key is fixed per user: a second open returns the same
+// account.
 func (d *demo) open(c *gin.Context) {
 	if !d.enabled(c) {
 		return
 	}
-	prof, ok := d.fetch(c, d.auth, "GET", "/api/v1/users/profile", userHeader(c), nil, "demo_profile")
-	if !ok {
-		return
-	}
-	var u struct {
-		ID string `json:"id"`
-	}
-	if prof.status != http.StatusOK || json.Unmarshal(prof.body, &u) != nil || u.ID == "" {
-		relay(c, prof) // 401 when the session ended
-		return
-	}
-	body, _ := json.Marshal(map[string]string{"user_id": u.ID})
-	res, ok := d.fetch(c, d.ledger, "POST", "/internal/v1/accounts", serviceHeader(d.cfg.OnboardingToken, "console-open-"+u.ID), body, "demo_open")
+	userID := c.GetString(reqctx.UserIDKey)
+	body, _ := json.Marshal(map[string]string{"user_id": userID})
+	res, ok := d.fetch(c, d.ledger, "POST", "/internal/v1/accounts", serviceHeader(d.cfg.OnboardingToken, "console-open-"+userID), body, "demo_open")
 	if !ok {
 		return
 	}
@@ -121,7 +113,7 @@ func (d *demo) open(c *gin.Context) {
 		} `json:"account"`
 	}
 	_ = json.Unmarshal(res.body, &out)
-	d.logAction(c, "open", res, u.ID, out.Account.ID, 0)
+	d.logAction(c, "open", res, userID, out.Account.ID, 0)
 	relay(c, res)
 }
 

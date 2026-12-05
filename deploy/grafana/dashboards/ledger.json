@@ -976,7 +976,7 @@
     {
       "id": 107,
       "type": "timeseries",
-      "title": "Console access refused by reason (console.access)",
+      "title": "Console requests refused for their Host (console.access)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1003,7 +1003,8 @@
           "unit": "ops"
         },
         "overrides": []
-      }
+      },
+      "description": "console.access: a Host header not in CONSOLE_ALLOWED_HOSTS (DNS rebinding). Session and access refusals on /ops and /me are iam.authz, in iam-api.json (panel 14)."
     }
   ],
   "description": "ledger-api and ledger-worker: TRD §11.2. Alert rules: deploy/grafana/provisioning/alerting/ledger.yaml (§11.3)."

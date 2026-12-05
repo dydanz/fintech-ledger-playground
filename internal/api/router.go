@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"fintech-ledger-playground/internal/iam/guard"
 	"fintech-ledger-playground/internal/service"
 )
 
@@ -15,7 +17,7 @@ type Deps struct {
 	Logger         *slog.Logger
 	Auth           *service.AuthService
 	Users          *service.UserService
-	Sessions       SessionLookup
+	Guard          *guard.Guard                    // checks the session and access code of each protected route
 	Ready          func(ctx context.Context) error // dependency check for /readyz
 	TrustedProxies []string                        // nil: ignore X-Forwarded-For
 	// ConsoleToken (CONSOLE_PROXY_TOKEN) is shared with ledger-console:
@@ -25,6 +27,9 @@ type Deps struct {
 }
 
 func NewRouter(d Deps) (*gin.Engine, error) {
+	if d.Guard == nil {
+		return nil, errors.New("api: Guard is required")
+	}
 	r, err := newEngine(d.Logger, d.TrustedProxies, d.Ready)
 	if err != nil {
 		return nil, err
@@ -33,19 +38,21 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	r.Use(ConsoleClientIP(d.ConsoleToken))
 
 	h := &Handlers{auth: d.Auth, users: d.Users}
-	requireAuth := Auth(d.Sessions)
+	need := d.Guard.Require
 
+	// Each protected route names its access code (TRD §6.1); register and
+	// login are public. TestIAMRoutesBehindTheGuard walks them all.
 	v1 := r.Group("/api/v1", auditMeta)
 	{
 		auth := v1.Group("/auth")
 		auth.POST("/register", h.Register)
 		auth.POST("/login", h.Login)
-		auth.POST("/logout", requireAuth, h.Logout)
+		auth.POST("/logout", need("iam.session.logout"), h.Logout)
 
-		users := v1.Group("/users", requireAuth)
-		users.GET("/profile", h.GetProfile)
-		users.PUT("/profile", h.UpdateProfile)
-		users.PUT("/password", h.ChangePassword)
+		users := v1.Group("/users")
+		users.GET("/profile", need("iam.profile.read"), h.GetProfile)
+		users.PUT("/profile", need("iam.profile.update"), h.UpdateProfile)
+		users.PUT("/password", need("iam.password.change"), h.ChangePassword)
 	}
 
 	return r, nil

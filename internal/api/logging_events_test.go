@@ -281,7 +281,9 @@ func TestLogoutSessionStoreDownEvent(t *testing.T) {
 	}
 }
 
-func TestAuthTokenEvents(t *testing.T) {
+// The guard's iam.authz events on iam-api's own routes (internal/iam/guard
+// has the full set of cases).
+func TestAuthzEvents(t *testing.T) {
 	h := newHarness(t)
 	valid, _ := token.Generate()
 	for _, c := range []struct{ name, header, reason string }{
@@ -297,7 +299,7 @@ func TestAuthTokenEvents(t *testing.T) {
 				req.Header.Set("Authorization", c.header)
 			}
 			h.srv.ServeHTTP(httptest.NewRecorder(), req)
-			rec := h.one("auth.token", valid, "not-a-token")
+			rec := h.one("iam.authz", valid, "not-a-token")
 			is(t, rec, "warn", "denied", c.reason)
 			hasUser(t, rec, false)
 		})
@@ -309,14 +311,14 @@ func TestAuthTokenEvents(t *testing.T) {
 	if w := h.do("GET", "/api/v1/users/profile", tok, nil); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("redis down = %d", w.Code)
 	}
-	is(t, h.one("auth.token", tok), "error", "failure", "session_store_error")
+	is(t, h.one("iam.authz", tok), "error", "failure", "session_store_error")
 
 	// A valid token isn't logged: the access log has the request.
 	h.mr.SetError("")
 	h.logs.Reset()
 	h.do("GET", "/api/v1/users/profile", tok, nil)
-	if n := len(h.events("auth.token")); n != 0 {
-		t.Fatalf("%d auth.token events for a valid token, want 0", n)
+	if n := len(h.events("iam.authz")); n != 0 {
+		t.Fatalf("%d iam.authz events for a valid token, want 0", n)
 	}
 }
 

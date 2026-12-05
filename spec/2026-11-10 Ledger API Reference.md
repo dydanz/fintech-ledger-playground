@@ -62,9 +62,9 @@ A `202` means the request is durable but not finished: Tx1 committed and Tx2 did
 
 ## User routes
 
-End users call these with the `access_token` from auth-api's `/api/v1/auth/login`, and ledger-api checks it against the same Redis sessions.
+End users call these with the `access_token` from iam-api's `/api/v1/auth/login`. Since IAM M2.3 the guard checks each request against iam-api's Redis sessions and the user's access set (codes `ledger.my_account.read`, `ledger.my_transactions.list`, `ledger.my_transactions.get`; every customer has them). No token: `401 unauthorized`; an ended, expired or 30-minute-idle session: `401 invalid_token`; a session without the route's code: `403 forbidden`; Redis down: `503 session_store_unavailable`.
 - **Whose account:** it always comes from the session's `user_id`, so no route takes an `account_id`.
-- **Someone else's transaction:** it's a `404`, never a `403`.
+- **Someone else's transaction:** it's a `404`, never a `403` (a `403` only ever means the route's access code is missing).
 
 | Method | Path | Success |
 | :--- | :--- | :--- |
@@ -80,7 +80,7 @@ End users call these with the `access_token` from auth-api's `/api/v1/auth/login
 
 ledger-api also reads, as auth-api does ([Auth API Reference](<2026-11-10 Auth API Reference.md>)):
 - `DATABASE_URL`;
-- `REDIS_*`: auth-api's session store, for the user routes;
+- `REDIS_*`: iam-api's sessions and access sets, for the user routes;
 - `LOG_LEVEL`;
 - `SERVICE_NAME`, default `ledger-api`;
 - `SHUTDOWN_TIMEOUT`.

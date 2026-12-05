@@ -17,11 +17,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"fintech-ledger-playground/internal/outbox"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
-	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/testutil/pgtest"
 )
 
@@ -57,7 +57,7 @@ type ledgerHarness struct {
 	logs  *bytes.Buffer
 	store *flakyStore
 	pool  *pgxpool.Pool
-	sess  *session.RedisStore
+	rdb   *redis.Client
 	userA string
 }
 
@@ -65,7 +65,7 @@ func newLedgerHarness(t *testing.T) *ledgerHarness {
 	t.Helper()
 	pool := pgtest.New(t)
 	store := &flakyStore{LedgerStore: repository.NewLedgerRepo(pool, outbox.DefaultTopic, nil)}
-	srv, logs, sessions := newLedgerRouter(t, store)
+	srv, logs, rdb := newLedgerRouter(t, store)
 	var userA string
 	if err := pool.QueryRow(context.Background(), `INSERT INTO users (email, password_hash) VALUES ('a@x.io', 'x') RETURNING id`).Scan(&userA); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func newLedgerHarness(t *testing.T) *ledgerHarness {
 	if err := svc.EnsureSystemLedgers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return &ledgerHarness{t: t, srv: srv, logs: logs, store: store, pool: pool, sess: sessions, userA: userA}
+	return &ledgerHarness{t: t, srv: srv, logs: logs, store: store, pool: pool, rdb: rdb, userA: userA}
 }
 
 func (h *ledgerHarness) do(method, path, tok, key, body string) *httptest.ResponseRecorder {

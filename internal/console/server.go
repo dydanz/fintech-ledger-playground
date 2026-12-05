@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"fintech-ledger-playground/internal/api"
+	"fintech-ledger-playground/internal/iam/guard"
 )
 
 // APIPrefix is the namespace of the console's own JSON API. Nothing under it
@@ -31,6 +32,10 @@ type Deps struct {
 	Ledger         Upstream   // ledger-api, for /console/api/me/*
 	Demo           DemoConfig // the demo money actions on My account
 	Ops            OpsConfig  // the read-only ops routes (needs Auth, Ledger and a read token)
+	// Guard checks the session and access code of the console's own API
+	// routes (/ops/*, /me/open|credit|debit) against Redis. Required when
+	// Auth and Ledger are set.
+	Guard *guard.Guard
 	// AllowedHosts are the Host headers served (CONSOLE_ALLOWED_HOSTS); nil
 	// serves any. Blocks DNS rebinding: a page on another site reaching
 	// 127.0.0.1 still sends its own host.
@@ -76,22 +81,27 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 			apiGroup.Handle(rt.method, rt.path, ledgerProxy.handle(rt))
 		}
 	}
-	// The ops routes need a user with the ops role, so without auth-api
-	// they aren't served at all.
-	if authProxy != nil && ledgerProxy != nil && d.Ops.ReadToken != "" {
-		o := newOps(d.Ops, ledgerProxy)
-		opsGroup := apiGroup.Group("/ops", requireOps(authProxy))
-		opsGroup.GET("/monitor", o.monitor)
-		opsGroup.GET("/transactions", o.transactions)
-		opsGroup.GET("/transactions/:id", o.transaction)
-		opsGroup.GET("/accounts", o.accounts)
-		opsGroup.GET("/accounts/:id", o.account)
-	}
+	// The console's own routes are checked by the guard: one Redis call,
+	// no call to iam-api (TRD §6.2). Each names its access code;
+	// TestConsoleRoutesBehindTheGuard walks them all.
 	if authProxy != nil && ledgerProxy != nil {
-		dm := &demo{cfg: d.Demo, auth: authProxy, ledger: ledgerProxy}
-		apiGroup.POST("/me/open", dm.open)
-		apiGroup.POST("/me/credit", dm.money("credit"))
-		apiGroup.POST("/me/debit", dm.money("debit"))
+		if d.Guard == nil {
+			return nil, errors.New("console: Guard is required with Auth and Ledger")
+		}
+		need := d.Guard.Require
+		if d.Ops.ReadToken != "" {
+			o := newOps(d.Ops, ledgerProxy)
+			opsGroup := apiGroup.Group("/ops")
+			opsGroup.GET("/monitor", need("console.ops.monitor.read"), o.monitor)
+			opsGroup.GET("/transactions", need("console.ops.transactions.list"), o.transactions)
+			opsGroup.GET("/transactions/:id", need("console.ops.transactions.get"), o.transaction)
+			opsGroup.GET("/accounts", need("console.ops.accounts.list"), o.accounts)
+			opsGroup.GET("/accounts/:id", need("console.ops.accounts.get"), o.account)
+		}
+		dm := &demo{cfg: d.Demo, ledger: ledgerProxy}
+		apiGroup.POST("/me/open", need("console.me.open"), dm.open)
+		apiGroup.POST("/me/credit", need("console.me.credit"), dm.money("credit"))
+		apiGroup.POST("/me/debit", need("console.me.debit"), dm.money("debit"))
 	}
 	r.NoRoute(app(d.Web))
 	return r, nil
