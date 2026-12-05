@@ -431,6 +431,39 @@
         }
       ],
       "description": "iam-api syncs internal/iam/catalog into iam.access at startup (spec/2026-12-05 TRD - IAM \u00a76.3). A failure (sync_failed) stops iam-api from starting. A partial (cache_stale) means the sync committed but some logged-in users get added access only at their next login. A success appears only when something changed."
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Access checks refused by outcome and reason (iam.authz)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 94
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service, outcome, reason) (count_over_time({service=~\"iam-api|ledger-api|ledger-console\"} | json | event=\"iam.authz\" [5m]))",
+          "legendFormat": "{{service}} {{outcome}} {{reason}}"
+        }
+      ],
+      "description": "The guard (internal/iam/guard) refusing a request. denied: missing_token, malformed_token, invalid_or_expired, idle_timeout, no_access_set (401) and not_granted (403). failure: session_store_error (Redis unreachable, 503; the request is refused). Allowed requests are only in the access log, with the access code."
     }
   ]
 }
