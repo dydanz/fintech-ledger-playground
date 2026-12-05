@@ -119,8 +119,8 @@ func (g *Guard) Require(code string) gin.HandlerFunc {
 // check runs the script. Any reply it doesn't recognise is an error, so the
 // request is refused rather than let through.
 func (g *Guard) check(c *gin.Context, hash, code string) (int64, string, error) {
-	res, err := check.Run(c.Request.Context(), g.rdb,
-		[]string{session.KeyPrefix + hash, session.IdlePrefix + hash},
+	res, err := check.Run(c.Request.Context(), g.rdb, nil, // keys as ARGV: see guard.lua
+		session.KeyPrefix+hash, session.IdlePrefix+hash,
 		access.KeyPrefix, code, g.idle.Milliseconds(), (g.idle - refreshEvery).Milliseconds()).Slice()
 	if err != nil {
 		return 0, "", fmt.Errorf("redis guard: %w", err)

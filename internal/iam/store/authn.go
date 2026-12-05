@@ -29,16 +29,8 @@ func (s *Store) Register(ctx context.Context, email, passwordHash string, e audi
 	var u repository.User
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var err error
-		if u, err = repository.CreateUserTx(ctx, tx, email, passwordHash); err != nil {
+		if u, err = createCustomer(ctx, tx, email, passwordHash); err != nil {
 			return err
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
-			SELECT $1, id, $2, $3 FROM iam.groups WHERE code = $4`, u.ID, selfRegistration, selfRegistrationReason, customersGroup)
-		if err != nil {
-			return fmt.Errorf("register: join %s: %w", customersGroup, err)
-		}
-		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("register: no group %q", customersGroup)
 		}
 		e.ActorKind, e.ActorUserID, e.TargetID = audit.ActorUser, &u.ID, u.ID
 		return s.append(ctx, tx, e)
@@ -46,6 +38,25 @@ func (s *Store) Register(ctx context.Context, email, passwordHash string, e audi
 	if err != nil {
 		return repository.User{}, err
 	}
+	return u, nil
+}
+
+// createCustomer creates the user in tx and adds them to customers, as
+// every registration does (TRD Q8).
+func createCustomer(ctx context.Context, tx pgx.Tx, email, passwordHash string) (repository.User, error) {
+	u, err := repository.CreateUserTx(ctx, tx, email, passwordHash)
+	if err != nil {
+		return repository.User{}, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
+		SELECT $1, id, $2, $3 FROM iam.groups WHERE code = $4`, u.ID, selfRegistration, selfRegistrationReason, customersGroup)
+	if err != nil {
+		return repository.User{}, fmt.Errorf("register: join %s: %w", customersGroup, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.User{}, fmt.Errorf("register: no group %q", customersGroup)
+	}
+	u.Groups = []string{customersGroup}
 	return u, nil
 }
 

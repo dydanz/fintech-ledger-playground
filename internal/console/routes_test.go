@@ -20,6 +20,14 @@ import (
 // are behind the guard with their own codes; the proxied ones are checked
 // by the service they're relayed to (TRD §6.3).
 func TestConsoleRoutesBehindTheGuard(t *testing.T) {
+	r, rdb := walkRouter(t)
+	guardtest.WalkRoutes(t, r, "console", console.APIPrefix, rdb)
+}
+
+// walkRouter is the console with every feature on, its guard reading the
+// returned miniredis.
+func walkRouter(t *testing.T) (*gin.Engine, *redis.Client) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { rdb.Close() })
@@ -36,5 +44,5 @@ func TestConsoleRoutesBehindTheGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guardtest.WalkRoutes(t, r, "console", console.APIPrefix, rdb)
+	return r, rdb
 }

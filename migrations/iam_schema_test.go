@@ -1,8 +1,8 @@
 //go:build integration
 
 // Integration tests for migrations/008_iam, 009_iam_seed,
-// 010_iam_memberships and 011_iam_audit_anonymous: the IAM schema (spec/2026-12-05 TRD - IAM §4,
-// Development Plan M1.2). They run against a throwaway database per test.
+// 010_iam_memberships, 011_iam_audit_anonymous and 012_drop_user_role: the
+// IAM schema (spec/2026-12-05 TRD - IAM §4, Development Plan M1.2, M2.4). They run against a throwaway database per test.
 package migrations_test
 
 import (
@@ -176,7 +176,9 @@ func TestSeedAndMembershipMigration(t *testing.T) {
 		t.Errorf("privileged roles = %q, want iam-admin,super-admin", got)
 	}
 
-	// The membership migration (010), replayed over users with each role.
+	// The membership migration (010), replayed over users with each role:
+	// users.role comes back first (012 down).
+	pgtest.ExecMigration(t, d.pool, "012_drop_user_role.down.sql")
 	pgtest.ExecMigration(t, d.pool, "010_iam_memberships.down.sql")
 	a := d.user("a@example.com")
 	b := d.user("b@example.com")
@@ -194,9 +196,35 @@ func TestSeedAndMembershipMigration(t *testing.T) {
 	}
 }
 
+// 012: users.role is gone; membership in operations replaced it. Down puts
+// it back, 'ops' for the members of operations.
+func TestDropUserRoleMigration(t *testing.T) {
+	d := newIAMDB(t)
+	if n := d.count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users'
+		AND column_name = 'role'`); n != 0 {
+		t.Fatal("users.role still exists after 012")
+	}
+	if n := d.count(`SELECT count(*) FROM information_schema.tables WHERE table_name = 'user_role_changes'`); n != 1 {
+		t.Fatal("user_role_changes is gone: it stays, frozen")
+	}
+	a := d.user("plain@example.com")
+	b := d.user("ops@example.com")
+	d.mustExec(`INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason) VALUES ($1, $2, 'test', 'operations for the test')`,
+		b, d.groupID("operations"))
+
+	pgtest.ExecMigration(t, d.pool, "012_drop_user_role.down.sql")
+	if r := d.scan(`SELECT role FROM users WHERE id = $1`, a); r != "user" {
+		t.Errorf("plain user's role after 012 down = %q, want user", r)
+	}
+	if r := d.scan(`SELECT role FROM users WHERE id = $1`, b); r != "ops" {
+		t.Errorf("operations member's role after 012 down = %q, want ops", r)
+	}
+	wantErr(t, "role after 012 down", d.exec(`UPDATE users SET role = 'admin' WHERE id = $1`, a), "users_role_valid")
+}
+
 func TestIAMDownMigrations(t *testing.T) {
 	d := newIAMDB(t)
-	for _, m := range []string{"011_iam_audit_anonymous.down.sql", "010_iam_memberships.down.sql", "009_iam_seed.down.sql", "008_iam.down.sql"} {
+	for _, m := range []string{"012_drop_user_role.down.sql", "011_iam_audit_anonymous.down.sql", "010_iam_memberships.down.sql", "009_iam_seed.down.sql", "008_iam.down.sql"} {
 		pgtest.ExecMigration(t, d.pool, m)
 	}
 	if n := d.count(`SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'iam'`); n != 0 {

@@ -2,9 +2,10 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { session, useToken } from '../auth/session';
-import { useProfile } from '../auth/useProfile';
+import { isOps, useProfile } from '../auth/useProfile';
 
-// The ops screens are linked only for ops users (D§7.5).
+// The ops screens are linked only for members of operations and super
+// admins (D§7.5, IAM M2.4).
 const links = [
   { to: '/', label: 'Monitor', end: true, ops: true },
   { to: '/transactions', label: 'Transactions', ops: true },
@@ -16,7 +17,7 @@ export function Layout() {
   const token = useToken();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const isOps = useProfile().data?.role === 'ops';
+  const ops = isOps(useProfile().data);
 
   // Logging out always ends the session here, even if auth-api can't be
   // reached; the server-side session then expires on its own.
@@ -36,13 +37,13 @@ export function Layout() {
       <header className="topbar">
         <b className="brand">fintech-ledger-playground</b>
         <nav aria-label="Main">
-          {links.filter((l) => !l.ops || isOps).map((l) => (
+          {links.filter((l) => !l.ops || ops).map((l) => (
             <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => (isActive ? 'on' : undefined)}>
               {l.label}
             </NavLink>
           ))}
         </nav>
-        {isOps && <span className="viewer">ops · read only</span>}
+        {ops && <span className="viewer">ops · read only</span>}
         <span className="account" aria-label="Account">
           {token ? (
             <>

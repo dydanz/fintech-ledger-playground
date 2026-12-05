@@ -48,7 +48,7 @@ func run(cfg config.FraudConfig, log *slog.Logger) error {
 	defer stop()
 	ctx = logger.WithContext(ctx, log)
 
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Username: cfg.RedisUsername, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer rdb.Close()
 	if err := startup.Retry(ctx, log, "redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }); err != nil {
 		return fmt.Errorf("connect redis: %w", err)

@@ -20,6 +20,8 @@ auth-api is a Go/Gin authentication service with Redis-backed sessions and a Pos
 | PUT | `/api/v1/users/password` | Bearer (`iam.password.change`) | `{"current_password","new_password"}` | `204`, and **every session of the user ends**, this one included. Errors: `403 invalid_credentials` (wrong current password; the token is valid, so not `401`), `400 invalid_request` (new password not 8–72 bytes), `503 session_store_unavailable` (password unchanged) |
 | GET | `/healthz`, `/readyz` | – | – | liveness / dependency readiness |
 
+A **user** is `{"id","email","full_name","bio","groups","created_at","updated_at"}`. `groups` lists the codes of the user's unexpired group memberships, sorted (`["customers"]` after registration, `[]` with none). It replaced `role` in IAM M2.4, when `users.role` was dropped (migration 012).
+
 Errors are always `{"error":{"code","message","request_id"}}`.
 
 ## How it works
@@ -73,7 +75,7 @@ Logins that wrote their session without being indexed (before this was added) ar
 | Variable | Default | Notes |
 | :--- | :--- | :--- |
 | `DATABASE_URL` | – (required) | pgx connection string |
-| `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | `localhost:6379` / – / `0` | |
+| `REDIS_ADDR` / `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_DB` | `localhost:6379` / – / – / `0` | Compose runs Redis with ACL users and the default user off (IAM TRD §6.4): iam-api connects as `iam` (`session:*`, `iam:*`), ledger-api as `ledger`, ledger-console as `guard` (read sessions and access sets, refresh idle keys) and fraud-engine as `fraud`. Each password is `REDIS_<USER>_PASSWORD` in `.env` |
 | `HTTP_ADDR` | `:8080` | |
 | `BCRYPT_COST` | `12` | |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

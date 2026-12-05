@@ -109,7 +109,7 @@ redis)
   mark "FAULT stop redis"; "${C[@]}" stop redis >/dev/null 2>&1
   sleep "$HOLD"
   mark "RECOVER start redis"; "${C[@]}" start redis >/dev/null 2>&1
-  mark "redis healthy after $(wait_for 60 "${C[*]} exec -T redis redis-cli ping | grep -q PONG")s"
+  mark "redis healthy after $(wait_for 60 "${C[*]} exec -T redis redis-cli --user iam ping | grep -q PONG")s"
   ;;
 kafka)
   mark "FAULT stop kafka"; "${C[@]}" stop kafka >/dev/null 2>&1

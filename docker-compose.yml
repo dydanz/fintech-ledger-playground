@@ -37,7 +37,8 @@ services:
       HTTP_ADDR: ":8080"
       DATABASE_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable
       REDIS_ADDR: redis:6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
+      REDIS_USERNAME: iam
+      REDIS_PASSWORD: ${REDIS_IAM_PASSWORD:-iam_dev_password}
       BCRYPT_COST: ${BCRYPT_COST:-12}
       # Shared with ledger-console: it vouches for the browser's address on
       # logins, so auth_token_history records that, not the console's.
@@ -70,7 +71,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable
       # iam-api's session store: /api/v1/ledger accepts iam-api login tokens.
       REDIS_ADDR: redis:6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
+      REDIS_USERNAME: ledger
+      REDIS_PASSWORD: ${REDIS_LEDGER_PASSWORD:-ledger_dev_password}
       # client_id:sha256(token):ops;...  The default holds the dev tokens from .env.example.
       LEDGER_CLIENTS: ${LEDGER_CLIENTS:-onboarding:a8c31043ceb39b82f03c6095246e32adf5212405f8120dfba3a0da352ba9b933:account_open,read;payments:8d1ae9dffc3b7a38a480abbc728a279204e08ea8d60189b01cbee0fef1732bfa:credit,debit,read;ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21:account_open,credit,debit,void,freeze,unfreeze,read;fraud-engine:3bdbcf9e9cfbca308c91ab7b78bc6a1738f5ab8c13241d00ecb6371a0d10630d:freeze;console:ff15c6028c0197f8656b2745adece2ee0d037a6695303abaf56af4b89f64d57e:read;payout:e9c5e87e27de02ddad9ed26c7511da04dd27580262d13c49cd46fa453511639c:debit,void,read;money-out:386d6110ee9d2f131528ec3a83a99b82e595a6a2de0fbe14042897407b26173c:read}
       LEDGER_OVERDRAFT_CLIENTS: ${LEDGER_OVERDRAFT_CLIENTS:-ops}
@@ -167,7 +169,8 @@ services:
       # iam-api's sessions and access sets: the guard checks /ops and /me
       # against them (IAM TRD §6.2).
       REDIS_ADDR: redis:6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
+      REDIS_USERNAME: guard
+      REDIS_PASSWORD: ${REDIS_GUARD_PASSWORD:-guard_dev_password}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       redis:
@@ -246,7 +249,8 @@ services:
       KAFKA_BROKERS: kafka:9092
       KAFKA_TOPIC_EVENTS: ${KAFKA_TOPIC_EVENTS:-ledger.events.v1}
       REDIS_ADDR: redis:6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
+      REDIS_USERNAME: fraud
+      REDIS_PASSWORD: ${REDIS_FRAUD_PASSWORD:-fraud_dev_password}
       LEDGER_API_URL: http://ledger-api:8081
       # Matches the fraud-engine entry in LEDGER_CLIENTS (freeze only).
       FRAUD_CLIENT_TOKEN: ${FRAUD_CLIENT_TOKEN:-dev-fraud-token}
@@ -383,17 +387,89 @@ services:
     logging: *logging
     restart: "no"
 
+  # One ACL user per service, each limited to its own keys (IAM TRD §6.4);
+  # no anonymous access. guard (ledger-console) reads sessions and access
+  # sets and may only refresh idle keys, so a compromised console can't mint
+  # a session or grant itself access; ledger (ledger-api) is guard plus its
+  # idempotency cache. The guard script gets its keys as arguments: EVAL
+  # would need write access to every key it declares.
   redis:
     image: redis:7.4-alpine
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-redis_dev_password}", "--appendonly", "yes"]
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --user
+      - default
+      - "off"
+      - --user
+      - iam
+      - "on"
+      - ">${REDIS_IAM_PASSWORD:-iam_dev_password}"
+      - resetkeys
+      - "~session:*"
+      - "~iam:*"
+      - resetchannels
+      - +@all
+      - -@dangerous
+      - --user
+      - guard
+      - "on"
+      - ">${REDIS_GUARD_PASSWORD:-guard_dev_password}"
+      - resetkeys
+      - "%R~session:*"
+      - "%R~iam:access:*"
+      - "%W~session:idle:*"
+      - resetchannels
+      - -@all
+      - +get
+      - +pttl
+      - +exists
+      - +sismember
+      - +evalsha
+      - +eval
+      - +script|load
+      - +pexpire
+      - +ping
+      - --user
+      - ledger
+      - "on"
+      - ">${REDIS_LEDGER_PASSWORD:-ledger_dev_password}"
+      - resetkeys
+      - "%R~session:*"
+      - "%R~iam:access:*"
+      - "%W~session:idle:*"
+      - "~idem:ledger:*"
+      - resetchannels
+      - -@all
+      - +get
+      - +set
+      - +pttl
+      - +exists
+      - +sismember
+      - +evalsha
+      - +eval
+      - +script|load
+      - +pexpire
+      - +ping
+      - --user
+      - fraud
+      - "on"
+      - ">${REDIS_FRAUD_PASSWORD:-fraud_dev_password}"
+      - resetkeys
+      - "~fraud:*"
+      - resetchannels
+      - +@all
+      - -@dangerous
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:-redis_dev_password}
+      # redis-cli in the container (healthcheck, operators) logs in as iam.
+      REDISCLI_AUTH: ${REDIS_IAM_PASSWORD:-iam_dev_password}
     volumes:
       - redisdata:/data
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --user iam ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10

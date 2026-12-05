@@ -185,14 +185,21 @@ The console is `ledger-console`, at http://localhost:8090. It's bound to 127.0.0
 
 1. Open http://localhost:8090/register and create a user. Any email works: nothing is sent.
 2. **My account** opens a demo account and tops it up or spends from it (see §6.3).
-3. For the ops screens, the user needs the `operations` group. *Until IAM M2.4* (which replaces this with `make superadmin`) that takes two steps: `make grant-role EMAIL=you@example.com` shows the ops menu, and the membership opens the ops data:
+3. For the ops screens, the user needs the `operations` group, or to be a super admin. For testing by hand, make yourself the super admin:
+   ```bash
+   make up
+   make superadmin EMAIL=you@example.com      # BY=<you> REASON=<why> optional
+   ```
+   It registers the email if it's new, asking for the password twice (no echo; never a flag, env var or file), then adds the user to `super-admins`, which holds every access entry. Two `iam.audit_log` rows record it (`user.registered` if new, `group.member_added`), actor `cli`. It's refused once `super-admins` has an active member: there's one bootstrapped super admin, and more come from the admin API (IAM M3).
+
+   To make another user an ops viewer before the admin API exists, add the `operations` membership in Postgres:
    ```bash
    echo "INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
      SELECT u.id, g.id, '$USER', 'ops access for local testing' FROM users u, iam.groups g
      WHERE u.email = :'email' AND g.code = 'operations'" \
      | docker compose exec -T postgres psql -U auth -d auth -v email=you@example.com
    ```
-   Then sign in again: login builds the access set. Without the membership the ops screens answer `403`.
+   Then sign in again: login builds the access set. Without the membership the ops screens answer `403`, and the console doesn't show their links (it reads `groups` from the profile).
 
 ### 6.2 Screens
 

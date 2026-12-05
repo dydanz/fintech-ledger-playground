@@ -55,7 +55,7 @@ func run(cfg config.ConsoleConfig, log *slog.Logger) error {
 	// console's own API routes against it. Startup waits for it; readiness
 	// doesn't include it, as for ledger-api: an outage fails those routes
 	// (503) and still serves the app.
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Username: cfg.RedisUsername, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer rdb.Close()
 	if err := startup.Retry(ctx, log, "redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }); err != nil {
 		return fmt.Errorf("connect redis: %w", err)

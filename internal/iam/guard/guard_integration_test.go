@@ -31,7 +31,7 @@ func TestGuardAgainstRedis(t *testing.T) {
 	if addr == "" {
 		t.Skip("TEST_REDIS_ADDR not set")
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: addr, Password: os.Getenv("TEST_REDIS_PASSWORD")})
+	rdb := redis.NewClient(&redis.Options{Addr: addr, Username: os.Getenv("TEST_REDIS_USERNAME"), Password: os.Getenv("TEST_REDIS_PASSWORD")})
 	t.Cleanup(func() { rdb.Close() })
 	ctx := context.Background()
 	// An empty script cache: the first EVALSHA gets NOSCRIPT and falls back to

@@ -57,10 +57,18 @@ func (f *fakeUsers) Create(_ context.Context, email, hash string) (repository.Us
 	}
 	f.seq++
 	now := time.Now()
-	u := &repository.User{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq), Email: email, PasswordHash: hash, Role: "user",
-		Status: "active", CreatedAt: now, UpdatedAt: now}
+	u := &repository.User{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq), Email: email, PasswordHash: hash,
+		Groups: []string{}, Status: "active", CreatedAt: now, UpdatedAt: now}
 	f.byID[u.ID] = u
 	return *u, nil
+}
+
+// setGroups replaces the user's groups, as the repository reads them from
+// iam.user_groups.
+func (f *fakeUsers) setGroups(id string, groups ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.byID[id].Groups = groups
 }
 
 func (f *fakeUsers) GetByEmail(_ context.Context, email string) (repository.User, error) {
@@ -214,6 +222,8 @@ func (f *fakeRecorder) Register(ctx context.Context, email, hash string, e audit
 	f.mu.Lock()
 	f.groups[u.ID] = []string{"customers"}
 	f.mu.Unlock()
+	f.users.setGroups(u.ID, "customers")
+	u.Groups = []string{"customers"}
 	return u, f.add(e)
 }
 
@@ -444,8 +454,7 @@ func TestFullFlow(t *testing.T) {
 	}
 	var prof map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &prof)
-	// The role is on the profile (the console's ops check reads it).
-	if prof["full_name"] != "Alice Liddell" || prof["email"] != "alice@example.com" || prof["role"] != "user" {
+	if prof["full_name"] != "Alice Liddell" || prof["email"] != "alice@example.com" {
 		t.Fatalf("profile = %v", prof)
 	}
 	if _, leaked := prof["password_hash"]; leaked {

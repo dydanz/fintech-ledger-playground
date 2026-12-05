@@ -25,12 +25,16 @@ export function resetDefaults() {
   defaults = {};
 }
 
-// signInAs starts a session for a user with this role: a token in
-// sessionStorage, and GET /profile answering with the role.
-export function signInAs(role: 'ops' | 'user') {
-  sessionStorage.setItem('ledger-console.token', `tok-${role}`);
+// The groups each kind of test user is in (IAM M2.4: the profile lists
+// group codes; "ops" means operations, or super-admins).
+const groupsOf = { user: ['customers'], ops: ['customers', 'operations'], super: ['super-admins'] };
+
+// signInAs starts a session for this kind of user: a token in
+// sessionStorage, and GET /profile answering with their groups.
+export function signInAs(who: keyof typeof groupsOf) {
+  sessionStorage.setItem('ledger-console.token', `tok-${who}`);
   defaults = {
-    'GET /profile': { status: 200, body: { id: `u-${role}`, email: `${role}@example.com`, full_name: '', bio: '', role } },
+    'GET /profile': { status: 200, body: { id: `u-${who}`, email: `${who}@example.com`, full_name: '', bio: '', groups: groupsOf[who] } },
   };
 }
 

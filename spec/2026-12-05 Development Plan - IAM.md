@@ -411,7 +411,7 @@ These are applied to the TRD in the same docs PR as this plan.
   - iam-api uses `iam`; ledger-api and the console use `guard`.
   - Passwords: `REDIS_IAM_PASSWORD`, `REDIS_GUARD_PASSWORD` (dev defaults in compose, like the others).
   - Every other Redis user of the stack keeps working: check which services use Redis today (`grep -n REDIS docker-compose.yml`) and give each its own ACL user with only its keys.
-- Create: `migrations/011_drop_user_role.up.sql`, `.down.sql`: drop `users.role` and its check. `user_role_changes` stays (frozen).
+- Create: `migrations/012_drop_user_role.up.sql`, `.down.sql` (011 went to `011_iam_audit_anonymous` in M1.5): drop `users.role` and its check. `user_role_changes` stays (frozen).
 - Modify: `cmd/iam-api/main.go`:
   - delete `grant-role`;
   - add `bootstrap-superadmin --email --by --reason`. It registers the user if the email is new, reading the password from stdin (no echo on a TTY; never a flag, env var or file), then adds them to `super-admins` with audit rows `user.registered` (if new) and `group.member_added` (actor `cli`). It refuses if `super-admins` already has an active member.
