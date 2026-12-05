@@ -14,16 +14,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"fintech-ledger-playground/internal/api/reqctx"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/token"
 )
 
 const (
-	ctxRequestID = "request_id"
+	ctxRequestID = reqctx.RequestIDKey
 	ctxTraceID   = "trace_id"
-	ctxUserID    = "auth.user_id"
-	ctxTokenHash = "auth.token_hash"
+	ctxUserID    = reqctx.UserIDKey
+	ctxTokenHash = reqctx.TokenHashKey
 
 	maxBodyBytes = 1 << 20
 )
@@ -158,11 +159,7 @@ type SessionLookup interface {
 // SetUserID records the authenticated user for the rest of the request: the
 // access log and every later log line carry user_id. For services that
 // authenticate a user some other way (ledger-console asks auth-api).
-func SetUserID(c *gin.Context, userID string) {
-	c.Set(ctxUserID, userID)
-	ctx := c.Request.Context()
-	c.Request = c.Request.WithContext(logger.WithContext(ctx, logger.FromContext(ctx).With("user_id", userID)))
-}
+func SetUserID(c *gin.Context, userID string) { reqctx.SetUserID(c, userID) }
 
 // Auth validates "Authorization: Bearer <token>" against Redis and injects
 // the authenticated user ID into the Gin context. PostgreSQL is never hit.
@@ -210,11 +207,4 @@ func Auth(store SessionLookup) gin.HandlerFunc {
 	}
 }
 
-func bearerToken(h string) (string, bool) {
-	const prefix = "bearer "
-	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
-		return "", false
-	}
-	t := strings.TrimSpace(h[len(prefix):])
-	return t, t != ""
-}
+func bearerToken(h string) (string, bool) { return reqctx.BearerToken(h) }
