@@ -100,10 +100,10 @@ Alloy is used instead of Promtail because Promtail reached end of life in March 
 **Useful LogQL:**
 
 ```logql
-{service="auth-api"} | json | status >= 500
-{service="auth-api"} | json | event="auth.login" | outcome="denied" | line_format "{{.reason}} {{.user_id}}"
-sum by (event, reason) (count_over_time({service="auth-api", level="error"} | json | event!="" [5m]))
-sum by (route) (rate({service="auth-api"} | json | message="http_request" [1m]))
+{service="iam-api"} | json | status >= 500
+{service="iam-api"} | json | event="auth.login" | outcome="denied" | line_format "{{.reason}} {{.user_id}}"
+sum by (event, reason) (count_over_time({service="iam-api", level="error"} | json | event!="" [5m]))
+sum by (route) (rate({service="iam-api"} | json | message="http_request" [1m]))
 {service="ledger-worker"} | json | event="outbox.lag"
 ```
 
@@ -245,7 +245,7 @@ Worker leader changes go in the self-healing feed, not in a banner: "Ledger-work
 | Variable | Compose default | What it does |
 | :--- | :--- | :--- |
 | `CONSOLE_HTTP_ADDR` | `:8090` | Listen address |
-| `CONSOLE_AUTH_API_URL` / `CONSOLE_LEDGER_API_URL` | `http://api:8080` / `http://ledger-api:8081` | The two upstreams |
+| `CONSOLE_AUTH_API_URL` / `CONSOLE_LEDGER_API_URL` | `http://iam-api:8080` / `http://ledger-api:8081` | The two upstreams |
 | `CONSOLE_DEMO_ACTIONS` | `true` | Turns the My account actions on |
 | `CONSOLE_ONBOARDING_TOKEN` / `CONSOLE_PAYMENTS_TOKEN` | the dev tokens in `.env.example` | The demo actions' ledger-api clients. Never logged |
 | `CONSOLE_READ_TOKEN` | `dev-console-token` | The ops screens' ledger-api client, the read-only `console` client. Never logged |

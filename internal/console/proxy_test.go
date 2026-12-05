@@ -76,7 +76,7 @@ func newProxyServer(t *testing.T, auth http.Handler, timeout time.Duration) (htt
 	r, err := console.NewRouter(console.Deps{
 		Logger: logger.New(logs, slog.LevelDebug, "ledger-console"),
 		Web:    builtApp(),
-		Auth:   console.Upstream{Name: "auth-api", BaseURL: up.URL, Timeout: timeout},
+		Auth:   console.Upstream{Name: "iam-api", BaseURL: up.URL, Timeout: timeout},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestUpstreamDownIs503AndLogged(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logs := &bytes.Buffer{}
 	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
-		Auth: console.Upstream{Name: "auth-api", BaseURL: closed.URL, Timeout: time.Second}})
+		Auth: console.Upstream{Name: "iam-api", BaseURL: closed.URL, Timeout: time.Second}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestUpstreamDownIs503AndLogged(t *testing.T) {
 		t.Fatalf("auth-api down: %d %s", w.Code, w.Body)
 	}
 	ev := depEvent(t, logs)
-	for k, want := range map[string]any{"level": "warn", "outcome": "failure", "reason": "refused", "dependency": "auth-api", "operation": "auth_login"} {
+	for k, want := range map[string]any{"level": "warn", "outcome": "failure", "reason": "refused", "dependency": "iam-api", "operation": "auth_login"} {
 		if ev[k] != want {
 			t.Fatalf("dependency.call %s = %v, want %v (%v)", k, ev[k], want, ev)
 		}

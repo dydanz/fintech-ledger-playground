@@ -2,7 +2,7 @@
 
 A Go/Gin playground for reliable money movement, with structured JSON logs shipped to Loki and Grafana. It has four services:
 
-- **auth-api:** registration and login with Redis-backed opaque tokens and an append-only PostgreSQL audit trail.
+- **iam-api** (formerly auth-api): registration and login with Redis-backed opaque tokens and an append-only PostgreSQL audit trail.
 - **ledger-api:** an immutable, event-sourced, double-entry balance ledger, with idempotent writes, voids and freezes.
 - **ledger-worker:** an outbox relay to Kafka, plus the sweeper, the reconciler, partition maintenance and a write-once archiver.
 - **fraud-engine:** consumes ledger events from Kafka and freezes accounts on velocity rules.
@@ -46,10 +46,10 @@ Then open the console:
 
 | Service | URL |
 | :--- | :--- |
-| auth-api | http://localhost:8080 |
+| iam-api | http://localhost:8080 |
 | ledger-api | http://localhost:8081 (127.0.0.1 only) |
 | Web console | http://localhost:8090 (127.0.0.1 only): Monitor, Transactions, Accounts (ops role), My account. See the [Operations Guide §6](<spec/2026-11-10 Operations Guide.md#6-web-console>) |
-| Grafana | http://localhost:3000 (admin / admin): dashboards **auth-api overview** and **ledger overview** |
+| Grafana | http://localhost:3000 (admin / admin): dashboards **iam-api overview** and **ledger overview** |
 
 ## Watch the system recover
 
@@ -67,12 +67,12 @@ The Monitor shows the incident and, once it's over, what was refused and what th
 ## How it fits together
 
 ```
-client ──► auth-api ──► Redis (sessions) + Postgres (audit)
+client ──► iam-api ───► Redis (sessions) + Postgres (audit)
 service ─► ledger-api ─► Postgres: events + journal + outbox, in one transaction
                           │
            ledger-worker ─┴─► Kafka ledger.events.v1 ──► fraud-engine ──► freeze via ledger-api
 
-browser ─► ledger-console ─► auth-api, ledger-api (reads), Loki (what happened)
+browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what happened)
 ```
 
 - **Postgres is the authority.** Redis caches sessions and idempotent responses, and Kafka is a feed filled from the transactional outbox (at-least-once; consumers deduplicate on `event_id`).

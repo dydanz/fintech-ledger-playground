@@ -38,7 +38,7 @@ func Load() (Config, error) {
 	var errs []error
 
 	cfg := Config{
-		ServiceName:     getEnv("SERVICE_NAME", "auth-api"),
+		ServiceName:     getEnv("SERVICE_NAME", "iam-api"),
 		HTTPAddr:        getEnv("HTTP_ADDR", ":8080"),
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		RedisAddr:       getEnv("REDIS_ADDR", "localhost:6379"),
@@ -119,7 +119,7 @@ type LedgerConfig struct {
 	ServiceName      string
 	HTTPAddr         string
 	DatabaseURL      string
-	RedisAddr        string // auth-api's session store, for the user routes
+	RedisAddr        string // iam-api's session store, for the user routes
 	RedisPassword    string
 	RedisDB          int
 	LogLevel         slog.Level
@@ -540,7 +540,7 @@ type ConsoleConfig struct {
 	ServiceName     string
 	HTTPAddr        string // CONSOLE_HTTP_ADDR
 	WebDir          string // CONSOLE_WEB_DIR: the built app (index.html, assets/)
-	AuthAPIURL      string // CONSOLE_AUTH_API_URL: auth-api, for the auth pages
+	AuthAPIURL      string // CONSOLE_AUTH_API_URL: iam-api (formerly auth-api), for the auth pages
 	LedgerAPIURL    string // CONSOLE_LEDGER_API_URL: ledger-api, for My account
 	DemoActions     bool   // CONSOLE_DEMO_ACTIONS: open, credit and debit on My account
 	OnboardingToken string // CONSOLE_ONBOARDING_TOKEN: opens accounts; never logged

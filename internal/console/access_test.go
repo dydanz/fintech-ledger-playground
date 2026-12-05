@@ -111,7 +111,7 @@ func TestOpsWithoutAuthAPIIs503(t *testing.T) {
 	t.Cleanup(led.Close)
 	logs := &bytes.Buffer{}
 	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
-		Auth: console.Upstream{Name: "auth-api", BaseURL: closed.URL}, Ledger: console.Upstream{Name: "ledger-api", BaseURL: led.URL},
+		Auth: console.Upstream{Name: "iam-api", BaseURL: closed.URL}, Ledger: console.Upstream{Name: "ledger-api", BaseURL: led.URL},
 		Ops: console.OpsConfig{ReadToken: readTok}})
 	if err != nil {
 		t.Fatal(err)

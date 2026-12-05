@@ -38,7 +38,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// `auth-api grant-role --email <email> --role ops|user --by <you>` (make grant-role):
+	// `iam-api grant-role --email <email> --role ops|user --by <you>` (make grant-role):
 	// the only way to change a role; no API route does it.
 	if len(os.Args) > 1 && os.Args[1] == "grant-role" {
 		if err := grantRole(cfg, log, os.Args[2:]); err != nil {

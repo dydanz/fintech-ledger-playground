@@ -1,4 +1,4 @@
 .env
-/auth-api
+/iam-api
 /load-results
 /chaos-results

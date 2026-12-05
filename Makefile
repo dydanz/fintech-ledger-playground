@@ -22,7 +22,7 @@ rebuild-projections: ## recompute projections from events + journal (TRD §7.6)
 	docker compose run --rm --no-deps ledger-worker rebuild-projections $(ARGS)
 
 grant-role: ## give a user a role: make grant-role EMAIL=you@example.com [ROLE=ops|user] [BY=name]. ops opens the console's ops screens; BY (default $$USER) is kept in user_role_changes
-	docker compose run --rm --no-deps api grant-role --email '$(EMAIL)' --role '$(or $(ROLE),ops)' --by '$(or $(BY),$(USER))'
+	docker compose run --rm --no-deps iam-api grant-role --email '$(EMAIL)' --role '$(or $(ROLE),ops)' --by '$(or $(BY),$(USER))'
 
 up-money-out: ## the stack plus money-out (profile money-out: MOM's database, topics and service, the bank middlewares and simulators, and payout-adapter)
 	docker compose --profile money-out up -d --build
@@ -40,7 +40,7 @@ migrate-version: ## the schema version recorded by golang-migrate
 	docker compose run --rm migrate version
 
 logs:
-	docker compose logs -f api
+	docker compose logs -f iam-api
 
 logs-ledger:
 	docker compose logs -f ledger-api

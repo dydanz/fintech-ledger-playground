@@ -6,7 +6,7 @@
 # without the ops role; with it, the top-up is on the Monitor, labelled
 # normal, and the freezing top-up's timeline shows the fraud decision.
 # Everything goes through ledger-console, the way the browser does; the
-# role is granted with auth-api's grant-role, as make grant-role does.
+# role is granted with iam-api's grant-role, as make grant-role does.
 set -euo pipefail
 
 BASE="${CONSOLE_URL:-http://localhost:8090}/console/api"
@@ -84,7 +84,7 @@ echo "ok   history has $n transactions"
 
 # The ops screens need the ops role.
 expect 403 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor without the ops role refused"
-docker compose run --rm --no-deps api grant-role --email "$EMAIL" --role ops --by smoke-console >/dev/null 2>&1 \
+docker compose run --rm --no-deps iam-api grant-role --email "$EMAIL" --role ops --by smoke-console >/dev/null 2>&1 \
   || { echo "FAIL grant-role (run from the repo, with the stack's COMPOSE_PROJECT_NAME)"; exit 1; }
 echo "ok   ops role granted"
 expect 200 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor with the ops role"

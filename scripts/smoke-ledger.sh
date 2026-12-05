@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end smoke test of ledger-api against a running stack (make up):
-# register a user on auth-api -> open account -> credit -> debit ->
+# register a user on iam-api -> open account -> credit -> debit ->
 # insufficient funds -> idempotent replay -> key reuse -> auth rejections ->
-# the user's own balance and history, read with an auth-api login token ->
+# the user's own balance and history, read with an iam-api login token ->
 # void of the debit -> freeze blocks debits, credits still settle -> unfreeze.
 set -euo pipefail
 
@@ -33,7 +33,7 @@ post() { # token key path body
 
 code=$(req -X POST "$AUTH/api/v1/auth/register" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"smoke-password-123\"}")
-expect 201 "$code" "register user on auth-api"
+expect 201 "$code" "register user on iam-api"
 USER_ID=$(json id)
 
 code=$(post "$ONBOARDING_TOKEN" "open-$RUN" /internal/v1/accounts "{\"user_id\":\"$USER_ID\"}")
@@ -81,7 +81,7 @@ echo "ok   account balance = 700"
 
 code=$(req -X POST "$AUTH/api/v1/auth/login" -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"smoke-password-123\"}")
-expect 200 "$code" "log in on auth-api"
+expect 200 "$code" "log in on iam-api"
 USER_TOKEN=$(json access_token)
 
 code=$(req "$LEDGER/api/v1/ledger/account" -H "Authorization: Bearer $USER_TOKEN")

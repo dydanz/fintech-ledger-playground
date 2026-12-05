@@ -23,7 +23,7 @@ func TestAuthCallsCarryTheClientAddress(t *testing.T) {
 	r, err := console.NewRouter(console.Deps{
 		Logger: logger.New(logs, slog.LevelDebug, "ledger-console"),
 		Web:    builtApp(),
-		Auth:   console.Upstream{Name: "auth-api", BaseURL: up.URL, Timeout: time.Second, ConsoleToken: "shared-secret"},
+		Auth:   console.Upstream{Name: "iam-api", BaseURL: up.URL, Timeout: time.Second, ConsoleToken: "shared-secret"},
 	})
 	if err != nil {
 		t.Fatal(err)

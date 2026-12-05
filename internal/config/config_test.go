@@ -48,6 +48,19 @@ func TestParseClientsRejects(t *testing.T) {
 	}
 }
 
+// The auth service is iam-api (spec/2026-12-05 Development Plan - IAM, M1.1):
+// its logs carry service="iam-api" unless SERVICE_NAME says otherwise.
+func TestLoadIAMDefaults(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServiceName != "iam-api" || cfg.HTTPAddr != ":8080" {
+		t.Fatalf("defaults: service %q, addr %q", cfg.ServiceName, cfg.HTTPAddr)
+	}
+}
+
 func TestLoadLedgerDefaultsAndErrors(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("LEDGER_CLIENTS", "payments:"+hashA+":credit")

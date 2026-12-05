@@ -216,7 +216,7 @@ func newHarnessSessions(t *testing.T, adjust func(*api.Deps), wrap func(service.
 
 	logs := &bytes.Buffer{}
 	deps := api.Deps{
-		Logger:   logger.New(logs, slog.LevelDebug, "auth-api"),
+		Logger:   logger.New(logs, slog.LevelDebug, "iam-api"),
 		Auth:     authSvc,
 		Users:    service.NewUserService(users),
 		Sessions: sessions,
@@ -483,7 +483,7 @@ func TestStructuredAccessLog(t *testing.T) {
 			t.Errorf("missing log field %q in %v", k, rec)
 		}
 	}
-	if rec["service"] != "auth-api" || rec["level"] != "info" || rec["trace_id"] != "4bf92f3577b34da6a3ce929d0e0e4736" {
+	if rec["service"] != "iam-api" || rec["level"] != "info" || rec["trace_id"] != "4bf92f3577b34da6a3ce929d0e0e4736" {
 		t.Fatalf("unexpected log record: %v", rec)
 	}
 	if strings.Contains(line, "secret=abc") {

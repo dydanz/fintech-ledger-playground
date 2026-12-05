@@ -51,7 +51,7 @@ func newMeEnv(t *testing.T, demo bool) *meEnv {
 	r, err := console.NewRouter(console.Deps{
 		Logger: logger.New(logs, slog.LevelDebug, "ledger-console"),
 		Web:    builtApp(),
-		Auth:   console.Upstream{Name: "auth-api", BaseURL: authSrv.URL, Timeout: time.Second},
+		Auth:   console.Upstream{Name: "iam-api", BaseURL: authSrv.URL, Timeout: time.Second},
 		Ledger: console.Upstream{Name: "ledger-api", BaseURL: ledgerSrv.URL, Timeout: time.Second},
 		Demo:   console.DemoConfig{Enabled: demo, OnboardingToken: onboardingTok, PaymentsToken: paymentsTok},
 	})
@@ -281,7 +281,7 @@ func TestDemoWhenLedgerAPIIsDown(t *testing.T) {
 	defer authSrv.Close()
 	logs := &bytes.Buffer{}
 	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
-		Auth:   console.Upstream{Name: "auth-api", BaseURL: authSrv.URL},
+		Auth:   console.Upstream{Name: "iam-api", BaseURL: authSrv.URL},
 		Ledger: console.Upstream{Name: "ledger-api", BaseURL: closed.URL},
 		Demo:   console.DemoConfig{Enabled: true, OnboardingToken: onboardingTok, PaymentsToken: paymentsTok}})
 	if err != nil {
