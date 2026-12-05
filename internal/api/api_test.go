@@ -263,6 +263,28 @@ func (f *fakeRecorder) actions() []string {
 	return out
 }
 
+// fakeAccess stands in for access.Cache.BuildAtLogin: it records each call
+// and whether the user's session already existed at that moment.
+type fakeAccess struct {
+	mu    sync.Mutex
+	mr    *miniredis.Miniredis
+	calls []accessCall
+	err   error
+}
+
+type accessCall struct {
+	userID         string
+	ttl            time.Duration
+	sessionExisted bool
+}
+
+func (f *fakeAccess) BuildAtLogin(_ context.Context, userID string, ttl time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, accessCall{userID: userID, ttl: ttl, sessionExisted: f.mr.Exists(session.UserIndexPrefix + userID)})
+	return f.err
+}
+
 // --- harness ---
 
 type harness struct {
@@ -272,6 +294,7 @@ type harness struct {
 	users   *fakeUsers
 	history *fakeHistory
 	audit   *fakeRecorder
+	access  *fakeAccess
 	logs    *bytes.Buffer
 }
 
@@ -313,7 +336,8 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 	if wrapLockout != nil {
 		lockout = wrapLockout(lockout)
 	}
-	authSvc, err := service.NewAuthService(users, history, authSessions, lockout, rec, bcrypt.MinCost)
+	acc := &fakeAccess{mr: mr}
+	authSvc, err := service.NewAuthService(users, history, authSessions, lockout, rec, acc, bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +357,7 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, logs: logs}
+	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, access: acc, logs: logs}
 }
 
 func (h *harness) do(method, path, bearer string, body any) *httptest.ResponseRecorder {

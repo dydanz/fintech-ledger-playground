@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 
+	"fintech-ledger-playground/internal/iam/access"
 	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
@@ -183,7 +184,8 @@ func TestLoginWritesAuditBeforeSession(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rdb.Close() })
 	users, history := repository.NewUserRepo(e.pool), repository.NewTokenHistoryRepo(e.pool)
-	svc, err := service.NewAuthService(users, history, downSessions{session.NewRedisStore(rdb)}, session.NewLockout(rdb), e.s, bcrypt.MinCost)
+	svc, err := service.NewAuthService(users, history, downSessions{session.NewRedisStore(rdb)}, session.NewLockout(rdb), e.s,
+		access.NewLoginBuilder(access.New(rdb), e.pool), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,8 +201,10 @@ func TestLoginWritesAuditBeforeSession(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM auth_token_history WHERE revoked_at IS NOT NULL`); n != 1 {
 		t.Fatalf("revoked history rows = %d, want 1", n)
 	}
-	if keys := mr.Keys(); len(keys) != 0 {
-		t.Fatalf("redis keys after the failed login: %v", keys)
+	for _, k := range mr.Keys() {
+		if strings.HasPrefix(k, session.KeyPrefix) || strings.HasPrefix(k, session.IdlePrefix) {
+			t.Fatalf("session key after the failed login: %s", k)
+		}
 	}
 	e.verify()
 }

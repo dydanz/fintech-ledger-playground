@@ -233,3 +233,47 @@ func TestLockoutResetFailureKeepsTheLogin(t *testing.T) {
 	}
 	hasUser(t, rec, true)
 }
+
+// M2.1: login builds the user's access set (iam:access:<id>) after the
+// history and audit rows commit and before the session exists, for the
+// session's TTL.
+func TestLoginBuildsAccessBeforeSession(t *testing.T) {
+	h := newHarness(t)
+	h.registerAndLogin(evEmail, evPw)
+	if len(h.access.calls) != 1 {
+		t.Fatalf("access builds = %d, want 1", len(h.access.calls))
+	}
+	c := h.access.calls[0]
+	if c.userID != h.audit.events[0].TargetID || c.ttl != service.TokenTTL || c.sessionExisted {
+		t.Fatalf("build = %+v, want the user, TTL %v, before the session", c, service.TokenTTL)
+	}
+	// Failed logins build nothing.
+	h.login(evEmail, "wrong-password-1")
+	if len(h.access.calls) != 1 {
+		t.Fatalf("a failed login built the access set")
+	}
+}
+
+// If the set can't be built, no session is created: the history row is
+// revoked, as for a session failure, and the login answers 500.
+func TestLoginAccessBuildFailure(t *testing.T) {
+	h := newHarness(t)
+	h.register(evEmail, evPw)
+	h.access.err = errors.New("redis: connection refused")
+	h.logs.Reset()
+	if c := h.loginCode(evEmail, evPw); c != http.StatusInternalServerError {
+		t.Fatalf("login = %d, want 500", c)
+	}
+	rec := h.one("auth.login", evPw, evEmail)
+	is(t, rec, "error", "failure", "access_error")
+	hasUser(t, rec, true)
+	is(t, h.one("audit.revoke", evPw), "info", "success", "")
+	if len(h.history.rows) != 1 || h.history.rows[0].revokedAt == nil {
+		t.Fatal("history row not revoked")
+	}
+	if keys := h.mr.Keys(); slices.ContainsFunc(keys, func(k string) bool {
+		return len(k) > len(session.KeyPrefix) && k[:len(session.KeyPrefix)] == session.KeyPrefix
+	}) {
+		t.Fatalf("a session was created: %v", keys)
+	}
+}

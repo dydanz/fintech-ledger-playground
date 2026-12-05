@@ -17,6 +17,7 @@ import (
 
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
+	"fintech-ledger-playground/internal/iam/access"
 	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/iam/catalog"
 	"fintech-ledger-playground/internal/iam/store"
@@ -124,7 +125,13 @@ func syncCatalogCmd(cfg config.Config, log *slog.Logger, args []string) error {
 	defer db.Close()
 	st := store.New(db, audit.NewWriter())
 	if !*check {
-		return syncCatalog(ctx, log, st)
+		// A real sync refreshes the logged-in users' access sets, as at startup.
+		rdb, err := connectRedis(ctx, log, cfg)
+		if err != nil {
+			return err
+		}
+		defer rdb.Close()
+		return syncCatalog(ctx, log, st.WithRefresher(access.New(rdb)))
 	}
 	d, err := st.CatalogDiff(ctx, catalog.All())
 	if err != nil {
@@ -145,8 +152,20 @@ func syncCatalogCmd(cfg config.Config, log *slog.Logger, args []string) error {
 // syncCatalog makes iam.access match the code (TRD §6.3). iam-api runs it
 // before serving and exits if it fails: a stale catalog would grant or
 // refuse the wrong routes.
-func syncCatalog(ctx context.Context, log *slog.Logger, st *store.Store) error {
+type catalogSyncer interface {
+	SyncCatalog(ctx context.Context, entries []catalog.Entry) (store.SyncResult, error)
+}
+
+func syncCatalog(ctx context.Context, log *slog.Logger, st catalogSyncer) error {
 	r, err := st.SyncCatalog(ctx, catalog.All())
+	if errors.Is(err, store.ErrCacheStale) {
+		// The sync committed; only added access is missing from some sessions
+		// until their next login. Serve anyway.
+		log.ErrorContext(ctx, "access catalog synced, access cache not refreshed", "event", "iam.catalog", "outcome", "partial",
+			"reason", "cache_stale", "error", err,
+			"added", len(r.Added), "retired", len(r.Retired), "revived", len(r.Revived), "updated", len(r.Updated), "regranted", len(r.Regranted))
+		return nil
+	}
 	if err != nil {
 		log.ErrorContext(ctx, "access catalog sync failed", "event", "iam.catalog", "outcome", "failure", "reason", "sync_failed", "error", err)
 		return err
@@ -181,6 +200,15 @@ func verifyAudit(cfg config.Config, log *slog.Logger, args []string) error {
 	return nil
 }
 
+func connectRedis(ctx context.Context, log *slog.Logger, cfg config.Config) (*redis.Client, error) {
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
+	if err := startup.Retry(ctx, log, "redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }); err != nil {
+		rdb.Close()
+		return nil, fmt.Errorf("connect redis: %w", err)
+	}
+	return rdb, nil
+}
+
 func run(cfg config.Config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -190,20 +218,24 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
-	iamStore := store.New(db, audit.NewWriter())
+
+	// Redis before the catalog sync: the sync refreshes logged-in users'
+	// access sets.
+	rdb, err := connectRedis(ctx, log, cfg)
+	if err != nil {
+		return err
+	}
+	defer rdb.Close()
+	accessCache := access.New(rdb)
+	iamStore := store.New(db, audit.NewWriter()).WithRefresher(accessCache)
 	if err := syncCatalog(ctx, log, iamStore); err != nil {
 		return err
 	}
 
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
-	defer rdb.Close()
-	if err := startup.Retry(ctx, log, "redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }); err != nil {
-		return fmt.Errorf("connect redis: %w", err)
-	}
-
 	users := repository.NewUserRepo(db)
 	sessions := session.NewRedisStore(rdb)
-	authSvc, err := service.NewAuthService(users, repository.NewTokenHistoryRepo(db), sessions, session.NewLockout(rdb), iamStore, cfg.BcryptCost)
+	authSvc, err := service.NewAuthService(users, repository.NewTokenHistoryRepo(db), sessions, session.NewLockout(rdb), iamStore,
+		access.NewLoginBuilder(accessCache, db), cfg.BcryptCost)
 	if err != nil {
 		return err
 	}

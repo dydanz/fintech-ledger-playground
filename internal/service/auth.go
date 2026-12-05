@@ -66,6 +66,12 @@ type Recorder interface {
 	Append(ctx context.Context, e audit.Event) error
 }
 
+// AccessBuilder builds the user's Redis access set at login
+// (access.LoginBuilder), to live at least ttl.
+type AccessBuilder interface {
+	BuildAtLogin(ctx context.Context, userID string, ttl time.Duration) error
+}
+
 // Lockout counts failed logins (session.Lockout).
 type Lockout interface {
 	Locked(ctx context.Context, userID string) (bool, error)
@@ -127,6 +133,7 @@ type AuthService struct {
 	sessions   SessionStore
 	lockout    Lockout
 	rec        Recorder
+	access     AccessBuilder
 	bcryptCost int
 	ttl        time.Duration
 	dummyHash  []byte
@@ -134,7 +141,8 @@ type AuthService struct {
 	now        func() time.Time
 }
 
-func NewAuthService(users UserStore, history TokenHistory, sessions SessionStore, lockout Lockout, rec Recorder, bcryptCost int) (*AuthService, error) {
+func NewAuthService(users UserStore, history TokenHistory, sessions SessionStore, lockout Lockout, rec Recorder,
+	access AccessBuilder, bcryptCost int) (*AuthService, error) {
 	// Compared against when the email is unknown, so a login for a missing
 	// account costs the same as one with a wrong password (no user enumeration
 	// via timing).
@@ -148,6 +156,7 @@ func NewAuthService(users UserStore, history TokenHistory, sessions SessionStore
 		sessions:   sessions,
 		lockout:    lockout,
 		rec:        rec,
+		access:     access,
 		bcryptCost: bcryptCost,
 		ttl:        TokenTTL,
 		dummyHash:  dummy,
@@ -219,9 +228,9 @@ type LoginResult struct {
 // flood the audit log. If the failure count can't be read or written, the
 // login is refused: lockout never silently switches off.
 //
-// On success the history row and the auth.login audit row commit together
-// before the Redis session is created, so no usable token can exist without
-// an audit record.
+// On success the history row and the auth.login audit row commit together,
+// then the user's access set is built, then the Redis session is created:
+// no usable token can exist without an audit record or an access set.
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, error) {
 	const ev = "auth.login"
 	log := logger.FromContext(ctx)
@@ -288,19 +297,16 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 		return LoginResult{}, err
 	}
 
+	// The access set first, so the session never exists without it (the
+	// guard would answer 403 to everything).
+	if err := s.access.BuildAtLogin(ctx, u.ID, s.ttl); err != nil {
+		failed("access_error", err, "user_id", u.ID)
+		s.revokeOrphan(ctx, hash, u.ID)
+		return LoginResult{}, err
+	}
 	if err := s.sessions.Create(ctx, hash, u.ID, s.ttl); err != nil {
 		failed("session_store_error", err, "user_id", u.ID)
-		// The token was never handed out; mark the history row revoked so the
-		// trail doesn't show a live session that never existed. The auth.login
-		// audit row stays: the login did pass the password check.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
-		if _, rerr := s.history.Revoke(cctx, hash); rerr != nil {
-			log.ErrorContext(ctx, "failed to revoke orphaned audit record", "event", "audit.revoke", "outcome", "partial",
-				"reason", "orphan_compensation_failed", "error", rerr, "user_id", u.ID, "token_hash", hash)
-		} else {
-			log.InfoContext(ctx, "orphaned audit record revoked", "event", "audit.revoke", "outcome", "success", "user_id", u.ID)
-		}
+		s.revokeOrphan(ctx, hash, u.ID)
 		return LoginResult{}, err
 	}
 
@@ -311,6 +317,21 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 	}
 	log.InfoContext(ctx, "login succeeded", "event", ev, "outcome", "success", "user_id", u.ID)
 	return LoginResult{Token: raw, UserID: u.ID, ExpiresAt: expiresAt, ExpiresIn: s.ttl}, nil
+}
+
+// revokeOrphan marks the history row of a token that was never handed out
+// as revoked, so the trail doesn't show a live session that never existed.
+// The auth.login audit row stays: the login did pass the password check.
+func (s *AuthService) revokeOrphan(ctx context.Context, hash, userID string) {
+	log := logger.FromContext(ctx)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if _, err := s.history.Revoke(cctx, hash); err != nil {
+		log.ErrorContext(ctx, "failed to revoke orphaned audit record", "event", "audit.revoke", "outcome", "partial",
+			"reason", "orphan_compensation_failed", "error", err, "user_id", userID, "token_hash", hash)
+		return
+	}
+	log.InfoContext(ctx, "orphaned audit record revoked", "event", "audit.revoke", "outcome", "success", "user_id", userID)
 }
 
 // badPassword counts and audits a wrong password for a known user, and
