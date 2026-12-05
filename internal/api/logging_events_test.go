@@ -360,7 +360,7 @@ func TestPanicEvent(t *testing.T) {
 	var buf strings.Builder
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(api.RequestContext(logger.New(&buf, slog.LevelDebug, "auth-api")), api.Recovery())
+	r.Use(api.RequestContext(logger.New(&buf, slog.LevelDebug, "iam-api")), api.Recovery())
 	r.GET("/boom", func(*gin.Context) { panic("boom") })
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/boom", nil))

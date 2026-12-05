@@ -8,7 +8,7 @@
 // in about 2 minutes, to check the setup.
 //
 // Users are inserted by scripts/load/seed-users.sh with ids md5("load-RUN-i"),
-// because registering 10,000 users through auth-api (bcrypt cost 12) would take
+// because registering 10,000 users through iam-api (bcrypt cost 12) would take
 // most of an hour; accounts are opened and funded through ledger-api.
 import http from 'k6/http';
 import crypto from 'k6/crypto';

@@ -248,7 +248,7 @@ func newOpsEnvWith(t *testing.T, edit func(*console.OpsConfig)) *opsEnv {
 		edit(&opsCfg)
 	}
 	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
-		Auth:   console.Upstream{Name: "auth-api", BaseURL: authSrv.URL},
+		Auth:   console.Upstream{Name: "iam-api", BaseURL: authSrv.URL},
 		Ledger: console.Upstream{Name: "ledger-api", BaseURL: ledSrv.URL},
 		Ops:    opsCfg})
 	if err != nil {

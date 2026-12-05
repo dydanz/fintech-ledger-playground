@@ -58,7 +58,7 @@ func run(cfg config.LedgerConfig, log *slog.Logger) error {
 	}
 	defer db.Close()
 
-	// Redis holds auth-api's sessions (user routes) and the idempotency cache.
+	// Redis holds iam-api's sessions (user routes) and the idempotency cache.
 	// Startup waits for it, but readiness doesn't include it: a later outage
 	// fails just the user routes (503 from Auth), and writes fall back to
 	// Postgres-only idempotency.

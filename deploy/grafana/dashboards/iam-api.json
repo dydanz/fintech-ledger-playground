@@ -1,6 +1,6 @@
 {
-  "uid": "auth-api-overview",
-  "title": "auth-api overview",
+  "uid": "iam-api-overview",
+  "title": "iam-api overview",
   "schemaVersion": 39,
   "version": 1,
   "time": {
@@ -9,7 +9,7 @@
   },
   "refresh": "10s",
   "tags": [
-    "auth-api"
+    "iam-api"
   ],
   "panels": [
     {
@@ -39,7 +39,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (status) (rate({service=\"auth-api\"} | json | message=\"http_request\" [1m]))",
+          "expr": "sum by (status) (rate({service=\"iam-api\"} | json | message=\"http_request\" [1m]))",
           "legendFormat": "{{status}}"
         }
       ]
@@ -71,7 +71,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "quantile_over_time(0.95, {service=\"auth-api\"} | json | message=\"http_request\" | unwrap latency_ms [1m]) by (route)",
+          "expr": "quantile_over_time(0.95, {service=\"iam-api\"} | json | message=\"http_request\" | unwrap latency_ms [1m]) by (route)",
           "legendFormat": "p95 {{route}}"
         }
       ]
@@ -103,7 +103,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (level) (count_over_time({service=\"auth-api\"} [1m]))",
+          "expr": "sum by (level) (count_over_time({service=\"iam-api\"} [1m]))",
           "legendFormat": "{{level}}"
         }
       ]
@@ -135,7 +135,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (route) (rate({service=\"auth-api\"} | json | message=\"http_request\" | status=~\"401|403\" [1m]))",
+          "expr": "sum by (route) (rate({service=\"iam-api\"} | json | message=\"http_request\" | status=~\"401|403\" [1m]))",
           "legendFormat": "{{route}}"
         }
       ]
@@ -143,7 +143,7 @@
     {
       "id": 5,
       "type": "logs",
-      "title": "auth-api logs",
+      "title": "iam-api logs",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -167,7 +167,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service=\"auth-api\"}"
+          "expr": "{service=\"iam-api\"}"
         }
       ]
     },
@@ -198,7 +198,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=\"auth.password_change\" [5m]))",
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"auth.password_change\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ]
@@ -230,7 +230,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=\"user.role_change\" [5m]))",
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"user.role_change\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ]
@@ -262,7 +262,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (reason) (count_over_time({service=\"auth-api\"} | json | event=\"auth.proxy\" [5m]))",
+          "expr": "sum by (reason) (count_over_time({service=\"iam-api\"} | json | event=\"auth.proxy\" [5m]))",
           "legendFormat": "{{reason}}"
         }
       ]
@@ -294,7 +294,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=\"auth.login\" [5m]))",
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"auth.login\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ],
@@ -327,7 +327,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (event, outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=~\"auth.logout|auth.token\" [5m]))",
+          "expr": "sum by (event, outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=~\"auth.logout|auth.token\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ],
@@ -360,7 +360,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (outcome, reason) (count_over_time({service=\"auth-api\"} | json | event=\"audit.revoke\" | outcome!=\"success\" [5m]))",
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"audit.revoke\" | outcome!=\"success\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ],
@@ -393,11 +393,11 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (event, reason) (count_over_time({service=\"auth-api\", level=\"error\"} | json | event!=\"\" [5m]))",
+          "expr": "sum by (event, reason) (count_over_time({service=\"iam-api\", level=\"error\"} | json | event!=\"\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ],
-      "description": "Every error-level critical event in auth-api, app.panic included. Should be ~0."
+      "description": "Every error-level critical event in iam-api, app.panic included. Should be ~0."
     }
   ]
 }

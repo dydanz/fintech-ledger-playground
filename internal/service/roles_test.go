@@ -33,7 +33,7 @@ func (f *fakeRoles) SetRole(_ context.Context, email, role, by string) (string, 
 
 func roleCtx() (context.Context, *bytes.Buffer) {
 	buf := &bytes.Buffer{}
-	return logger.WithContext(context.Background(), logger.New(buf, slog.LevelDebug, "auth-api")), buf
+	return logger.WithContext(context.Background(), logger.New(buf, slog.LevelDebug, "iam-api")), buf
 }
 
 func oneEvent(t *testing.T, buf *bytes.Buffer) map[string]any {

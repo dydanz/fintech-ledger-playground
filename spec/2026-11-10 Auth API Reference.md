@@ -1,5 +1,7 @@
 # Auth API Reference
 
+> **2026-12-05:** auth-api is now **iam-api** (compose service `iam-api`, binary `cmd/iam-api`, log field `service="iam-api"`), on the same port with the same routes ([IAM development plan](<2026-12-05 Development Plan - IAM.md>) M1.1). This page still describes its behaviour; it's rewritten as the IAM API Reference in M3.3.
+
 auth-api is a Go/Gin authentication service with Redis-backed sessions and a PostgreSQL audit trail. ledger-api's user routes accept the tokens it issues ([Ledger API Reference](<2026-11-10 Ledger API Reference.md>)).
 
 ## Routes

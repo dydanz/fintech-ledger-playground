@@ -26,14 +26,14 @@ x-bank-simulator: &bank-simulator
   restart: unless-stopped
 
 services:
-  api:
+  iam-api:
     build:
       context: .
       args:
-        CMD: api
+        CMD: iam-api
     image: fintech-ledger:local
     environment:
-      SERVICE_NAME: auth-api
+      SERVICE_NAME: iam-api
       HTTP_ADDR: ":8080"
       DATABASE_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable
       REDIS_ADDR: redis:6379
@@ -68,7 +68,7 @@ services:
       SERVICE_NAME: ledger-api
       LEDGER_HTTP_ADDR: ":8081"
       DATABASE_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable
-      # auth-api's session store: /api/v1/ledger accepts auth-api login tokens.
+      # iam-api's session store: /api/v1/ledger accepts iam-api login tokens.
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
       # client_id:sha256(token):ops;...  The default holds the dev tokens from .env.example.
@@ -146,7 +146,7 @@ services:
     environment:
       SERVICE_NAME: ledger-console
       CONSOLE_HTTP_ADDR: ":8090"
-      CONSOLE_AUTH_API_URL: http://api:8080
+      CONSOLE_AUTH_API_URL: http://iam-api:8080
       CONSOLE_LEDGER_API_URL: http://ledger-api:8081
       # Demo money actions on My account, with the dev tokens from .env.example.
       CONSOLE_DEMO_ACTIONS: ${CONSOLE_DEMO_ACTIONS:-true}
@@ -155,7 +155,7 @@ services:
       # The ops screens: ledger-api reads (the read-only console client) and
       # the activity signals from Loki.
       CONSOLE_READ_TOKEN: ${CONSOLE_READ_TOKEN:-dev-console-token}
-      # Must match auth-api's: sent with the browser's address.
+      # Must match iam-api's: sent with the browser's address.
       CONSOLE_PROXY_TOKEN: ${CONSOLE_PROXY_TOKEN:-dev-console-proxy-token}
       CONSOLE_LOKI_URL: http://loki:3100
       # Grafana as your browser reaches it: the trace id's Explore link.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the ledger observability wiring against a running stack (make up):
 #   1. Grafana loaded the provisioned alert rules (ledger and money-out);
-#   2. every query in the ledger, money-out and auth-api dashboards parses and runs on Loki;
+#   2. every query in the ledger, money-out and iam-api dashboards parses and runs on Loki;
 #   3. every alert is quiet on a healthy stack, then goes Pending/Firing on
 #      synthetic log lines pushed to Loki.
 # Step 3 leaves those alerts firing for up to 10 minutes, so prefer a
@@ -11,7 +11,7 @@ set -euo pipefail
 GRAFANA="${GRAFANA_URL:-http://localhost:3000}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
-DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/auth-api.json")
+DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam-api.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
   money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight app-panic)
 
@@ -121,11 +121,11 @@ payout = [line(level="error", service="payout-adapter", message="payout void ref
           line(level="error", service="payout-adapter", message="money in flight too long", event="payout.in_flight",
                outcome="failure", reason="too_old", currency="IDR", open=3, open_amount=6000000, oldest_age_s=18000, max_age="2h0m0s",
                count=2, amount=5000000, transfer_id="00000000-0000-0000-0000-000000000004")]
-# Shaped like api.Recovery's line (any Gin service; auth-api here).
-panic = [line(level="error", service="auth-api", message="panic recovered", event="app.panic", outcome="failure",
+# Shaped like api.Recovery's line (any Gin service; iam-api here).
+panic = [line(level="error", service="iam-api", message="panic recovered", event="app.panic", outcome="failure",
               panic="synthetic", stack="synthetic")]
 streams = []
-for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout), ("auth-api", panic)):
+for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout), ("iam-api", panic)):
     for i, l in enumerate(lines):
         streams.append({"stream": {"service": svc, "level": json.loads(l)["level"], "synthetic": "true"},
                         "values": [[str(now + i), l]]})

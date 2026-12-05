@@ -4,7 +4,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 
-const AUTH = __ENV.AUTH_URL || 'http://api:8080';
+const AUTH = __ENV.AUTH_URL || 'http://iam-api:8080';
 const LEDGER = __ENV.LEDGER_URL || 'http://ledger-api:8081';
 const ONBOARDING = __ENV.ONBOARDING_TOKEN || 'dev-onboarding-token';
 const PAYMENTS = __ENV.PAYMENTS_TOKEN || 'dev-payments-token';
