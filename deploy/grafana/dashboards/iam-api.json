@@ -430,7 +430,7 @@
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ],
-      "description": "iam-api syncs internal/iam/catalog into iam.access at startup (spec/2026-12-05 TRD - IAM \u00a76.3). A failure (sync_failed) stops iam-api from starting. A success appears only when something changed."
+      "description": "iam-api syncs internal/iam/catalog into iam.access at startup (spec/2026-12-05 TRD - IAM \u00a76.3). A failure (sync_failed) stops iam-api from starting. A partial (cache_stale) means the sync committed but some logged-in users get added access only at their next login. A success appears only when something changed."
     }
   ]
 }

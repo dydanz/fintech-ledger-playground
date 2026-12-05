@@ -40,7 +40,7 @@ The key uses the token's hash rather than the raw token, so a Redis dump or `MON
 A trigger enforces the append-only contract: `DELETE` and `TRUNCATE` are refused, and the only update allowed is setting `revoked_at` once.
 
 **Ordering and failure handling.**
-- **Login:** the history and audit rows are committed **before** the Redis session, so no usable token exists without an audit record. If the Redis write fails, the history row is immediately marked revoked and the client gets a `500`; the `auth.login` audit row stays (the password check did pass).
+- **Login:** the history and audit rows are committed **before** the Redis session, so no usable token exists without an audit record. Then the user's access set `iam:access:<user_id>` (their effective access codes, IAM TRD §6.4) is built, then the session. If either Redis write fails, the history row is immediately marked revoked and the client gets a `500`; the `auth.login` audit row stays (the password check did pass). The access set lives as long as the user's newest session; the guard (IAM M2.2) will check it.
 - **Logout:**
   - The Redis key is deleted **first**, which makes the token unusable. Then `revoked_at` is set and the `auth.logout` audit row appended, in one transaction.
   - If that audit update fails, the token is already dead, so the client still gets `204`.
