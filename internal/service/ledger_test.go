@@ -34,6 +34,28 @@ type faultStore struct {
 	err    error
 	// afterCommit: run the failing call for real, then return err.
 	afterCommit bool
+	// failTx2: fail this many more Tx2s at their first step (LockTransaction,
+	// which Tx1 never calls), whatever the interleaving of concurrent requests.
+	failTx2 int
+}
+
+// tx2Fault fails LockTransaction while f.failTx2 > 0.
+type tx2Fault struct {
+	repository.LedgerTx
+	f *faultStore
+}
+
+func (t tx2Fault) LockTransaction(ctx context.Context, id string) (repository.TransactionRecord, error) {
+	t.f.mu.Lock()
+	fail := t.f.failTx2 > 0
+	if fail {
+		t.f.failTx2--
+	}
+	t.f.mu.Unlock()
+	if fail {
+		return repository.TransactionRecord{}, errors.New("FATAL: terminating connection due to administrator command (injected)")
+	}
+	return t.LedgerTx.LockTransaction(ctx, id)
 }
 
 func (f *faultStore) InTx(ctx context.Context, d time.Duration, fn func(repository.LedgerTx) error) error {
@@ -50,7 +72,7 @@ func (f *faultStore) InTx(ctx context.Context, d time.Duration, fn func(reposito
 	if fail {
 		return f.err
 	}
-	return f.LedgerStore.InTx(ctx, d, fn)
+	return f.LedgerStore.InTx(ctx, d, func(tx repository.LedgerTx) error { return fn(tx2Fault{LedgerTx: tx, f: f}) })
 }
 
 // failInTx makes the n-th InTx call from now fail with err.
@@ -531,12 +553,28 @@ func TestTx1FailureIsAnErrorAndWritesNothing(t *testing.T) {
 // TRD §13.3: balance 1,000; 200 concurrent debits of 10 → exactly 100
 // SETTLED, 100 FAILED insufficient_funds, final balance 0, gapless sequence.
 func TestConcurrentDebitsCannotDoubleSpend(t *testing.T) {
+	concurrentDebits(t, 0)
+}
+
+// #68: under load a Tx2 can fail (seen once: 9 × 202 in the full integration
+// suite), leaving its debit PENDING for the sweeper. Nine Tx2s fail here on
+// purpose; the sweeper must refuse them, and still exactly 100 settle.
+func TestConcurrentDebitsDeferredToRecoveryCannotDoubleSpend(t *testing.T) {
+	concurrentDebits(t, 9)
+}
+
+// concurrentDebits runs TRD §13.3's double-spend scenario with the first
+// deferTx2 Tx2s failing.
+func concurrentDebits(t *testing.T, deferTx2 int) {
 	e := newSvcEnv(t, 30*time.Second)
 	accountID := e.openAccount("ds@example.com")
 	if r, err := e.money(e.svc.Credit, "seed", accountID, 1000, "IDR"); err != nil || r.Status != http.StatusCreated {
 		t.Fatalf("seed: %v", err)
 	}
 
+	e.store.mu.Lock()
+	e.store.failTx2 = deferTx2
+	e.store.mu.Unlock()
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
@@ -558,8 +596,39 @@ func TestConcurrentDebitsCannotDoubleSpend(t *testing.T) {
 	}
 	wg.Wait()
 
-	if statuses[http.StatusCreated] != 100 || statuses[http.StatusUnprocessableEntity] != 100 {
-		t.Fatalf("statuses = %v, want 100 × 201 and 100 × 422", statuses)
+	// #68: a 202 means Tx2 didn't finish ("deferred to recovery"): the debit
+	// is PENDING and the sweeper completes it. Each one must be explained by
+	// its log line, which is printed so an unexpected one can be diagnosed.
+	deferred := 0
+	for _, r := range records(t, e.logs) {
+		if r["reason"] == "tx2_error" || r["reason"] == "tx2_timeout" {
+			deferred++
+			t.Logf("deferred: reason=%v error=%v", r["reason"], r["error"])
+		}
+	}
+	// A few Tx2s failing under load is the designed degradation; most of
+	// them failing means the locking is broken (it can't double-spend then
+	// either, the ledger_sequence key refuses it, but it's a regression).
+	const loadDeferrals = 20 // 10 % of the requests; #68 saw 9
+	answered := statuses[http.StatusCreated] + statuses[http.StatusAccepted] + statuses[http.StatusUnprocessableEntity]
+	if answered != 200 || statuses[http.StatusAccepted] != deferred || statuses[http.StatusCreated] > 100 ||
+		deferred < deferTx2 || deferred > deferTx2+loadDeferrals {
+		t.Fatalf("statuses = %v (%d deferred to recovery, %d injected), want 201, 202 or 422 for all 200, at most 100 × 201, "+
+			"a log line per 202, and at most %d deferred beyond the injected", statuses, deferred, deferTx2, loadDeferrals)
+	}
+	// The sweeper takes 100 per run, as configured here: run it until nothing is PENDING.
+	pending := `SELECT count(*) FROM ledger.transactions WHERE account_id = $1 AND status = 'PENDING'`
+	for i := 0; i < 5 && e.count(pending, accountID) > 0; i++ {
+		if err := e.recovery(0, time.Hour).Sweep(e.ctx); err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+	}
+	// Exactly 100 settle, whether on the request path or by the sweeper.
+	if n := e.count(`SELECT count(*) FROM ledger.transactions WHERE account_id = $1 AND type = 'DEBIT' AND status = 'SETTLED'`, accountID); n != 100 {
+		t.Fatalf("settled debits = %d, want 100 (statuses %v)", n, statuses)
+	}
+	if n := e.count(pending, accountID); n != 0 {
+		t.Fatalf("%d transactions still PENDING after the sweep", n)
 	}
 	if bal := e.count(`SELECT balance FROM ledger.ledgers WHERE account_id = $1`, accountID); bal != 0 {
 		t.Fatalf("final balance = %d", bal)
