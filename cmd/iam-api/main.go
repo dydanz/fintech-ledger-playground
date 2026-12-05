@@ -17,6 +17,9 @@ import (
 
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
+	"fintech-ledger-playground/internal/iam/audit"
+	"fintech-ledger-playground/internal/iam/catalog"
+	"fintech-ledger-playground/internal/iam/store"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
@@ -43,6 +46,27 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "grant-role" {
 		if err := grantRole(cfg, log, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "grant-role:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// `iam-api sync-catalog [--check]`: sync internal/iam/catalog into
+	// iam.access, or with --check print what a sync would change and exit 1
+	// if anything would (for CI).
+	if len(os.Args) > 1 && os.Args[1] == "sync-catalog" {
+		if err := syncCatalogCmd(cfg, log, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "sync-catalog:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// `iam-api verify-audit [--from N]`: recompute iam.audit_log's hash chain
+	// (spec/2026-12-05 TRD - IAM §7.3). Exit 1 on a break.
+	if len(os.Args) > 1 && os.Args[1] == "verify-audit" {
+		if err := verifyAudit(cfg, log, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "verify-audit:", err)
 			os.Exit(1)
 		}
 		return
@@ -85,6 +109,78 @@ func grantRole(cfg config.Config, log *slog.Logger, args []string) error {
 	return nil
 }
 
+func syncCatalogCmd(cfg config.Config, log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("sync-catalog", flag.ContinueOnError)
+	check := fs.Bool("check", false, "print what a sync would change, change nothing, exit 1 if anything would")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	st := store.New(db, audit.NewWriter())
+	if !*check {
+		return syncCatalog(ctx, log, st)
+	}
+	d, err := st.CatalogDiff(ctx, catalog.All())
+	if err != nil {
+		return err
+	}
+	if d.Empty() {
+		fmt.Println("catalog in sync")
+		return nil
+	}
+	for name, codes := range map[string][]string{"added": d.Added, "retired": d.Retired, "revived": d.Revived, "updated": d.Updated, "regranted": d.Regranted} {
+		for _, c := range codes {
+			fmt.Printf("%s: %s\n", name, c)
+		}
+	}
+	return errors.New("catalog out of sync")
+}
+
+// syncCatalog makes iam.access match the code (TRD §6.3). iam-api runs it
+// before serving and exits if it fails: a stale catalog would grant or
+// refuse the wrong routes.
+func syncCatalog(ctx context.Context, log *slog.Logger, st *store.Store) error {
+	r, err := st.SyncCatalog(ctx, catalog.All())
+	if err != nil {
+		log.ErrorContext(ctx, "access catalog sync failed", "event", "iam.catalog", "outcome", "failure", "reason", "sync_failed", "error", err)
+		return err
+	}
+	if !r.Empty() {
+		log.InfoContext(ctx, "access catalog synced", "event", "iam.catalog", "outcome", "success",
+			"added", len(r.Added), "retired", len(r.Retired), "revived", len(r.Revived), "updated", len(r.Updated), "regranted", len(r.Regranted))
+	}
+	return nil
+}
+
+// verifyAudit checks the audit chain after --from (0: all of it) and prints
+// the last verified id. A break is an error naming the first bad row.
+func verifyAudit(cfg config.Config, log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("verify-audit", flag.ContinueOnError)
+	from := fs.Int64("from", 0, "verify the rows after this id (0: from the start)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	last, err := audit.Verify(ctx, db, *from)
+	if err != nil {
+		return fmt.Errorf("%w (rows up to id %d are intact)", err, last)
+	}
+	fmt.Printf("audit chain intact through id %d\n", last)
+	return nil
+}
+
 func run(cfg config.Config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -94,6 +190,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
+	if err := syncCatalog(ctx, log, store.New(db, audit.NewWriter())); err != nil {
+		return err
+	}
 
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer rdb.Close()

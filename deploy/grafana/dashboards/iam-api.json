@@ -398,6 +398,39 @@
         }
       ],
       "description": "Every error-level critical event in iam-api, app.panic included. Should be ~0."
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Access catalog syncs by outcome (iam.catalog)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 86
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"iam.catalog\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "iam-api syncs internal/iam/catalog into iam.access at startup (spec/2026-12-05 TRD - IAM \u00a76.3). A failure (sync_failed) stops iam-api from starting. A success appears only when something changed."
     }
   ]
 }
