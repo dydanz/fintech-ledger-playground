@@ -1,7 +1,7 @@
 //go:build integration
 
-// Integration tests for migrations/008_iam, 009_iam_seed and
-// 010_iam_memberships: the IAM schema (spec/2026-12-05 TRD - IAM §4,
+// Integration tests for migrations/008_iam, 009_iam_seed,
+// 010_iam_memberships and 011_iam_audit_anonymous: the IAM schema (spec/2026-12-05 TRD - IAM §4,
 // Development Plan M1.2). They run against a throwaway database per test.
 package migrations_test
 
@@ -140,6 +140,20 @@ func TestAuditLogAppendOnly(t *testing.T) {
 	}
 }
 
+// 011: a failed login is recorded before anyone is authenticated, so its
+// actor is anonymous: no user id (TRD §8).
+func TestAuditLogAnonymousActor(t *testing.T) {
+	d := newIAMDB(t)
+	d.mustExec(`INSERT INTO iam.audit_log (occurred_at, actor_kind, action, target_type, target_id, prev_hash, hash)
+		VALUES (now(), 'anonymous', 'auth.login_failed', 'user', 'x', repeat('0', 64), repeat('a', 64))`)
+	u := d.user("anon@example.com")
+	wantErr(t, "anonymous actor with a user id", d.exec(`INSERT INTO iam.audit_log (occurred_at, actor_user_id, actor_kind, action,
+		target_type, target_id, prev_hash, hash) VALUES (now(), $1, 'anonymous', 'auth.login_failed', 'user', 'x', repeat('a', 64), repeat('b', 64))`, u),
+		"audit_log_actor_user")
+	wantErr(t, "unknown actor kind", d.exec(`INSERT INTO iam.audit_log (occurred_at, actor_kind, action, target_type, target_id, prev_hash, hash)
+		VALUES (now(), 'robot', 'test.event', 'test', 'x', repeat('a', 64), repeat('c', 64))`), "audit_log_actor_kind_valid")
+}
+
 func TestSeedAndMembershipMigration(t *testing.T) {
 	d := newIAMDB(t)
 
@@ -182,7 +196,7 @@ func TestSeedAndMembershipMigration(t *testing.T) {
 
 func TestIAMDownMigrations(t *testing.T) {
 	d := newIAMDB(t)
-	for _, m := range []string{"010_iam_memberships.down.sql", "009_iam_seed.down.sql", "008_iam.down.sql"} {
+	for _, m := range []string{"011_iam_audit_anonymous.down.sql", "010_iam_memberships.down.sql", "009_iam_seed.down.sql", "008_iam.down.sql"} {
 		pgtest.ExecMigration(t, d.pool, m)
 	}
 	if n := d.count(`SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'iam'`); n != 0 {

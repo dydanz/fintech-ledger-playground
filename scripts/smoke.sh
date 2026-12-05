@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end smoke test against a running stack: register -> login ->
 # profile update -> logout -> token rejected -> password change ends every
-# session -> old password refused, new one accepted.
+# session -> old password refused, new one accepted -> 5 wrong passwords
+# lock the account.
 set -euo pipefail
 
 BASE="${BASE_URL:-http://localhost:8080}"
@@ -25,6 +26,7 @@ code=$(req -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json'
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}")
 expect 200 "$code" login
 TOKEN=$(sed -E 's/.*"access_token":"([^"]+)".*/\1/' /tmp/smoke_body)
+expect 21600 "$(sed -E 's/.*"expires_in":([0-9]+).*/\1/' /tmp/smoke_body)" "expires_in 6 h"
 
 code=$(req -X PUT "$BASE/api/v1/users/profile" -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"full_name":"Smoke Test","bio":"hello"}')
@@ -63,6 +65,9 @@ expect 401 "$code" "other session ended"
 
 login "$PASS"; expect 401 "$code" "old password refused"
 login "$NEWPASS"; expect 200 "$code" "new password accepted"
+
+for i in 1 2 3 4 5; do login "wrong-password-$i"; expect 401 "$code" "wrong password $i"; done
+login "$NEWPASS"; expect 401 "$code" "locked after 5 failures"
 
 rm -f /tmp/smoke_body
 echo "all smoke checks passed"

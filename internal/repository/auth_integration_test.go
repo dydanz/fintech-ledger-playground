@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/testutil/pgtest"
 )
 
-func TestUpdatePasswordHash(t *testing.T) {
+func TestSetPasswordHashTx(t *testing.T) {
 	pool := pgtest.New(t)
 	ctx := context.Background()
 	users := repository.NewUserRepo(pool)
@@ -24,17 +26,24 @@ func TestUpdatePasswordHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := users.UpdatePasswordHash(ctx, u.ID, "new-hash"); err != nil {
+	set := func(id, hash string) error {
+		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return repository.SetPasswordHashTx(ctx, tx, id, hash) })
+	}
+	if err := set(u.ID, "new-hash"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := users.GetByID(ctx, u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.PasswordHash != "new-hash" || !got.UpdatedAt.After(u.UpdatedAt) {
-		t.Fatalf("hash = %q, updated_at %v (was %v)", got.PasswordHash, got.UpdatedAt, u.UpdatedAt)
+	if got.PasswordHash != "new-hash" || !got.UpdatedAt.After(u.UpdatedAt) || got.Status != "active" {
+		t.Fatalf("hash = %q, status %q, updated_at %v (was %v)", got.PasswordHash, got.Status, got.UpdatedAt, u.UpdatedAt)
 	}
-	if err := users.UpdatePasswordHash(ctx, "00000000-0000-0000-0000-000000000000", "x"); !errors.Is(err, repository.ErrNotFound) {
+	var stamped bool
+	if err := pool.QueryRow(ctx, `SELECT password_changed_at = updated_at FROM users WHERE id = $1`, u.ID).Scan(&stamped); err != nil || !stamped {
+		t.Fatalf("password_changed_at not stamped: %v %v", stamped, err)
+	}
+	if err := set("00000000-0000-0000-0000-000000000000", "x"); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("unknown user: %v, want ErrNotFound", err)
 	}
 }

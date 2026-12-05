@@ -64,12 +64,8 @@ func (h *Handlers) Login(c *gin.Context) {
 		abortError(c, http.StatusBadRequest, "invalid_request", "a valid email and password are required")
 		return
 	}
-	res, err := h.auth.Login(c.Request.Context(), service.LoginInput{
-		Email:     req.Email,
-		Password:  req.Password,
-		ClientIP:  ClientIP(c),
-		UserAgent: c.Request.UserAgent(),
-	})
+	// The address and user agent come from the context (auditMeta).
+	res, err := h.auth.Login(c.Request.Context(), service.LoginInput{Email: req.Email, Password: req.Password})
 	if err != nil {
 		h.fail(c, err)
 		return
