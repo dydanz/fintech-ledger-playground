@@ -10,6 +10,7 @@ security: [{bearer: []}]
 paths:
   /transfers/{transfer_id}:
     get:
+      operationId: getTransfer
       summary: A transfer, its attempts and its routing decision
       parameters:
         - {name: transfer_id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -62,6 +63,7 @@ paths:
         "404": {$ref: '#/components/responses/Error'}
   /bank-middlewares/health:
     get:
+      operationId: getBankMiddlewareHealth
       summary: The circuit breaker of every (bank middleware, rail) the routing knows
       responses:
         "200":
@@ -87,6 +89,7 @@ paths:
         "401": {$ref: '#/components/responses/Error'}
   /reconciliation/{date}:
     get:
+      operationId: getReconciliation
       summary: A business date's latest reconciliation run, its report and the exceptions raised for the date (P§3.7)
       parameters:
         - {name: date, in: path, required: true, description: "A WIB calendar day", schema: {type: string, format: date, example: "2026-11-29"}}
@@ -161,9 +164,9 @@ paths:
         "401": {$ref: '#/components/responses/Error'}
         "404": {$ref: '#/components/responses/Error'}
   /healthz:
-    get: {summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
+    get: {operationId: getLiveness, summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
   /readyz:
-    get: {summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
+    get: {operationId: getReadiness, summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
 components:
   responses:
     Error:

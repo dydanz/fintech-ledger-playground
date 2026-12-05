@@ -15,6 +15,7 @@ security: [{momSignature: []}]
 paths:
   /internal/v1/transfers:
     post:
+      operationId: createTransfer
       summary: One transfer attempt
       parameters: [{$ref: '#/components/parameters/Timestamp'}, {$ref: '#/components/parameters/Nonce'}, {$ref: '#/components/parameters/Signature'}]
       requestBody:
@@ -40,6 +41,7 @@ paths:
         "401": {description: "invalid_signature", content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
   /internal/v1/transfers/status:
     post:
+      operationId: inquireTransfer
       summary: Status inquiry for an attempt (P§2.4)
       parameters: [{$ref: '#/components/parameters/Timestamp'}, {$ref: '#/components/parameters/Nonce'}, {$ref: '#/components/parameters/Signature'}]
       requestBody:
@@ -58,9 +60,9 @@ paths:
         "400": {description: invalid_input, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
         "401": {description: invalid_signature, content: {application/json: {schema: {$ref: 'common.yaml#/components/schemas/Error'}}}}
   /healthz:
-    get: {summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
+    get: {operationId: getLiveness, summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
   /readyz:
-    get: {summary: Readiness, security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
+    get: {operationId: getReadiness, summary: Readiness, security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
 components:
   parameters:
     Timestamp: {name: X-MOM-Timestamp, in: header, required: true, schema: {type: string}, description: "RFC 3339, signed"}

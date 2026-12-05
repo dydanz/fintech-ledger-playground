@@ -1,0 +1,9 @@
+# Redocly CLI lint config for the money-out OpenAPI files: make lint-openapi.
+# The recommended rules, except info-license: these are internal APIs and the
+# repo has no license. The health endpoints' missing 4XX responses (/healthz
+# and /readyz only ever answer 200 or 503) are ignored one by one in
+# .redocly.lint-ignore.yaml, so the rule still applies to every real operation.
+extends:
+  - recommended
+rules:
+  info-license: off
