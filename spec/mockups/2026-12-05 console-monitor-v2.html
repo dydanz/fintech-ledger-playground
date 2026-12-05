@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ledger console: mockup v2 (Tailwind + shadcn)</title>
+<!--
+  Mockup v2, not real data. Self-contained: no fonts, scripts or styles from other
+  sites, as the console's CSP (default-src 'self') would require of the real app.
+  The CSS below stands in for Tailwind utilities and shadcn/ui's default theme
+  tokens (neutral "zinc" base, --radius 0.625rem), so it previews the look the
+  React build would get from: Sidebar, Card, Badge, Table, Tabs/ToggleGroup,
+  Alert, Button, Progress. Same numbers as v1 (the chaos drills).
+-->
+<style>
+  :root {
+    --background: #ffffff; --foreground: #09090b; --muted: #f4f4f5; --muted-foreground: #71717a;
+    --card: #ffffff; --border: #e4e4e7; --primary: #18181b; --primary-foreground: #fafafa;
+    --sidebar: #fafafa; --accent: #f4f4f5; --ring: #a1a1aa;
+    --ok: #16a34a; --ok-bg: #f0fdf4; --ok-line: #bbf7d0;
+    --info: #2563eb; --info-bg: #eff6ff; --info-line: #bfdbfe;
+    --warn: #d97706; --warn-bg: #fffbeb; --warn-line: #fde68a;
+    --bad: #dc2626; --bad-bg: #fef2f2; --bad-line: #fecaca;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgb(0 0 0 / .05);
+  }
+  .dark {
+    --background: #09090b; --foreground: #fafafa; --muted: #27272a; --muted-foreground: #a1a1aa;
+    --card: #111113; --border: #27272a; --primary: #fafafa; --primary-foreground: #18181b;
+    --sidebar: #0c0c0e; --accent: #1f1f23; --ring: #52525b;
+    --ok: #4ade80; --ok-bg: #052e16; --ok-line: #14532d;
+    --info: #60a5fa; --info-bg: #0b1a33; --info-line: #1e3a8a;
+    --warn: #fbbf24; --warn-bg: #2a1d05; --warn-line: #78350f;
+    --bad: #f87171; --bad-bg: #2a0a0a; --bad-line: #7f1d1d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--background); color: var(--foreground); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  .mock-note { background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid var(--warn-line); padding: 8px 20px; font-size: 13px; }
+
+  /* Shell: shadcn Sidebar block + SidebarInset */
+  .shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+  aside { background: var(--sidebar); border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 8px; margin-bottom: 8px; }
+  .logo { width: 32px; height: 32px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; }
+  .brand b { font-size: 14px; display: block; } .brand span { font-size: 12px; color: var(--muted-foreground); }
+  .group { font-size: 12px; color: var(--muted-foreground); padding: 12px 8px 4px; font-weight: 500; }
+  .nav a { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; text-decoration: none; color: var(--foreground); }
+  .nav a:hover { background: var(--accent); }
+  .nav a.on { background: var(--accent); font-weight: 600; }
+  .nav a .count { margin-left: auto; font-size: 11px; background: var(--bad); color: #fff; border-radius: 999px; padding: 0 6px; }
+  .user { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 8px; border-top: 1px solid var(--border); }
+  .avatar { width: 32px; height: 32px; border-radius: 999px; background: var(--muted); display: grid; place-items: center; font-weight: 600; font-size: 12px; }
+  .user div { line-height: 1.2; } .user small { color: var(--muted-foreground); font-size: 12px; }
+
+  /* Header: breadcrumb + actions */
+  header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 24px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: color-mix(in srgb, var(--background) 85%, transparent); backdrop-filter: blur(6px); z-index: 2; }
+  .crumbs { color: var(--muted-foreground); font-size: 13px; } .crumbs b { color: var(--foreground); font-weight: 500; }
+  .grow { flex: 1; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-bg); }
+  .btn { font: inherit; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); color: var(--foreground); cursor: pointer; box-shadow: var(--shadow); }
+  .btn:hover { background: var(--accent); }
+  .btn.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .btn.ghost { border-color: transparent; box-shadow: none; background: none; }
+  .btn.icon { width: 32px; padding: 0; justify-content: center; }
+
+  main { padding: 24px; max-width: 1280px; }
+  .title { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 20px; }
+  h1 { font-size: 24px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+  .sub { color: var(--muted-foreground); margin: 2px 0 0; }
+  .screen-label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted-foreground); margin: 40px 0 12px; font-weight: 600; }
+
+  /* Card */
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .card-h { padding: 16px 20px 0; display: flex; align-items: center; gap: 8px; }
+  .card-h h3 { font-size: 15px; font-weight: 600; margin: 0; } .card-h p { margin: 0 0 0 4px; color: var(--muted-foreground); font-size: 13px; }
+  .card-c { padding: 16px 20px 20px; }
+
+  /* KPI tiles */
+  .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 1200px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .kpis { grid-template-columns: 1fr 1fr; } .shell { grid-template-columns: 1fr; } aside { display: none; } }
+  .kpi { padding: 16px 20px; }
+  .kpi .k { display: flex; align-items: center; justify-content: space-between; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+  .kpi .v { font-size: 26px; font-weight: 650; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .kpi .s { font-size: 12px; color: var(--muted-foreground); margin-top: 2px; }
+  .kpi.warn { border-color: var(--warn-line); } .kpi.warn .v { color: var(--warn); }
+  .good { color: var(--ok); } .bad { color: var(--bad); }
+  .spark { display: flex; align-items: flex-end; gap: 2px; height: 24px; margin-top: 8px; }
+  .spark i { flex: 1; background: var(--muted); border-radius: 2px; }
+  .spark i.hi { background: var(--foreground); opacity: .8; }
+
+  /* Alert (incidents) */
+  .alerts { display: grid; gap: 12px; margin: 16px 0; }
+  .alert { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid; }
+  .alert.warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn); }
+  .alert.ok { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); }
+  .alert b { display: block; font-weight: 600; } .alert p { margin: 2px 0 0; color: var(--foreground); opacity: .85; }
+  .alert svg.i { margin-top: 2px; width: 18px; height: 18px; }
+  .alert .when { font-size: 12px; white-space: nowrap; }
+
+  .grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+  .stack { display: grid; gap: 16px; }
+
+  /* ToggleGroup filters */
+  .toggles { display: inline-flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 8px; flex-wrap: wrap; }
+  .toggles button { font: inherit; font-size: 12px; font-weight: 500; border: 0; background: none; padding: 4px 10px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
+  .toggles button.on { background: var(--background); color: var(--foreground); box-shadow: var(--shadow); }
+  .toggles button span { opacity: .6; margin-left: 4px; }
+
+  /* Table */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 500; color: var(--muted-foreground); padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tbody tr:hover { background: var(--muted); cursor: pointer; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tr.sel { background: var(--info-bg) !important; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted-foreground); }
+  .table-wrap { margin: 12px -20px -20px; border-top: 1px solid var(--border); overflow-x: auto; }
+
+  /* Badge */
+  .badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 500; border: 1px solid; white-space: nowrap; }
+  .b-ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-line); }
+  .b-info { background: var(--info-bg); color: var(--info); border-color: var(--info-line); }
+  .b-warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
+  .b-bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad-line); }
+  .b-solid-bad { background: var(--bad); color: #fff; border-color: var(--bad); }
+  .b-muted { background: var(--muted); color: var(--muted-foreground); border-color: var(--border); }
+  .b-outline { background: none; color: var(--muted-foreground); border-color: var(--border); }
+
+  /* Progress bars */
+  .bars { display: grid; gap: 14px; }
+  .bar-h { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
+  .bar-h span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .track { height: 8px; background: var(--muted); border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 999px; }
+
+  /* Activity list */
+  .activity { list-style: none; margin: 0; padding: 0; }
+  .activity li { display: grid; grid-template-columns: 28px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .activity li:last-child { border-bottom: 0; padding-bottom: 0; }
+  .act-i { width: 28px; height: 28px; border-radius: 999px; display: grid; place-items: center; }
+  .act-i svg.i { width: 14px; height: 14px; }
+  .activity small { color: var(--muted-foreground); display: block; font-variant-numeric: tabular-nums; }
+
+  /* Transaction detail */
+  .detail { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .detail { grid-template-columns: 1fr; } }
+  .timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+  .timeline li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; padding-bottom: 18px; position: relative; }
+  .timeline li:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--border); }
+  .timeline b { font-weight: 600; } .timeline small { display: block; color: var(--muted-foreground); font-size: 12px; }
+  .src { font-size: 11px; margin-left: 6px; }
+  dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; font-size: 13px; }
+  dl.facts dt { color: var(--muted-foreground); } dl.facts dd { margin: 0; word-break: break-all; }
+  .entries td:first-child { font-weight: 500; }
+  .entries tr.total td { font-weight: 600; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M6 21v-1a6 6 0 0 1 12 0v1"/></symbol>
+  <symbol id="ledger" viewBox="0 0 24 24"><path d="M4 19.5V4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 7h8M8 11h6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></symbol>
+  <symbol id="scale" viewBox="0 0 24 24"><path d="M12 3v18M5 21h14M3 7h18M6 7l-3 7a4 4 0 0 0 6 0L6 7M18 7l-3 7a4 4 0 0 0 6 0l-3-7"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+</svg>
+
+<div class="mock-note">Mockup v2, not real data: the numbers are the v1 mockup's, from the Kafka and Postgres chaos drills. It previews Tailwind + shadcn/ui; the toggles for the filter and dark mode are the only things that work.</div>
+
+<div class="shell">
+  <aside aria-label="Sidebar">
+    <div class="brand">
+      <div class="logo"><svg class="i"><use href="#ledger"/></svg></div>
+      <div><b>Ledger console</b><span>fintech-ledger-playground</span></div>
+    </div>
+    <div class="group">Operations</div>
+    <nav class="nav">
+      <a href="#" class="on"><svg class="i"><use href="#activity"/></svg>Monitor<span class="count">1</span></a>
+      <a href="#"><svg class="i"><use href="#list"/></svg>Transactions</a>
+      <a href="#"><svg class="i"><use href="#wallet"/></svg>Accounts</a>
+    </nav>
+    <div class="group">You</div>
+    <nav class="nav">
+      <a href="#"><svg class="i"><use href="#ledger"/></svg>My account</a>
+      <a href="#"><svg class="i"><use href="#user"/></svg>Profile</a>
+    </nav>
+    <div class="user">
+      <div class="avatar">OP</div>
+      <div><div>ops viewer</div><small>ops · read only</small></div>
+      <span class="grow"></span>
+      <button class="btn ghost icon" title="Log out"><svg class="i"><use href="#logout"/></svg></button>
+    </div>
+  </aside>
+
+  <div>
+    <header>
+      <div class="crumbs">Operations / <b>Monitor</b></div>
+      <span class="grow"></span>
+      <span class="live"><span class="dot"></span>Live · updated 10:46:47 · every 3 s</span>
+      <button class="btn icon" id="theme" title="Toggle dark mode"><svg class="i"><use href="#moon"/></svg></button>
+    </header>
+
+    <main>
+      <div class="title">
+        <div>
+          <h1>Monitor</h1>
+          <p class="sub">Is money handled correctly right now, what went wrong, and how did the system recover? The last 10 minutes.</p>
+        </div>
+      </div>
+
+      <section class="kpis" aria-label="Totals">
+        <div class="card kpi">
+          <div class="k">Transactions <svg class="i"><use href="#activity"/></svg></div>
+          <div class="v">21,100</div>
+          <div class="s">50.0 / s · last 10 min</div>
+          <div class="spark"><i style="height:40%"></i><i style="height:55%"></i><i style="height:50%"></i><i style="height:62%"></i><i style="height:58%"></i><i style="height:20%"></i><i style="height:70%"></i><i style="height:66%"></i><i style="height:72%"></i><i class="hi" style="height:80%"></i></div>
+        </div>
+        <div class="card kpi">
+          <div class="k">Handled correctly <svg class="i"><use href="#check"/></svg></div>
+          <div class="v good">100%</div>
+          <div class="s">none stuck · 0 timed out</div>
+          <div class="spark"><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i><i class="hi" style="height:100%"></i></div>
+        </div>
+        <div class="card kpi">
+          <div class="k">Needed recovery <svg class="i"><use href="#refresh"/></svg></div>
+          <div class="v">1,098</div>
+          <div class="s">1 recovered, 1,097 refused attempts · all completed ✓</div>
+        </div>
+        <div class="card kpi">
+          <div class="k">Books balanced <svg class="i"><use href="#scale"/></svg></div>
+          <div class="v good">✓ clean</div>
+          <div class="s">reconciler, 40 s ago · incremental</div>
+        </div>
+        <div class="card kpi warn">
+          <div class="k">Events to Kafka <svg class="i"><use href="#send"/></svg></div>
+          <div class="v">45,332 waiting</div>
+          <div class="s">oldest 4 min 50 s</div>
+        </div>
+      </section>
+
+      <section class="alerts">
+        <div class="alert warn" role="status">
+          <svg class="i"><use href="#alert"/></svg>
+          <div><b>Incident in progress: Kafka unavailable</b><p>Payments keep working. Events are saved in the ledger's outbox and will be delivered when Kafka returns. Alert "outbox lag above 5 s" is firing.</p></div>
+          <span class="when">since 10:41:57 · 4 min 50 s</span>
+        </div>
+        <div class="alert ok" role="status">
+          <svg class="i"><use href="#check"/></svg>
+          <div><b>Resolved: database restarted</b><p>1,097 payments were refused with "try again" and all succeeded on retry, each exactly once. 1 payment caught mid-way was completed by the recovery job. Nothing was lost or doubled.</p></div>
+          <span class="when">07:11:18 – 07:12:02 · 44 s</span>
+        </div>
+      </section>
+
+      <div class="grid">
+        <div class="card">
+          <div class="card-h"><h3>Live transactions</h3><span class="grow"></span>
+            <div class="toggles" id="filters">
+              <button class="on" data-f="all">All<span>7</span></button>
+              <button data-f="normal">Normal<span>2</span></button>
+              <button data-f="recovered">Recovered<span>2</span></button>
+              <button data-f="rejected">Rejected<span>2</span></button>
+              <button data-f="reversed">Reversed<span>1</span></button>
+            </div>
+          </div>
+          <div class="card-c">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Time</th><th>Account</th><th>Type</th><th class="num">Amount</th><th>Outcome</th><th>What happened</th></tr></thead>
+                <tbody id="feed">
+                  <tr data-l="normal"><td class="mono">07:12:05</td><td class="mono">…b1f3</td><td>Debit</td><td class="num">IDR 546</td><td><span class="badge b-ok">Normal</span></td><td>Settled in 3 ms</td></tr>
+                  <tr data-l="recovered" class="sel"><td class="mono">07:11:18</td><td class="mono">…7f5a</td><td>Credit</td><td class="num">IDR 180</td><td><span class="badge b-info">Recovered</span></td><td>Database stopped mid-way; the recovery job completed it after the restart</td></tr>
+                  <tr data-l="recovered"><td class="mono">07:11:40</td><td class="mono">…2c09</td><td>Debit</td><td class="num">IDR 40</td><td><span class="badge b-info">Recovered</span></td><td>Refused during the outage (503); client retried 22×, settled once</td></tr>
+                  <tr data-l="rejected"><td class="mono">07:09:12</td><td class="mono">…a4d1</td><td>Debit</td><td class="num">IDR 900</td><td><span class="badge b-bad">Rejected</span></td><td>Insufficient funds; balance unchanged</td></tr>
+                  <tr data-l="rejected"><td class="mono">07:08:51</td><td class="mono">…e3c2</td><td>Debit</td><td class="num">IDR 75</td><td><span class="badge b-bad">Rejected</span></td><td>Account frozen by the fraud engine (4 top-ups in 5 min)</td></tr>
+                  <tr data-l="reversed"><td class="mono">07:08:30</td><td class="mono">…19bb</td><td>Void</td><td class="num">IDR 300</td><td><span class="badge b-warn">Reversed</span></td><td>Original kept; a reversing entry was added</td></tr>
+                  <tr data-l="normal"><td class="mono">07:08:02</td><td class="mono">…5d70</td><td>Credit</td><td class="num">IDR 1,000</td><td><span class="badge b-ok">Normal</span></td><td>Duplicate request with the same key answered from the record, not applied again</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="card-h"><h3>How the last 10 minutes were handled</h3></div>
+            <div class="card-c bars">
+              <div><div class="bar-h"><span>Settled normally</span><span>19,990</span></div><div class="track"><div class="fill" style="width:100%;background:var(--ok)"></div></div></div>
+              <div><div class="bar-h"><span>Refused with "try again" during an outage</span><span>1,097</span></div><div class="track"><div class="fill" style="width:5.5%;background:var(--info)"></div></div></div>
+              <div><div class="bar-h"><span>Completed by the recovery job</span><span>1</span></div><div class="track"><div class="fill" style="width:1.5%;background:var(--info)"></div></div></div>
+              <div><div class="bar-h"><span>Rejected by a business rule</span><span>12</span></div><div class="track"><div class="fill" style="width:1.5%;background:var(--bad)"></div></div></div>
+              <div><div class="bar-h"><span>Reversed (voids)</span><span>0</span></div><div class="track"></div></div>
+              <div><div class="bar-h"><span>Timed out</span><span>0</span></div><div class="track"></div></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>Self-healing activity</h3></div>
+            <div class="card-c">
+              <ul class="activity">
+                <li><span class="act-i b-ok"><svg class="i"><use href="#check"/></svg></span><div>45,332 queued events delivered after Kafka recovered (11 s)<small>10:47:11</small></div></li>
+                <li><span class="act-i b-info"><svg class="i"><use href="#refresh"/></svg></span><div>Backup worker took over all 7 jobs, 2.2 s after the main one died<small>10:27:53</small></div></li>
+                <li><span class="act-i b-info"><svg class="i"><use href="#refresh"/></svg></span><div>Recovery job completed 1 stuck payment<small>07:12:05</small></div></li>
+                <li><span class="act-i b-muted"><svg class="i"><use href="#db"/></svg></span><div>Background jobs re-acquired after the database restart<small>07:12:02</small></div></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Screen 2: Transaction detail -->
+      <div class="screen-label">Screen 2 · clicking the highlighted "Recovered" row</div>
+      <div class="title">
+        <button class="btn icon" title="Back"><svg class="i"><use href="#back"/></svg></button>
+        <div>
+          <div class="crumbs">Transactions / <b>…7f5a</b></div>
+          <h1>Credit IDR 180 <span class="badge b-info" style="vertical-align:middle;font-size:13px">Recovered</span></h1>
+          <p class="sub">The audit trail. Each step is a permanent record that can't be edited or deleted, with who did it and when.</p>
+        </div>
+      </div>
+      <div class="detail">
+        <div class="card">
+          <div class="card-h"><h3>What happened, step by step</h3></div>
+          <div class="card-c">
+            <ol class="timeline">
+              <li><span class="act-i b-muted"><svg class="i"><use href="#ledger"/></svg></span><div><b>Request received and saved</b><span class="badge b-ok src">ledger</span><small>07:11:18.204 · by payments · Idempotency-Key recorded</small></div></li>
+              <li><span class="act-i b-bad"><svg class="i"><use href="#db"/></svg></span><div><b>Database stopped before the money moved</b><span class="badge b-info src">logs</span><small>07:11:18.231 · client told "202 accepted, still processing"</small></div></li>
+              <li><span class="act-i b-muted"><svg class="i"><use href="#refresh"/></svg></span><div><b>Client retried with the same key</b><span class="badge b-info src">logs</span><small>07:11:40 → 07:12:01 · 22 retries refused with "try again"; nothing was applied twice</small></div></li>
+              <li><span class="act-i b-info"><svg class="i"><use href="#refresh"/></svg></span><div><b>Recovery job picked it up</b><span class="badge b-info src">logs</span><small>07:12:05.118 · sweeper, after the database restarted</small></div></li>
+              <li><span class="act-i b-ok"><svg class="i"><use href="#check"/></svg></span><div><b>Settled: money moved</b><span class="badge b-ok src">ledger</span><small>07:12:05.131 · balance IDR 100,000,000 → 100,000,180 · ledger entry #4,212</small></div></li>
+              <li><span class="act-i b-muted"><svg class="i"><use href="#send"/></svg></span><div><b>Event published to Kafka</b><span class="badge b-info src">logs</span><small>07:12:05.402 · fraud engine checked it: no rule triggered</small></div></li>
+            </ol>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="card">
+            <div class="card-h"><h3>Traceability</h3></div>
+            <div class="card-c">
+              <dl class="facts">
+                <dt>Transaction id</dt><dd class="mono">01a1bd04-40e0-7226-93f9-75f8a849a971</dd>
+                <dt>Trace id</dt><dd class="mono">4bf92f3577b34da6a3ce929d0e0e4736 · <a href="#">open logs ↗</a></dd>
+                <dt>Requested by</dt><dd>payments (service)</dd>
+                <dt>Reconciler</dt><dd><span class="badge b-ok">✓ verified</span> in the 07:12:40 check</dd>
+              </dl>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>Double entry</h3><p>the books always balance</p></div>
+            <div class="card-c">
+              <div class="table-wrap">
+                <table class="entries">
+                  <thead><tr><th>Ledger</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead>
+                  <tbody>
+                    <tr><td>System: top-up clearing</td><td class="num">IDR 180</td><td class="num">–</td></tr>
+                    <tr><td>User account …7f5a</td><td class="num">–</td><td class="num">IDR 180</td></tr>
+                    <tr class="total"><td>Total</td><td class="num">180</td><td class="num">180</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  document.getElementById('theme').onclick = () => document.documentElement.classList.toggle('dark');
+  document.getElementById('filters').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    for (const x of b.parentElement.children) x.classList.toggle('on', x === b);
+    for (const r of document.querySelectorAll('#feed tr')) r.hidden = b.dataset.f !== 'all' && r.dataset.l !== b.dataset.f;
+  };
+</script>
+</body>
+</html>
