@@ -111,6 +111,10 @@ func AccessLog() gin.HandlerFunc {
 		}
 		// user_id isn't added here: Auth and SetUserID put it on the request's
 		// logger, which this line is written through (#111: it was twice).
+		// access is the code the guard allowed the request with.
+		if code := reqctx.Access(c); code != "" {
+			attrs = append(attrs, slog.String("access", code))
+		}
 		if cid := c.GetString(ctxClientID); cid != "" {
 			attrs = append(attrs, slog.String("client_id", cid))
 		}
