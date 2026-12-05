@@ -12,6 +12,7 @@ security: [{bearer: []}]
 paths:
   /internal/v1/payouts:
     post:
+      operationId: createPayout
       summary: Request a payout
       description: >-
         transfer_id is the idempotency key end to end: a retry with the same body replays the payout; another body is
@@ -45,6 +46,7 @@ paths:
         "503": {$ref: '#/components/responses/Error'}
   /internal/v1/payouts/{transfer_id}:
     get:
+      operationId: getPayout
       summary: A payout (only the caller's own; another client's is 404)
       parameters:
         - {name: transfer_id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -62,9 +64,9 @@ paths:
         "401": {$ref: '#/components/responses/Error'}
         "404": {$ref: '#/components/responses/Error'}
   /healthz:
-    get: {summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
+    get: {operationId: getLiveness, summary: Liveness, security: [], responses: {"200": {description: '{"status":"ok"}'}}}
   /readyz:
-    get: {summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
+    get: {operationId: getReadiness, summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
 components:
   schemas:
     PayoutBody:

@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes
+.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -88,6 +88,12 @@ WEB_NODE ?= node:22-alpine
 test-web: ## web console: npm ci, tsc --noEmit and Vitest in $(WEB_NODE)
 	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)/web":/web -w /web $(WEB_NODE) \
 		sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run typecheck && npm test'
+
+# Money-out OpenAPI files: Redocly's recommended rules (spec/money-out/openapi/redocly.yaml), read-only mount.
+REDOCLY ?= redocly/cli:1.34.5
+lint-openapi: ## lint spec/money-out/openapi/ with $(REDOCLY)
+	docker run --rm -v "$(CURDIR)/spec/money-out/openapi":/spec:ro -w /spec $(REDOCLY) \
+		lint bank-middleware.yaml money-out-middleware.yaml payout-adapter.yaml
 
 test-integration:
 	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_KAFKA_BROKERS='$(TEST_KAFKA_BROKERS)' TEST_S3_ENDPOINT='$(TEST_S3_ENDPOINT)' TEST_S3_ACCESS_KEY='$(TEST_S3_ACCESS_KEY)' TEST_S3_SECRET_KEY='$(TEST_S3_SECRET_KEY)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' TEST_REDIS_PASSWORD='$(TEST_REDIS_PASSWORD)' go test -race -count=1 -tags integration ./...
