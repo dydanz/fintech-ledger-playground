@@ -17,12 +17,12 @@ import (
 
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
+	"fintech-ledger-playground/internal/iam/guard"
 	"fintech-ledger-playground/internal/idempotency"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/outbox"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
-	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/startup"
 )
 
@@ -58,10 +58,10 @@ func run(cfg config.LedgerConfig, log *slog.Logger) error {
 	}
 	defer db.Close()
 
-	// Redis holds iam-api's sessions (user routes) and the idempotency cache.
-	// Startup waits for it, but readiness doesn't include it: a later outage
-	// fails just the user routes (503 from Auth), and writes fall back to
-	// Postgres-only idempotency.
+	// Redis holds iam-api's sessions and access sets (user routes) and the
+	// idempotency cache. Startup waits for it, but readiness doesn't include
+	// it: a later outage fails just the user routes (503 from the guard), and
+	// writes fall back to Postgres-only idempotency.
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
 	defer rdb.Close()
 	if err := startup.Retry(ctx, log, "redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }); err != nil {
@@ -95,7 +95,7 @@ func run(cfg config.LedgerConfig, log *slog.Logger) error {
 		Ledger:         ledgerSvc,
 		Ops:            service.NewOpsReader(repo),
 		Clients:        api.NewClients(cfg.Clients),
-		Sessions:       session.NewRedisStore(rdb),
+		Guard:          guard.New(rdb),
 		TrustedProxies: cfg.TrustedProxies,
 		Ready:          db.Ping,
 	})

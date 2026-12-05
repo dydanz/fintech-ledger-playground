@@ -41,7 +41,7 @@ make smoke-console        # the console's API end to end
 Then open the console:
 
 1. Register at http://localhost:8090/register (any email; nothing is sent).
-2. `make grant-role EMAIL=you@example.com` gives that user the ops role, for the **Monitor**, **Transactions** and **Accounts** screens. Reload the page.
+2. For the **Monitor**, **Transactions** and **Accounts** screens the user needs ops access: until IAM M2.4, `make grant-role EMAIL=you@example.com` plus the `operations` membership, as in the [Operations Guide §6.1](<spec/2026-11-10 Operations Guide.md#61-first-use>). Then sign in again.
 3. **My account** opens a demo account and moves money. More than 3 top-ups in 5 minutes and the fraud engine freezes it.
 
 | Service | URL |
@@ -87,7 +87,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | `make psql` · `make kafka-topics` | Postgres shell · describe the Kafka topic |
 | `make vet test` | Unit tests |
 | `make test-web` | Web console typecheck and tests (in a Node container) |
-| `make grant-role EMAIL=you@example.com` | Give a registered user the ops role, needed for the console's Monitor, Transactions and Accounts (`ROLE=user` takes it back) |
+| `make grant-role EMAIL=you@example.com` | Show the console's ops menu to a registered user (`ROLE=user` takes it back). Until IAM M2.4 the ops data also needs the `operations` membership (Operations Guide §6.1) |
 | `make demo-story EMAIL=you@example.com` | Walk one registered user through a top-up, purchases, a refund and a chargeback, explaining each step and checking the books (writes real transactions; local stack only) |
 | `make test-integration` | Integration tests (start `postgres kafka kafka-init archive-store` first) |
 | `make smoke-fraud` · `make check-alerts` | Fraud end to end · Grafana alert rules |

@@ -5,8 +5,11 @@
 # a spend on a frozen account is refused -> the ops screens (D§9): refused
 # without the ops role; with it, the top-up is on the Monitor, labelled
 # normal, and the freezing top-up's timeline shows the fraud decision.
-# Everything goes through ledger-console, the way the browser does; the
-# role is granted with iam-api's grant-role, as make grant-role does.
+# Everything goes through ledger-console, the way the browser does. The ops
+# access comes from the operations group: until the membership API (IAM
+# M3), the script inserts the membership with psql and logs in again,
+# which rebuilds the access set. Run it from the repo, with the stack's
+# COMPOSE_PROJECT_NAME.
 set -euo pipefail
 
 BASE="${CONSOLE_URL:-http://localhost:8090}/console/api"
@@ -82,12 +85,19 @@ expect 200 "$(req "$BASE/me/transactions?limit=10" -H "Authorization: Bearer $TO
 n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["transactions"]))' "$BODY")
 echo "ok   history has $n transactions"
 
-# The ops screens need the ops role.
-expect 403 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor without the ops role refused"
-docker compose run --rm --no-deps iam-api grant-role --email "$EMAIL" --role ops --by smoke-console >/dev/null 2>&1 \
-  || { echo "FAIL grant-role (run from the repo, with the stack's COMPOSE_PROJECT_NAME)"; exit 1; }
-echo "ok   ops role granted"
-expect 200 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor with the ops role"
+# The ops screens need the ops access (group operations).
+expect 403 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor without ops access refused"
+[[ "$(field error.code)" == forbidden ]] && echo "ok   refusal is forbidden"
+docker compose exec -T postgres psql -U auth -d auth -q -v ON_ERROR_STOP=1 -v email="$EMAIL" >/dev/null <<'SQL' \
+  || { echo "FAIL joining operations (run from the repo, with the stack's COMPOSE_PROJECT_NAME)"; exit 1; }
+INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
+SELECT u.id, g.id, 'smoke-console', 'ops access for the console smoke test'
+FROM users u, iam.groups g WHERE u.email = :'email' AND g.code = 'operations';
+SQL
+echo "ok   joined operations"
+code=$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$CREDS"); expect 200 "$code" "login again (builds the access set)"
+TOKEN=$(field access_token)
+expect 200 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor with ops access"
 label=$(python3 -c 'import json, sys
 feed = json.load(open(sys.argv[1]))["feed"]
 print(next((f["label"] for f in feed if f["transaction"]["id"] == sys.argv[2]), "missing"))' "$BODY" "$TOPUP")

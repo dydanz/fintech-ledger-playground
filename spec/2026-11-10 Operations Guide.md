@@ -185,7 +185,14 @@ The console is `ledger-console`, at http://localhost:8090. It's bound to 127.0.0
 
 1. Open http://localhost:8090/register and create a user. Any email works: nothing is sent.
 2. **My account** opens a demo account and tops it up or spends from it (see §6.3).
-3. For the ops screens, give that user the ops role: `make grant-role EMAIL=you@example.com`. Sign in again, or reload, and **Monitor**, **Transactions** and **Accounts** appear. `make grant-role EMAIL=… ROLE=user` takes the role back. Each change is kept in the append-only `user_role_changes` table.
+3. For the ops screens, the user needs the `operations` group. *Until IAM M2.4* (which replaces this with `make superadmin`) that takes two steps: `make grant-role EMAIL=you@example.com` shows the ops menu, and the membership opens the ops data:
+   ```bash
+   echo "INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
+     SELECT u.id, g.id, '$USER', 'ops access for local testing' FROM users u, iam.groups g
+     WHERE u.email = :'email' AND g.code = 'operations'" \
+     | docker compose exec -T postgres psql -U auth -d auth -v email=you@example.com
+   ```
+   Then sign in again: login builds the access set. Without the membership the ops screens answer `403`.
 
 ### 6.2 Screens
 
@@ -233,9 +240,9 @@ Worker leader changes go in the self-healing feed, not in a banner: "Ledger-work
 
 ### 6.6 Watching a chaos drill
 
-1. On a throwaway stack (stop the default one first: they publish the same ports): `COMPOSE_PROJECT_NAME=chaos make load-up`, then register a user and grant it the ops role (§6.1). `load-up` raises the fraud thresholds, so the drill's accounts aren't frozen.
+1. On a throwaway stack (stop the default one first: they publish the same ports): `COMPOSE_PROJECT_NAME=chaos make load-up`, then register a user and give it ops access (§6.1). `load-up` raises the fraud thresholds, so the drill's accounts aren't frozen.
 2. Open the Monitor, then in a terminal run `COMPOSE_PROJECT_NAME=chaos make chaos FAULT=kafka` (or `redis`, `postgres`, `worker`).
-3. Watch the banner for the fault. Kafka: events queue up, then drain. Postgres: payments are refused, then the recovery job completes anything caught mid-way. During a Postgres outage the ops screens themselves answer 503 (the role check and the ledger data read Postgres), so the banner shows once the database is back ([#67](https://github.com/dydanz/fintech-ledger-playground/issues/67)).
+3. Watch the banner for the fault. Kafka: events queue up, then drain. Postgres: payments are refused, then the recovery job completes anything caught mid-way. During a Postgres outage the ops screens themselves answer 503 (the ledger data reads Postgres), so the banner shows once the database is back ([#67](https://github.com/dydanz/fintech-ledger-playground/issues/67)).
 4. Compare with the drill's `report.txt` in `chaos-results/<run>-<fault>/`. The runbook (`spec/2026-11-09 Chaos Runbook - Immutable Ledger.md`) says what each fault should do.
 
 `examples/console/` has screenshots from these drills, each with a caption.
@@ -255,5 +262,5 @@ Worker leader changes go in the self-healing feed, not in a banner: "Ledger-work
 | `TRUSTED_PROXIES` | empty | CIDRs whose `X-Forwarded-For` it trusts |
 
 **What gets logged:**
-- `console.access` (refusals on the ops routes) and `console.demo_action`. Both have panels in `ledger.json`.
+- `iam.authz` (the guard's refusals on `/console/api/ops/*` and `/me/open|credit|debit`; panel in `iam-api.json`), `console.access` (a `Host` not allowed) and `console.demo_action` (both in `ledger.json`).
 - `dependency.call` when an upstream or Loki can't be reached. Loki's failures are logged once per outage.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"fintech-ledger-playground/internal/iam/guard"
 	"fintech-ledger-playground/internal/service"
 )
 
@@ -14,14 +15,15 @@ type LedgerDeps struct {
 	Ledger         *service.LedgerService
 	Ops            *service.OpsReader // read-only ops routes; nil leaves them out
 	Clients        *Clients
-	Sessions       SessionLookup                   // auth-api's Redis sessions, for /api/v1/ledger
+	Guard          *guard.Guard                    // iam-api's sessions and access sets, for /api/v1/ledger; nil leaves those routes out
 	Ready          func(ctx context.Context) error // dependency check for /readyz
 	TrustedProxies []string                        // nil: ignore X-Forwarded-For
 }
 
 // NewLedgerRouter serves ledger-api. /internal/v1 is for trusted services
 // only: bind it to the internal network (mTLS in production, TRD §6.1).
-// /api/v1/ledger is for end users, authenticated by auth-api's sessions.
+// /api/v1/ledger is for end users: each route is checked by the guard
+// against iam-api's sessions and the user's access set.
 func NewLedgerRouter(d LedgerDeps) (*gin.Engine, error) {
 	r, err := newEngine(d.Logger, d.TrustedProxies, d.Ready)
 	if err != nil {
@@ -55,11 +57,13 @@ func NewLedgerRouter(d LedgerDeps) (*gin.Engine, error) {
 		internal.POST("/transactions/:transaction_id/void", need("void"), h.Void)
 	}
 
-	user := r.Group("/api/v1/ledger", Auth(d.Sessions))
-	{
-		user.GET("/account", h.MyAccount)
-		user.GET("/transactions", h.MyTransactions)
-		user.GET("/transactions/:transaction_id", h.MyTransaction)
+	// Without a guard the user routes aren't served at all: closed, never
+	// open. TestLedgerUserRoutesBehindTheGuard walks them.
+	if d.Guard != nil {
+		user := r.Group("/api/v1/ledger")
+		user.GET("/account", d.Guard.Require("ledger.my_account.read"), h.MyAccount)
+		user.GET("/transactions", d.Guard.Require("ledger.my_transactions.list"), h.MyTransactions)
+		user.GET("/transactions/:transaction_id", d.Guard.Require("ledger.my_transactions.get"), h.MyTransaction)
 	}
 	return r, nil
 }

@@ -14,22 +14,26 @@ import (
 	"fintech-ledger-playground/internal/logger"
 )
 
-// accessEvents returns the console.access events in the log.
-func accessEvents(logs *bytes.Buffer) []map[string]any {
+// events returns the events named name in the log.
+func events(logs *bytes.Buffer, name string) []map[string]any {
 	var out []map[string]any
 	for _, l := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 		var m map[string]any
-		if json.Unmarshal([]byte(l), &m) == nil && m["event"] == "console.access" {
+		if json.Unmarshal([]byte(l), &m) == nil && m["event"] == name {
 			out = append(out, m)
 		}
 	}
 	return out
 }
 
-// The ops routes need a logged-in user with the ops role (D§7.5). Every
-// refusal is one console.access event; a granted request is in the access
-// log with the user's id.
-func TestOpsRoutesNeedTheOpsRole(t *testing.T) {
+// accessEvents returns the console.access events (the Host check).
+func accessEvents(logs *bytes.Buffer) []map[string]any { return events(logs, "console.access") }
+
+// The ops routes need a session holding their access codes, checked by the
+// guard (TRD §6.2). Every refusal is one iam.authz event; ledger-api is
+// never read for a refused caller.
+func TestOpsRoutesNeedTheOpsAccess(t *testing.T) {
+	ended := "ended-session-token-00000000000000000000000" // well formed, no session
 	for _, c := range []struct {
 		name   string
 		bearer string
@@ -38,8 +42,8 @@ func TestOpsRoutesNeedTheOpsRole(t *testing.T) {
 		reason string
 	}{
 		{"no token", "", 401, "unauthorized", "missing_token"},
-		{"ended session", "expired-token", 401, "unauthorized", "invalid_token"},
-		{"plain user", userTok, 403, "forbidden", "not_ops"},
+		{"ended session", ended, 401, "invalid_token", "invalid_or_expired"},
+		{"customer without ops access", userTok, 403, "forbidden", "not_granted"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newOpsEnv(t)
@@ -53,31 +57,34 @@ func TestOpsRoutesNeedTheOpsRole(t *testing.T) {
 			if n := e.ledger.hit("/internal/v1/stats") + e.ledger.hit("/internal/v1/transactions") + e.ledger.hit("/internal/v1/accounts"); n != 0 {
 				t.Fatalf("ledger-api read %d times for a refused caller", n)
 			}
-			evs := accessEvents(e.logs)
+			evs := events(e.logs, "iam.authz")
 			if len(evs) != 5 {
-				t.Fatalf("%d console.access events for 5 refusals:\n%s", len(evs), e.logs)
+				t.Fatalf("%d iam.authz events for 5 refusals:\n%s", len(evs), e.logs)
 			}
 			ev := evs[0]
 			if ev["outcome"] != "denied" || ev["reason"] != c.reason || ev["level"] != "warn" {
 				t.Fatalf("event = %v", ev)
 			}
-			if c.reason == "not_ops" && ev["user_id"] != "u-user" {
-				t.Fatalf("not_ops event without the user: %v", ev)
+			if c.reason == "not_granted" && (ev["user_id"] != userA || ev["access"] != "console.ops.monitor.read") {
+				t.Fatalf("not_granted event without the user or the code: %v", ev)
 			}
-			if strings.Contains(e.logs.String(), c.bearer+`"`) && c.bearer != "" {
+			if c.bearer != "" && strings.Contains(e.logs.String(), c.bearer) {
 				t.Fatalf("the token was logged:\n%s", e.logs)
 			}
 		})
 	}
 }
 
+// A granted request is in the access log with the user and the code, and
+// iam-api isn't asked: the guard reads Redis (requireOps called iam-api's
+// profile on every request).
 func TestOpsUserIsAllowedAndAttributed(t *testing.T) {
 	e := newOpsEnv(t)
 	if code, m := e.get(t, "/console/api/ops/monitor"); code != 200 {
 		t.Fatalf("ops user: %d %v", code, m)
 	}
-	if evs := accessEvents(e.logs); len(evs) != 0 {
-		t.Fatalf("console.access events for a granted request: %v", evs)
+	if evs := events(e.logs, "iam.authz"); len(evs) != 0 {
+		t.Fatalf("iam.authz events for a granted request: %v", evs)
 	}
 	var access map[string]any
 	for _, l := range strings.Split(strings.TrimSpace(e.logs.String()), "\n") {
@@ -86,39 +93,51 @@ func TestOpsUserIsAllowedAndAttributed(t *testing.T) {
 			access = m
 		}
 	}
-	if access == nil || access["user_id"] != "u-ops" {
-		t.Fatalf("access log line = %v, want user_id u-ops", access)
+	if access == nil || access["user_id"] != opsUser || access["access"] != "console.ops.monitor.read" {
+		t.Fatalf("access log line = %v, want user_id %s and access console.ops.monitor.read", access, opsUser)
+	}
+	if e.auth.calls != 0 {
+		t.Fatalf("iam-api called %d times for an ops request, want 0", e.auth.calls)
 	}
 }
 
-// The role is checked on every request, before the 2 s cache: a cached
+// Access is checked on every request, before the 2 s cache: a cached
 // answer is never served to someone who may not see it.
-func TestOpsCacheDoesNotBypassTheRoleCheck(t *testing.T) {
+func TestOpsCacheDoesNotBypassTheAccessCheck(t *testing.T) {
 	e := newOpsEnv(t)
 	if code, _ := e.get(t, "/console/api/ops/monitor"); code != 200 {
 		t.Fatal("ops user refused")
 	}
 	if code, _ := e.getAs(t, userTok, "/console/api/ops/monitor"); code != 403 {
-		t.Fatalf("plain user got %d from the cache, want 403", code)
+		t.Fatalf("customer got %d from the cache, want 403", code)
 	}
 }
 
-func TestOpsWithoutAuthAPIIs503(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	closed := httptest.NewServer(&fakeProfiles{})
-	closed.Close()
-	led := httptest.NewServer(&fakeLedger{hits: map[string]int{}, stats: statsBody})
-	t.Cleanup(led.Close)
-	logs := &bytes.Buffer{}
-	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
-		Auth: console.Upstream{Name: "iam-api", BaseURL: closed.URL}, Ledger: console.Upstream{Name: "ledger-api", BaseURL: led.URL},
-		Ops: console.OpsConfig{ReadToken: readTok}})
-	if err != nil {
-		t.Fatal(err)
+// Fail closed: with the session store unreachable, the ops routes answer
+// 503 and ledger-api isn't read.
+func TestOpsWithRedisDownIs503(t *testing.T) {
+	e := newOpsEnv(t)
+	e.mr.Close()
+	code, m := e.get(t, "/console/api/ops/monitor")
+	if code != 503 || dig(m, "error", "code") != "session_store_unavailable" {
+		t.Fatalf("redis down: %d %v, want 503 session_store_unavailable", code, m)
 	}
-	w := send(t, r, "GET", "/console/api/ops/monitor", opsTok, "", nil)
-	if w.Code != 503 || !strings.Contains(w.Body.String(), "upstream_unavailable") || !strings.Contains(logs.String(), `"operation":"ops_access"`) {
-		t.Fatalf("auth-api down: %d %s\n%s", w.Code, w.Body, logs)
+	if n := e.ledger.hit("/internal/v1/stats"); n != 0 {
+		t.Fatalf("ledger-api read %d times with the session store down", n)
+	}
+	if evs := events(e.logs, "iam.authz"); len(evs) != 1 || evs[0]["outcome"] != "failure" || evs[0]["reason"] != "session_store_error" {
+		t.Fatalf("events = %v", evs)
+	}
+}
+
+// The console's own routes need a guard: without one it refuses to start
+// rather than serve them unchecked.
+func TestRouterWithoutGuardFails(t *testing.T) {
+	_, err := console.NewRouter(console.Deps{Logger: logger.New(&bytes.Buffer{}, slog.LevelDebug, "ledger-console"), Web: builtApp(),
+		Auth:   console.Upstream{Name: "iam-api", BaseURL: "http://iam-api.test"},
+		Ledger: console.Upstream{Name: "ledger-api", BaseURL: "http://ledger-api.test"}})
+	if err == nil {
+		t.Fatal("NewRouter served /ops and /me without a guard")
 	}
 }
 

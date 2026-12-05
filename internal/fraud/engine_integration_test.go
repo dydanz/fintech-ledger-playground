@@ -23,12 +23,12 @@ import (
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
 	"fintech-ledger-playground/internal/fraud"
+	"fintech-ledger-playground/internal/iam/guard"
 	"fintech-ledger-playground/internal/kafka"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/outbox"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
-	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/testutil/kafkatest"
 	"fintech-ledger-playground/internal/testutil/pgtest"
 	"fintech-ledger-playground/internal/token"
@@ -77,7 +77,7 @@ func newStack(t *testing.T) *stack {
 	t.Cleanup(func() { rdb.Close() })
 	gin.SetMode(gin.TestMode)
 	router, err := api.NewLedgerRouter(api.LedgerDeps{Logger: logger.New(logs, slog.LevelDebug, "ledger-api"), Ledger: svc,
-		Sessions: session.NewRedisStore(rdb), Ready: func(context.Context) error { return nil },
+		Guard: guard.New(rdb), Ready: func(context.Context) error { return nil },
 		Clients: api.NewClients([]config.ClientCredential{
 			{ID: "payments", TokenHash: token.Hash(payTok), Operations: []string{"credit", "debit", "read"}},
 			{ID: "ops", TokenHash: token.Hash(opsTok), Operations: []string{"account_open", "read"}},

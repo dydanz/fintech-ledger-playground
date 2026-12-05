@@ -17,10 +17,11 @@ import (
 
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
+	"fintech-ledger-playground/internal/iam/guard"
+	"fintech-ledger-playground/internal/iam/guard/guardtest"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
-	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/token"
 )
 
@@ -58,7 +59,7 @@ func testClients() []config.ClientCredential {
 	}
 }
 
-func newLedgerRouter(t *testing.T, store service.LedgerStore) (*gin.Engine, *bytes.Buffer, *session.RedisStore) {
+func newLedgerRouter(t *testing.T, store service.LedgerStore) (*gin.Engine, *bytes.Buffer, *redis.Client) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	svc, err := service.NewLedgerService(store, service.LedgerConfig{Currencies: []string{"IDR", "USD"}, MaxAmount: 1_000_000_000_000,
@@ -68,14 +69,13 @@ func newLedgerRouter(t *testing.T, store service.LedgerStore) (*gin.Engine, *byt
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { rdb.Close() })
-	sessions := session.NewRedisStore(rdb)
 	logs := &bytes.Buffer{}
 	r, err := api.NewLedgerRouter(api.LedgerDeps{Logger: logger.New(logs, slog.LevelDebug, "ledger-api"), Ledger: svc,
-		Clients: api.NewClients(testClients()), Sessions: sessions, Ready: func(context.Context) error { return nil }})
+		Clients: api.NewClients(testClients()), Guard: guard.New(rdb), Ready: func(context.Context) error { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, logs, sessions
+	return r, logs, rdb
 }
 
 func logRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {
@@ -174,11 +174,9 @@ func TestClientAuthAdmitsAndAccessLogNamesTheClient(t *testing.T) {
 // User routes take only auth-api sessions; internal routes take only service
 // tokens. Neither credential opens the other's routes.
 func TestUserAndInternalCredentialsDoNotCross(t *testing.T) {
-	r, _, sessions := newLedgerRouter(t, emptyStore{})
-	userTok, _ := token.Generate()
-	if err := sessions.Create(context.Background(), token.Hash(userTok), "0192f3c4-0000-7000-8000-0000000000aa", time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	r, _, rdb := newLedgerRouter(t, emptyStore{})
+	userTok := guardtest.Token(t)
+	guardtest.Login(t, rdb, userTok, "0192f3c4-0000-7000-8000-0000000000aa", guardtest.Codes("customer")...)
 	do := func(path, tok string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", path, nil)
 		if tok != "" {

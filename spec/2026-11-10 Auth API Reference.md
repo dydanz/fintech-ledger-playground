@@ -3,6 +3,8 @@
 > **2026-12-05:** auth-api is now **iam-api** (compose service `iam-api`, binary `cmd/iam-api`, log field `service="iam-api"`), on the same port with the same routes ([IAM development plan](<2026-12-05 Development Plan - IAM.md>) M1.1). This page still describes its behaviour; it's rewritten as the IAM API Reference in M3.3.
 >
 > **M1.5:** tokens last **6 hours** (absolute), with a 30-minute idle key; **5 wrong passwords in 15 minutes lock the account** for 15 minutes; **disabled users** can't log in; and every registration, login, failed login, lockout, logout and password change has a row in the hash-chained `iam.audit_log` ([IAM TRD](<2026-12-05 TRD - IAM (AuthN, AuthZ & Accountability).md>) §5).
+>
+> **IAM M2.3:** every Bearer route is checked by the guard (`internal/iam/guard`), in one Redis call: the session, its 30-minute idle key, and the route's access code in the user's access set. No token: `401 unauthorized`. An ended, expired or idle session: `401 invalid_token` (with `WWW-Authenticate`). A session without the route's code: `403 forbidden`. Redis down: `503 session_store_unavailable`. The codes are in `internal/iam/catalog`; every customer has the ones below.
 
 auth-api is a Go/Gin authentication service with Redis-backed sessions and a PostgreSQL audit trail. ledger-api's user routes accept the tokens it issues ([Ledger API Reference](<2026-11-10 Ledger API Reference.md>)).
 
@@ -12,10 +14,10 @@ auth-api is a Go/Gin authentication service with Redis-backed sessions and a Pos
 | :--- | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/auth/register` | – | `{"email","password"}` | `201` user, who also joins the `customers` group |
 | POST | `/api/v1/auth/login` | – | `{"email","password"}` | `200 {"access_token","token_type":"Bearer","expires_in":21600,"expires_at"}`. A wrong password, an unknown email, a locked account and a disabled account all get the same `401 invalid_credentials`. `503 session_store_unavailable` when the failure count can't be read or written |
-| POST | `/api/v1/auth/logout` | Bearer | – | `204` |
-| GET | `/api/v1/users/profile` | Bearer | – | `200` user |
-| PUT | `/api/v1/users/profile` | Bearer | `{"full_name"?, "bio"?}` | `200` user |
-| PUT | `/api/v1/users/password` | Bearer | `{"current_password","new_password"}` | `204`, and **every session of the user ends**, this one included. Errors: `403 invalid_credentials` (wrong current password; the token is valid, so not `401`), `400 invalid_request` (new password not 8–72 bytes), `503 session_store_unavailable` (password unchanged) |
+| POST | `/api/v1/auth/logout` | Bearer (`iam.session.logout`) | – | `204` |
+| GET | `/api/v1/users/profile` | Bearer (`iam.profile.read`) | – | `200` user |
+| PUT | `/api/v1/users/profile` | Bearer (`iam.profile.update`) | `{"full_name"?, "bio"?}` | `200` user |
+| PUT | `/api/v1/users/password` | Bearer (`iam.password.change`) | `{"current_password","new_password"}` | `204`, and **every session of the user ends**, this one included. Errors: `403 invalid_credentials` (wrong current password; the token is valid, so not `401`), `400 invalid_request` (new password not 8–72 bytes), `503 session_store_unavailable` (password unchanged) |
 | GET | `/healthz`, `/readyz` | – | – | liveness / dependency readiness |
 
 Errors are always `{"error":{"code","message","request_id"}}`.
@@ -25,10 +27,10 @@ Errors are always `{"error":{"code","message","request_id"}}`.
 **Tokens.** Login issues a 256-bit random opaque token (base64url). Only its SHA-256 digest is stored anywhere. The token lifetime is fixed at 6 hours (`service.TokenTTL`) and is intentionally not configurable.
 
 **Hot path (Redis).** The session is stored as `session:auth:<sha256(token)>` → `user_id`, with a 21600 s (6 h) TTL.
-- **Idle key:** each session also gets `session:idle:<sha256(token)>` with a 30-minute TTL (`session.IdleTimeout`), set in the same Lua call. The guard (IAM M2.2) will refuse a session whose idle key has expired and refresh it on use; until then it isn't checked. Logout and a password change delete it with the session.
-- **Lookups:** the auth middleware does one pipelined `GET` + `PTTL` and never touches PostgreSQL.
+- **Idle key:** each session also gets `session:idle:<sha256(token)>` with a 30-minute TTL (`session.IdleTimeout`), set in the same Lua call. The guard refuses a session whose idle key has expired (`401 invalid_token`) and pushes it back to 30 minutes on use, at most once a minute. Logout and a password change delete it with the session.
+- **Lookups:** the guard runs one Lua script (session, TTL, idle key, access code) and never touches PostgreSQL.
 - **TTL:** a key without a positive TTL is rejected, so a session can't outlive its window.
-- **Redis down:** the middleware returns `503`, not `401`.
+- **Redis down:** the guard returns `503`, not `401`.
 
 The key uses the token's hash rather than the raw token, so a Redis dump or `MONITOR` session doesn't expose usable credentials.
 

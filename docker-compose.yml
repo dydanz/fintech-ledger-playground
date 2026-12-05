@@ -137,7 +137,8 @@ services:
     restart: unless-stopped
 
   # Web console (spec/2026-11-10 Web Console Design): the React app and its
-  # /console/api. Bound to the host only; the ops screens have no login (MVP).
+  # /console/api. Bound to the host only; /ops and /me need a session with
+  # their access codes (IAM).
   ledger-console:
     build:
       context: .
@@ -163,7 +164,14 @@ services:
       # The Host headers the console answers (blocks DNS rebinding); match
       # the published port.
       CONSOLE_ALLOWED_HOSTS: ${CONSOLE_ALLOWED_HOSTS:-localhost:8090,127.0.0.1:8090}
+      # iam-api's sessions and access sets: the guard checks /ops and /me
+      # against them (IAM TRD §6.2).
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_dev_password}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8090:8090"
     labels:

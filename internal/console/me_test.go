@@ -10,21 +10,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 
 	"fintech-ledger-playground/internal/console"
 	"fintech-ledger-playground/internal/logger"
+	"fintech-ledger-playground/internal/session"
+	"fintech-ledger-playground/internal/token"
 )
 
 const (
 	onboardingTok = "dev-onboarding-token"
 	paymentsTok   = "dev-payments-token"
-	userTok       = "user-session-token"
+	userTok       = "user-session-token-000000000000000000000000" // well formed: the guard refuses others before Redis
 	acctA         = "01a1c4f9-0000-7000-8000-00000000000a"
 	userA         = "01a1c4f9-0000-7000-8000-0000000000aa"
 )
 
 type meEnv struct {
+	mr     *miniredis.Miniredis // the guard's Redis
 	h      http.Handler
 	logs   *bytes.Buffer
 	auth   *fakeAuth
@@ -48,17 +52,19 @@ func newMeEnv(t *testing.T, demo bool) *meEnv {
 	t.Cleanup(authSrv.Close)
 	t.Cleanup(ledgerSrv.Close)
 	logs := &bytes.Buffer{}
+	g, mr := testGuard(t)
 	r, err := console.NewRouter(console.Deps{
 		Logger: logger.New(logs, slog.LevelDebug, "ledger-console"),
 		Web:    builtApp(),
 		Auth:   console.Upstream{Name: "iam-api", BaseURL: authSrv.URL, Timeout: time.Second},
 		Ledger: console.Upstream{Name: "ledger-api", BaseURL: ledgerSrv.URL, Timeout: time.Second},
 		Demo:   console.DemoConfig{Enabled: demo, OnboardingToken: onboardingTok, PaymentsToken: paymentsTok},
+		Guard:  g,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &meEnv{h: r, logs: logs, auth: auth, ledger: ledger}
+	return &meEnv{mr: mr, h: r, logs: logs, auth: auth, ledger: ledger}
 }
 
 func (e *meEnv) do(t *testing.T, method, path, key, body string) *httptest.ResponseRecorder {
@@ -134,17 +140,18 @@ func TestMyTransactionsKeepsTheQuery(t *testing.T) {
 	}
 }
 
-// Opening uses the user id from the user's own session (auth-api profile)
-// and the console's onboarding token. The user's token never reaches the
+// Opening uses the user id the guard found for the user's own session and
+// the console's onboarding token. The user's token never reaches the
 // internal route, and the key makes a second open return the same account.
+// iam-api isn't asked (it was, for the profile, before the guard).
 func TestOpenUsesTheSessionUserAndTheOnboardingToken(t *testing.T) {
 	e := newMeEnv(t, true)
 	w := e.do(t, "POST", "/console/api/me/open", "", "")
 	if w.Code != 201 {
 		t.Fatalf("open: %d %s", w.Code, w.Body)
 	}
-	if p := e.auth.find("GET", "/api/v1/users/profile"); len(p) != 1 || p[0].header.Get("Authorization") != "Bearer "+userTok {
-		t.Fatalf("profile lookup = %+v", p)
+	if n := e.auth.count(); n != 0 {
+		t.Fatalf("iam-api called %d times to open an account, want 0", n)
 	}
 	open := e.ledger.find("POST", "/internal/v1/accounts")
 	if len(open) != 1 {
@@ -256,9 +263,16 @@ func TestDemoWithAnEndedSession(t *testing.T) {
 	if w := e.do(t, "POST", "/console/api/me/credit", "k-1", `{"amount":5}`); w.Code != 401 {
 		t.Fatalf("credit with an ended session: %d %s", w.Code, w.Body)
 	}
-	e.auth.resp["GET /api/v1/users/profile"] = canned{status: 401, body: `{"error":{"code":"invalid_or_expired","message":"token expired"}}`}
-	if w := e.do(t, "POST", "/console/api/me/open", "", ""); w.Code != 401 {
-		t.Fatalf("open with an ended session: %d %s", w.Code, w.Body)
+	// Ended in Redis (logout, expiry): the guard refuses before any call.
+	e.mr.Del(session.KeyPrefix + token.Hash(userTok))
+	before := e.ledger.count()
+	for _, path := range []string{"/console/api/me/open", "/console/api/me/credit"} {
+		if w := e.do(t, "POST", path, "k-2", `{"amount":5}`); w.Code != 401 {
+			t.Fatalf("%s with an ended session: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if n := e.ledger.count() - before; n != 0 {
+		t.Fatalf("ledger-api called %d times after the session ended", n)
 	}
 	if len(e.ledger.find("POST", "/internal/v1/accounts")) != 0 || len(e.ledger.find("POST", "/internal/v1/accounts/"+acctA+"/credits")) != 0 {
 		t.Fatal("a write was attempted with an ended session")
@@ -280,10 +294,12 @@ func TestDemoWhenLedgerAPIIsDown(t *testing.T) {
 	authSrv := httptest.NewServer(e.auth)
 	defer authSrv.Close()
 	logs := &bytes.Buffer{}
+	g, _ := testGuard(t)
 	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
 		Auth:   console.Upstream{Name: "iam-api", BaseURL: authSrv.URL},
 		Ledger: console.Upstream{Name: "ledger-api", BaseURL: closed.URL},
-		Demo:   console.DemoConfig{Enabled: true, OnboardingToken: onboardingTok, PaymentsToken: paymentsTok}})
+		Demo:   console.DemoConfig{Enabled: true, OnboardingToken: onboardingTok, PaymentsToken: paymentsTok},
+		Guard:  g})
 	if err != nil {
 		t.Fatal(err)
 	}

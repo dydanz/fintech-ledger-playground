@@ -191,7 +191,7 @@ A paged list of accounts showing short id, status (ACTIVE or FROZEN), balance pe
 ### 6.3 What the console can't show (and says so nowhere)
 
 - **Retries per transaction:** a refused attempt never creates a transaction, and replays don't log the transaction id. So retries appear only as totals: "1,097 attempts refused with 'try again', and each retry counts" (*changed in #55:* it used to say "requests", which overstated payments; the chaos harness's `report.txt` counts requests) and "N retries answered from the record, not applied again". *Possible later:* log `transaction_id` on replays.
-- **A database outage while it lasts** (*found in #55, open as #67*): the ops role check and the ledger data both read Postgres, so the ops screens answer 503 until it's back. The "Database unavailable" banner then shows "in progress" for about 20 s, until the 15 s buckets catch up, and then resolved, with the counts.
+- **A database outage while it lasts** (*found in #55, open as #67*): the ledger data reads Postgres (the access check reads Redis since IAM M2.3), so the ops screens answer 503 until it's back. The "Database unavailable" banner then shows "in progress" for about 20 s, until the 15 s buckets catch up, and then resolved, with the counts.
 - **"0 lost / 0 duplicated" end to end:** that needs the client's own record, which only the chaos harness has. The console shows the server-side guarantees instead: 0 stuck, 0 timed out, and a clean reconciler.
 
 ### 6.4 Incidents and self-healing events (from Loki)
@@ -274,7 +274,7 @@ Each action sends a fresh `Idempotency-Key` per click. Demo actions are on when 
 | Ops | `/ops/transactions?…` and `/ops/transactions/:id`: the detail, with the timeline already merged |
 | Ops | `/ops/accounts…` |
 
-`/ops/*` responses are cached for 2 s, so many open tabs don't multiply the load on ledger-api and Loki. Every `/ops/*` request needs the ops role (§7.5), checked before the cache.
+`/ops/*` responses are cached for 2 s, so many open tabs don't multiply the load on ledger-api and Loki. Every `/ops/*` request needs its access code (§7.5), checked before the cache.
 
 **Logging:** access log; `dependency.call` for failed ledger-api and Loki calls (reasons `timeout`, `refused`, `unknown`); `app.lifecycle`. When Loki is down, the screens still render from ledger-api data, and an "activity signals unavailable" note replaces the log-backed parts.
 
@@ -285,12 +285,13 @@ The ops screens show every customer's balances and transactions, so they need an
 - **Role:** auth-api's `users` gains `role` (`user` by default, or `ops`; migration 007), returned on `GET /api/v1/users/profile`.
 - **Granting:** only with `auth-api grant-role --email <email> --role ops|user --by <operator>` (`make grant-role EMAIL=… [ROLE=…] [BY=…]`; `BY` defaults to `$USER`). No API route changes a role, so nobody can grant one to themselves.
 - **Record of grants:** each change is written to `user_role_changes` (append-only, guarded by a trigger) in the same statement as the change: `user_id`, `role`, `previous_role`, `changed_by`, `changed_at`. It also logs `user.role_change` (C1) with `user_id`, `role` and `previous_role`, never the email or `changed_by`. The table is the record that counts: `grant-role` runs in a one-off container that exits before Alloy can discover it, so the log line may never reach Loki.
-- **Checking:** `ledger-console` reads the caller's profile from auth-api, with the caller's own token, on every `/console/api/ops/*` request and before the 2 s cache. So an ended session or a revoked role takes effect at once.
-  - no token, or an ended session: `401 unauthorized`;
-  - a user without the ops role: `403 forbidden`;
-  - auth-api unreachable: `503 upstream_unavailable` (with a `dependency.call`, operation `ops_access`).
-  - Without auth-api configured, the ops routes aren't served at all.
-- **Accountability:** a granted request is in the access log with the user's `user_id`. Each refusal is one `console.access` event (`missing_token`, `invalid_token`, `not_ops`; a failed check is `auth_error`).
+- ~~**Checking:** `ledger-console` reads the caller's profile from auth-api on every `/console/api/ops/*` request and checks `role = 'ops'`.~~ *Changed in IAM M2.3* (spec/2026-12-05 TRD - IAM §6.2): each of the console's own routes, `/console/api/ops/*` and `/console/api/me/open|credit|debit`, names an access code and is checked by the guard (`internal/iam/guard`) in one Redis call, before the 2 s cache, with no call to iam-api. The ops codes (`console.ops.*`) come with the `ops-viewer` role of the `operations` group. A removed membership or an ended session takes effect on the next request.
+  - no token: `401 unauthorized`; an ended, expired or 30-minute-idle session: `401 invalid_token`;
+  - a session without the route's code: `403 forbidden`;
+  - Redis unreachable: `503 session_store_unavailable` (fails closed).
+  - The console refuses to start without Redis configured, so the routes are never served unchecked.
+- **Accountability:** a granted request is in the access log with the user's `user_id` and the `access` code. Each refusal is one `iam.authz` event (see the logging catalog).
+- **Granting, until IAM M2.4:** `users.role` (above) still drives the SPA's ops menu, but the API checks the `operations` membership. Migration 010 gave every existing ops user that membership. For a new ops user, both are needed until M2.4: `make grant-role` and the membership (`scripts/smoke-console.sh` shows the SQL). M2.4 drops `users.role` and `grant-role`, and the SPA reads the groups.
 - **Host header:** the console answers only requests whose `Host` is in `CONSOLE_ALLOWED_HOSTS` (default `localhost:8090,127.0.0.1:8090`; `*` turns the check off). Others get `403 host_not_allowed` and a `console.access` event; the host they sent isn't logged. This blocks DNS rebinding. `/healthz` and `/readyz` are exempt, for the container healthcheck.
 - **SPA:** the ops screens are wrapped in `RequireAuth` and `RequireOps`. A signed-out visitor goes to log in; a user without the role sees "Ops access needed" and no ops data is fetched. The ops links show in the nav only for ops users.
 

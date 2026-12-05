@@ -21,7 +21,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"fintech-ledger-playground/internal/api"
+	"fintech-ledger-playground/internal/iam/access"
 	"fintech-ledger-playground/internal/iam/audit"
+	"fintech-ledger-playground/internal/iam/guard"
+	"fintech-ledger-playground/internal/iam/guard/guardtest"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
@@ -263,11 +266,13 @@ func (f *fakeRecorder) actions() []string {
 	return out
 }
 
-// fakeAccess stands in for access.Cache.BuildAtLogin: it records each call
-// and whether the user's session already existed at that moment.
+// fakeAccess stands in for access.LoginBuilder.BuildAtLogin: it records each
+// call and whether the user's session already existed at that moment, and
+// stores a customer's access set, as a registered user's would be.
 type fakeAccess struct {
 	mu    sync.Mutex
 	mr    *miniredis.Miniredis
+	rdb   *redis.Client
 	calls []accessCall
 	err   error
 }
@@ -282,7 +287,10 @@ func (f *fakeAccess) BuildAtLogin(_ context.Context, userID string, ttl time.Dur
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, accessCall{userID: userID, ttl: ttl, sessionExisted: f.mr.Exists(session.UserIndexPrefix + userID)})
-	return f.err
+	if f.err != nil {
+		return f.err
+	}
+	return access.New(f.rdb).Replace(context.Background(), userID, guardtest.Codes("customer"), ttl)
 }
 
 // --- harness ---
@@ -296,6 +304,7 @@ type harness struct {
 	audit   *fakeRecorder
 	access  *fakeAccess
 	logs    *bytes.Buffer
+	rdb     *redis.Client // the harness's miniredis, as the guard reads it
 }
 
 func newHarness(t *testing.T) *harness { return newHarnessWith(t, nil) }
@@ -336,7 +345,7 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 	if wrapLockout != nil {
 		lockout = wrapLockout(lockout)
 	}
-	acc := &fakeAccess{mr: mr}
+	acc := &fakeAccess{mr: mr, rdb: rdb}
 	authSvc, err := service.NewAuthService(users, history, authSessions, lockout, rec, acc, bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -344,11 +353,11 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 
 	logs := &bytes.Buffer{}
 	deps := api.Deps{
-		Logger:   logger.New(logs, slog.LevelDebug, "iam-api"),
-		Auth:     authSvc,
-		Users:    service.NewUserService(users),
-		Sessions: sessions,
-		Ready:    func(context.Context) error { return nil },
+		Logger: logger.New(logs, slog.LevelDebug, "iam-api"),
+		Auth:   authSvc,
+		Users:  service.NewUserService(users),
+		Guard:  guard.New(rdb),
+		Ready:  func(context.Context) error { return nil },
 	}
 	if adjust != nil {
 		adjust(&deps)
@@ -357,7 +366,7 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, access: acc, logs: logs}
+	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, access: acc, logs: logs, rdb: rdb}
 }
 
 func (h *harness) do(method, path, bearer string, body any) *httptest.ResponseRecorder {
@@ -464,10 +473,17 @@ func TestTokenExpiresAfterSixHours(t *testing.T) {
 	h := newHarness(t)
 	tok := h.registerAndLogin("bob@example.com", "password123")
 
-	// The idle key isn't checked until the guard (M2.2).
-	h.mr.FastForward(6*time.Hour - time.Minute)
+	// A request every 25 min keeps the idle key alive; the session still
+	// ends 6 h after login (absolute, TRD §5.2).
+	for elapsed := time.Duration(0); elapsed < 6*time.Hour-25*time.Minute; elapsed += 25 * time.Minute {
+		h.mr.FastForward(25 * time.Minute)
+		if w := h.do("GET", "/api/v1/users/profile", tok, nil); w.Code != http.StatusOK {
+			t.Fatalf("before expiry, %v after login: %d", elapsed+25*time.Minute, w.Code)
+		}
+	}
+	h.mr.FastForward(6*time.Hour - 14*25*time.Minute - time.Minute) // 1 min before expiry
 	if w := h.do("GET", "/api/v1/users/profile", tok, nil); w.Code != http.StatusOK {
-		t.Fatalf("before expiry: %d", w.Code)
+		t.Fatalf("1 min before expiry: %d", w.Code)
 	}
 	h.mr.FastForward(2 * time.Minute)
 	if w := h.do("GET", "/api/v1/users/profile", tok, nil); w.Code != http.StatusUnauthorized {

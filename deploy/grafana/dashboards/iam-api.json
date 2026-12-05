@@ -303,7 +303,7 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Logouts and token checks by outcome and reason (auth.logout, auth.token)",
+      "title": "Logouts by outcome and reason (auth.logout)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -327,11 +327,11 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (event, outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=~\"auth.logout|auth.token\" [5m]))",
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"auth.logout\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ],
-      "description": "auth.token: a refused or failed bearer token in the Auth middleware (an accepted one is only in the access log)."
+      "description": "auth.logout: a failure means the session wasn't deleted. Token and access refusals are iam.authz (panel 14), from the guard."
     },
     {
       "id": 11,

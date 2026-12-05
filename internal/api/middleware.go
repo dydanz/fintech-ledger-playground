@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -16,8 +15,6 @@ import (
 
 	"fintech-ledger-playground/internal/api/reqctx"
 	"fintech-ledger-playground/internal/logger"
-	"fintech-ledger-playground/internal/session"
-	"fintech-ledger-playground/internal/token"
 )
 
 const (
@@ -109,7 +106,7 @@ func AccessLog() gin.HandlerFunc {
 			slog.Int("response_bytes", max(c.Writer.Size(), 0)),
 			slog.String("user_agent", c.Request.UserAgent()),
 		}
-		// user_id isn't added here: Auth and SetUserID put it on the request's
+		// user_id isn't added here: the guard puts it on the request's
 		// logger, which this line is written through (#111: it was twice).
 		// access is the code the guard allowed the request with.
 		if code := reqctx.Access(c); code != "" {
@@ -151,62 +148,6 @@ func BodyLimit(n int64) gin.HandlerFunc {
 		if c.Request.Body != nil {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, n)
 		}
-		c.Next()
-	}
-}
-
-// SessionLookup is the read side of the session store used by Auth.
-type SessionLookup interface {
-	Get(ctx context.Context, tokenHash string) (session.Session, error)
-}
-
-// SetUserID records the authenticated user for the rest of the request: the
-// access log and every later log line carry user_id. For services that
-// authenticate a user some other way (ledger-console asks auth-api).
-func SetUserID(c *gin.Context, userID string) { reqctx.SetUserID(c, userID) }
-
-// Auth validates "Authorization: Bearer <token>" against Redis and injects
-// the authenticated user ID into the Gin context. PostgreSQL is never hit.
-// Every refusal or failure is one auth.token event; an accepted token is
-// only in the access log. Neither the token nor its hash is logged.
-func Auth(store SessionLookup) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		ctx := c.Request.Context()
-		log := logger.FromContext(ctx)
-		denied := func(reason string) {
-			log.WarnContext(ctx, "token rejected", "event", "auth.token", "outcome", "denied", "reason", reason)
-		}
-		raw, ok := bearerToken(c.GetHeader("Authorization"))
-		if !ok || !token.WellFormed(raw) {
-			if ok {
-				denied("malformed_token")
-			} else {
-				denied("missing_token")
-			}
-			c.Header("WWW-Authenticate", `Bearer realm="auth-api"`)
-			abortError(c, http.StatusUnauthorized, "unauthorized", "missing or malformed bearer token")
-			return
-		}
-
-		hash := token.Hash(raw)
-		sess, err := store.Get(ctx, hash)
-		switch {
-		case errors.Is(err, session.ErrNotFound):
-			denied("invalid_or_expired")
-			c.Header("WWW-Authenticate", `Bearer realm="auth-api", error="invalid_token"`)
-			abortError(c, http.StatusUnauthorized, "invalid_token", "token is invalid or expired")
-			return
-		case err != nil:
-			log.ErrorContext(ctx, "token check failed", "event", "auth.token", "outcome", "failure",
-				"reason", "session_store_error", "error", err)
-			_ = c.Error(err)
-			abortError(c, http.StatusServiceUnavailable, "session_store_unavailable", "authentication temporarily unavailable")
-			return
-		}
-
-		c.Set(ctxUserID, sess.UserID)
-		c.Set(ctxTokenHash, hash)
-		c.Request = c.Request.WithContext(logger.WithContext(ctx, logger.FromContext(ctx).With("user_id", sess.UserID)))
 		c.Next()
 	}
 }

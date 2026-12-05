@@ -18,11 +18,11 @@ import (
 
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
+	"fintech-ledger-playground/internal/iam/guard"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/outbox"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
-	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/testutil/pgtest"
 	"fintech-ledger-playground/internal/token"
 )
@@ -54,7 +54,7 @@ func newOpsHarness(t *testing.T) *opsHarness {
 	t.Cleanup(func() { rdb.Close() })
 	clients := append(testClients(), config.ClientCredential{ID: "fraud-engine", TokenHash: token.Hash(freezeOnlyToken), Operations: []string{"freeze"}})
 	r, err := api.NewLedgerRouter(api.LedgerDeps{Logger: logger.New(&discard{}, slog.LevelDebug, "ledger-api"), Ledger: svc,
-		Ops: service.NewOpsReader(repo), Clients: api.NewClients(clients), Sessions: session.NewRedisStore(rdb),
+		Ops: service.NewOpsReader(repo), Clients: api.NewClients(clients), Guard: guard.New(rdb),
 		Ready: func(context.Context) error { return nil }})
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 
 	"fintech-ledger-playground/internal/console"
@@ -34,7 +35,7 @@ const (
 )
 
 // opsTok is an ops user's session (userTok, from me_test.go, a plain user's).
-const opsTok = "ops-session-token"
+const opsTok = "ops-session-token-0000000000000000000000000"
 
 // fakeProfiles is auth-api's profile route: opsTok is an ops user, userTok a
 // plain user, anything else an ended session. down answers like a stopped
@@ -217,6 +218,7 @@ func fakeLokiServer(t *testing.T, up *atomic.Bool) *httptest.Server {
 }
 
 type opsEnv struct {
+	mr     *miniredis.Miniredis // the guard's Redis
 	h      http.Handler
 	auth   *fakeProfiles
 	ledger *fakeLedger
@@ -247,14 +249,16 @@ func newOpsEnvWith(t *testing.T, edit func(*console.OpsConfig)) *opsEnv {
 	if edit != nil {
 		edit(&opsCfg)
 	}
+	g, mr := testGuard(t)
 	r, err := console.NewRouter(console.Deps{Logger: logger.New(logs, slog.LevelDebug, "ledger-console"), Web: builtApp(),
 		Auth:   console.Upstream{Name: "iam-api", BaseURL: authSrv.URL},
 		Ledger: console.Upstream{Name: "ledger-api", BaseURL: ledSrv.URL},
-		Ops:    opsCfg})
+		Ops:    opsCfg,
+		Guard:  g})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &opsEnv{h: r, auth: profiles, ledger: led, lokiUp: up, now: &now, logs: logs}
+	return &opsEnv{mr: mr, h: r, auth: profiles, ledger: led, lokiUp: up, now: &now, logs: logs}
 }
 
 // get reads an ops route as an ops user.

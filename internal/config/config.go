@@ -547,6 +547,9 @@ type ConsoleConfig struct {
 	PaymentsToken   string // CONSOLE_PAYMENTS_TOKEN: demo credits and debits; never logged
 	ReadToken       string // CONSOLE_READ_TOKEN: ledger-api's read operation, for the ops screens; never logged
 	ProxyToken      string // CONSOLE_PROXY_TOKEN: shared with auth-api, vouches for the client address it sends; never logged
+	RedisAddr       string // REDIS_ADDR: iam-api's sessions and access sets, read by the guard
+	RedisPassword   string // REDIS_PASSWORD; never logged
+	RedisDB         int    // REDIS_DB
 	LokiURL         string // CONSOLE_LOKI_URL: the activity signals; "" leaves them out
 	GrafanaURL      string // CONSOLE_GRAFANA_URL: Grafana as the browser reaches it, for Explore links; "" leaves them out
 	// AllowedHosts (CONSOLE_ALLOWED_HOSTS) are the Host headers the console
@@ -569,6 +572,8 @@ func LoadConsole() (ConsoleConfig, error) {
 		PaymentsToken:   os.Getenv("CONSOLE_PAYMENTS_TOKEN"),
 		ReadToken:       os.Getenv("CONSOLE_READ_TOKEN"),
 		ProxyToken:      os.Getenv("CONSOLE_PROXY_TOKEN"),
+		RedisAddr:       getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisPassword:   os.Getenv("REDIS_PASSWORD"),
 		LokiURL:         os.Getenv("CONSOLE_LOKI_URL"),
 		GrafanaURL:      strings.TrimRight(os.Getenv("CONSOLE_GRAFANA_URL"), "/"),
 		AllowedHosts:    splitList(getEnv("CONSOLE_ALLOWED_HOSTS", "localhost:8090,127.0.0.1:8090")),
@@ -583,6 +588,11 @@ func LoadConsole() (ConsoleConfig, error) {
 		if cfg.ShutdownTimeout, err = time.ParseDuration(v); err != nil {
 			errs = append(errs, fmt.Errorf("SHUTDOWN_TIMEOUT: %w", err))
 		}
+	}
+	if db, err := getInt("REDIS_DB", 0); err != nil {
+		errs = append(errs, err)
+	} else {
+		cfg.RedisDB = db
 	}
 	if len(cfg.AllowedHosts) == 1 && cfg.AllowedHosts[0] == "*" {
 		cfg.AllowedHosts = nil
