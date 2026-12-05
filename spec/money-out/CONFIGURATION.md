@@ -83,6 +83,8 @@ An operator can force one open or closed: `money-out-middleware breaker` (RUNBOO
 | `PAYOUT_RESULTS_GROUP` | `payout-adapter-results` | | Consumer group on `money-out.results.v1`. |
 | `PAYOUT_RESUME_INTERVAL` | `1s` | | How often debits and voids left unsettled (ledger-api unreachable or pending) are retried. |
 | `PAYOUT_RETRY_BASE` / `PAYOUT_RETRY_MAX` | `1s` / `30s` | | Their backoff. Max must be at least base. |
+| `PAYOUT_IN_FLIGHT_MAX_AGE` | `2h` | | Money in flight (a payout in `DEBITING`, `REQUESTED` or `RELEASING`) longer than this makes `payout.in_flight` an error and fires alert `money-out-in-flight`. Keep it above MOM's `MOM_INQUIRY_FOR`, so a transfer is parked for ops before it alerts. |
+| `PAYOUT_IN_FLIGHT_CHECK` | `1m` | | How often job `payout_in_flight` checks. The alert looks back 5 minutes, so keep it under `5m`. |
 
 Also `KAFKA_BROKERS`, `LOG_LEVEL`, `SERVICE_NAME`, `TRUSTED_PROXIES`, `SHUTDOWN_TIMEOUT` and the `OUTBOX_*` settings, as for MOM.
 

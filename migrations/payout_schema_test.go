@@ -55,6 +55,15 @@ func TestPayoutMigrations(t *testing.T) {
 		t.Fatalf("a DEBITING payout: %v", err)
 	}
 
+	// 011: the money-in-flight check (S4) reads the open payouts through a partial index.
+	inFlightIdx := `SELECT count(*) FROM pg_indexes WHERE schemaname = 'payout' AND indexname = 'payouts_in_flight_idx'`
+	if n := count(inFlightIdx); n != 1 {
+		t.Fatalf("payouts_in_flight_idx = %d, want 1", n)
+	}
+	pgtest.ExecMigration(t, pool, "payout/011_payout_in_flight.down.sql")
+	if n := count(inFlightIdx); n != 0 {
+		t.Fatalf("payouts_in_flight_idx after down = %d", n)
+	}
 	pgtest.ExecMigration(t, pool, "payout/010_payout_release.down.sql")
 	pgtest.ExecMigration(t, pool, "payout/009_payout_adapter.down.sql")
 	pgtest.ExecMigration(t, pool, "payout/008_payout_clearing.down.sql")

@@ -464,5 +464,5 @@ Webhooks are accepted only for a live session in this process, matching `bank_se
 - **S1:** sign `BankStatusReported` events from BMWs too, so a compromised producer can't fake a `SUCCEEDED`.
 - **S2:** a beneficiary name check against the inquiry result (`NAME_MISMATCH`). The command has no name today.
 - **S3:** a daily limit per beneficiary or per source account, as a routing rule.
-- **S4:** an alert on money in flight older than X hours. `payout_clearing`'s balance can't show that by itself, because it includes paid-out money (§2.2); the payouts' ages can.
+- **S4:** an alert on money in flight older than X hours. `payout_clearing`'s balance can't show that by itself, because it includes paid-out money (§2.2); the payouts' ages can. **Built after M6 (#99):** job `payout_in_flight`, event `payout.in_flight`, alert `money-out-in-flight`; settings `PAYOUT_IN_FLIGHT_MAX_AGE` (2h) and `PAYOUT_IN_FLIGHT_CHECK` (1m). S1, S2, S3 and S5 were dropped (2026-12-05).
 - **S5:** mTLS between MOM and the BMWs, in addition to the signatures.

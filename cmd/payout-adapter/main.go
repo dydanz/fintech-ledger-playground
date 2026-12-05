@@ -68,7 +68,8 @@ func run(cfg config.PayoutConfig, log *slog.Logger) error {
 	go notifier.Run(ctx)
 	store := payout.NewStore(db).WithNotifier(notifier)
 	svc := payout.NewService(store, payout.NewHTTPLedger(cfg.LedgerURL, cfg.LedgerToken, cfg.LedgerTimeout), payout.Config{
-		RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, FirstRetry: cfg.LedgerTimeout + cfg.RetryBase})
+		RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, FirstRetry: cfg.LedgerTimeout + cfg.RetryBase,
+		InFlightMaxAge: cfg.InFlightMaxAge})
 
 	producer, err := kafka.NewProducer(cfg.KafkaBrokers, contract.TopicCommands)
 	if err != nil {
@@ -105,7 +106,7 @@ func run(cfg config.PayoutConfig, log *slog.Logger) error {
 	}()
 	go func() {
 		defer wg.Done()
-		worker.NewRunner(db, payout.Jobs(relay.Run, relay.Purge, svc.Resume, svc.ResumeReleases, cfg.OutboxPoll, cfg.ResumeInterval)...).Run(ctx)
+		worker.NewRunner(db, payout.Jobs(relay.Run, relay.Purge, svc.Resume, svc.ResumeReleases, svc.CheckInFlight, cfg.OutboxPoll, cfg.ResumeInterval, cfg.InFlightCheck)...).Run(ctx)
 	}()
 
 	gin.SetMode(gin.ReleaseMode)

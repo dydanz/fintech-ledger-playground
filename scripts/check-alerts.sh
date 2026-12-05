@@ -13,7 +13,7 @@ LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
 DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/auth-api.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
-  money-out-late-event money-out-core-mismatch money-out-recon-mismatch app-panic)
+  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight app-panic)
 
 fail() { echo "FAIL $*"; exit 1; }
 
@@ -110,14 +110,17 @@ worker.append(line(level="error", service="ledger-worker", message="archive step
                    outcome="failure", reason="verify_failed", step="verify", table="journal_entries", month="2019-03"))
 fraud = [line(level="error", service="fraud-engine", message="fraud freeze still failing, retrying", event="fraud.decision",
               outcome="failure", reason="freeze_call_failed", rule="topup_velocity")]
-# Money-out, shaped like the code's own lines (service/dispatch.go, payout/results.go, service/recon.go).
+# Money-out, shaped like the code's own lines (service/dispatch.go, payout/results.go, payout/service.go, service/recon.go).
 mom = [line(level="error", service="money-out-middleware", message="bank reports money moving on an attempt MOM had given up on",
             event="transfer.late_event", outcome="failure", reason="possible_double_payment", transfer_id="00000000-0000-0000-0000-000000000001",
             bank_middleware="bank-middleware-a", status="SUCCEEDED", parked=True),
        line(level="error", service="money-out-middleware", message="reconciliation exception", event="transfer.recon",
             outcome="failure", reason="bank_status_mismatch", check=1, transfer_id="00000000-0000-0000-0000-000000000002")]
 payout = [line(level="error", service="payout-adapter", message="payout void refused by the core, retrying",
-               event="payout.result_applied", outcome="failure", reason="void_refused", transfer_id="00000000-0000-0000-0000-000000000003")]
+               event="payout.result_applied", outcome="failure", reason="void_refused", transfer_id="00000000-0000-0000-0000-000000000003"),
+          line(level="error", service="payout-adapter", message="money in flight too long", event="payout.in_flight",
+               outcome="failure", reason="too_old", currency="IDR", open=3, open_amount=6000000, oldest_age_s=18000, max_age="2h0m0s",
+               count=2, amount=5000000, transfer_id="00000000-0000-0000-0000-000000000004")]
 # Shaped like api.Recovery's line (any Gin service; auth-api here).
 panic = [line(level="error", service="auth-api", message="panic recovered", event="app.panic", outcome="failure",
               panic="synthetic", stack="synthetic")]

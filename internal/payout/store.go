@@ -314,4 +314,39 @@ func (s *Store) ListReleasingDue(ctx context.Context, limit int) ([]Payout, erro
 }
 
 // Ping checks the database, for /readyz.
+// InFlight is one currency's money in flight (Store.InFlight).
+type InFlight struct {
+	Currency         string
+	Open             int64     // payouts in DEBITING, REQUESTED or RELEASING
+	OpenAmount       int64     // their amounts, in minor units
+	Oldest           time.Time // the oldest one's created_at
+	OldestTransferID string
+	Old              int64 // those created more than olderThan ago
+	OldAmount        int64
+}
+
+// InFlight sums the payouts whose money isn't final, per currency, and
+// those among them older than olderThan. Currencies with none are left out.
+func (s *Store) InFlight(ctx context.Context, olderThan time.Duration) ([]InFlight, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT currency, count(*), sum(amount), min(created_at),
+		       (array_agg(transfer_id::text ORDER BY created_at, transfer_id))[1],
+		       count(*) FILTER (WHERE created_at < now() - make_interval(secs => $1)),
+		       coalesce(sum(amount) FILTER (WHERE created_at < now() - make_interval(secs => $1)), 0)
+		FROM payout.payouts WHERE stage IN ('DEBITING', 'REQUESTED', 'RELEASING')
+		GROUP BY currency ORDER BY currency`, olderThan.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("payouts in flight: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (InFlight, error) {
+		var f InFlight
+		err := r.Scan(&f.Currency, &f.Open, &f.OpenAmount, &f.Oldest, &f.OldestTransferID, &f.Old, &f.OldAmount)
+		return f, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("payouts in flight: %w", err)
+	}
+	return out, nil
+}
+
 func (s *Store) Ping(ctx context.Context) error { return s.db.Ping(ctx) }
