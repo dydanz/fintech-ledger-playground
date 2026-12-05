@@ -110,11 +110,20 @@ func TestValidateActor(t *testing.T) {
 		"bad ip":            {ActorKind: audit.ActorSystem, ActorIP: "not-an-ip", Action: "x.y", TargetType: "t", TargetID: "1"},
 		"reason over 500":   {ActorKind: audit.ActorSystem, Action: "x.y", TargetType: "t", TargetID: "1", Reason: strings.Repeat("r", 501)},
 		"malformed user id": {ActorKind: audit.ActorUser, ActorUserID: ptr("nope"), Action: "x.y", TargetType: "t", TargetID: "1"},
+		"anonymous with id": {ActorKind: audit.ActorAnonymous, ActorUserID: &uid, Action: "x.y", TargetType: "t", TargetID: "1"},
 	}
 	for name, e := range cases {
 		if err := e.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A failed login has no authenticated actor (migration 011).
+func TestValidateAnonymous(t *testing.T) {
+	e := audit.Event{ActorKind: audit.ActorAnonymous, Action: "auth.login_failed", TargetType: "user", TargetID: "1"}
+	if err := e.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 

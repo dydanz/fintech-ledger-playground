@@ -187,13 +187,12 @@ func TestLoginEvents(t *testing.T) {
 // row is revoked (audit.revoke success), or, if that fails too, the trail
 // shows a session that never existed (partial).
 func TestLoginSessionStoreDownEvents(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessSessions(t, nil, failCreate)
 	if c := h.register(evEmail, evPw); c != http.StatusCreated {
 		t.Fatal(c)
 	}
 
 	h.logs.Reset()
-	h.mr.SetError("boom")
 	if c := h.loginCode(evEmail, evPw); c != http.StatusInternalServerError {
 		t.Fatalf("login = %d", c)
 	}

@@ -44,6 +44,8 @@ const (
 	ActorUser   ActorKind = "user"
 	ActorSystem ActorKind = "system"
 	ActorCLI    ActorKind = "cli"
+	// ActorAnonymous is a caller not yet authenticated: a failed login.
+	ActorAnonymous ActorKind = "anonymous"
 )
 
 // forbidden keys may not appear anywhere in Before or After (observability
@@ -102,7 +104,7 @@ func (e Event) Validate() error {
 		if _, err := uuid.Parse(*e.ActorUserID); err != nil {
 			return fmt.Errorf("audit: actor_user_id: %w", err)
 		}
-	case ActorSystem, ActorCLI:
+	case ActorSystem, ActorCLI, ActorAnonymous:
 		if e.ActorUserID != nil {
 			return fmt.Errorf("audit: a %s actor has no actor_user_id", e.ActorKind)
 		}

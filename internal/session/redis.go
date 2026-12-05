@@ -19,6 +19,14 @@ const KeyPrefix = "session:auth:"
 // sessions that expired earlier are stale and skipped.
 const UserIndexPrefix = "session:user:"
 
+// IdlePrefix namespaces the idle keys: session:idle:<sha256(token)> lives
+// IdleTimeout from the session's last use (TRD §5.2). The guard (M2.2)
+// refuses a session whose idle key has expired and refreshes it otherwise.
+const IdlePrefix = "session:idle:"
+
+// IdleTimeout is how long a session may go unused.
+const IdleTimeout = 30 * time.Minute
+
 var ErrNotFound = errors.New("session not found")
 
 type Session struct {
@@ -39,9 +47,9 @@ func key(tokenHash string) string { return KeyPrefix + tokenHash }
 // Create stores an active session that expires after ttl. It refuses to
 // overwrite an existing key.
 //
-// The session is also added to its user's index. If that fails, the session
-// is deleted again: a session missing from the index would survive
-// RevokeAll, for example after a password change.
+// The session is also added to its user's index, and gets its idle key. If
+// that fails, the session is deleted again: a session missing from the index
+// would survive RevokeAll, for example after a password change.
 func (s *RedisStore) Create(ctx context.Context, tokenHash, userID string, ttl time.Duration) error {
 	ok, err := s.rdb.SetNX(ctx, key(tokenHash), userID, ttl).Result()
 	if err != nil {
@@ -50,8 +58,10 @@ func (s *RedisStore) Create(ctx context.Context, tokenHash, userID string, ttl t
 	if !ok {
 		return errors.New("redis setnx: session key already exists")
 	}
-	if err := indexScript.Run(ctx, s.rdb, []string{UserIndexPrefix + userID}, tokenHash, ttl.Milliseconds()).Err(); err != nil {
-		if _, derr := s.rdb.Del(context.WithoutCancel(ctx), key(tokenHash)).Result(); derr != nil {
+	idle := min(ttl, IdleTimeout)
+	if err := indexScript.Run(ctx, s.rdb, []string{UserIndexPrefix + userID, IdlePrefix + tokenHash},
+		tokenHash, ttl.Milliseconds(), idle.Milliseconds()).Err(); err != nil {
+		if _, derr := s.rdb.Del(context.WithoutCancel(ctx), key(tokenHash), IdlePrefix+tokenHash).Result(); derr != nil {
 			err = errors.Join(err, fmt.Errorf("undo session: %w", derr))
 		}
 		return fmt.Errorf("redis index session: %w", err)
@@ -86,20 +96,22 @@ func (s *RedisStore) Get(ctx context.Context, tokenHash string) (Session, error)
 	return Session{UserID: get.Val(), ExpiresAt: time.Now().Add(ttl)}, nil
 }
 
-// Delete removes the session and its entry in the user's index. It reports
+// Delete removes the session, its idle key and its entry in the user's
+// index. It reports
 // whether a session was removed.
 func (s *RedisStore) Delete(ctx context.Context, tokenHash string) (bool, error) {
-	n, err := deleteScript.Run(ctx, s.rdb, []string{key(tokenHash)}, UserIndexPrefix, tokenHash).Int64()
+	n, err := deleteScript.Run(ctx, s.rdb, []string{key(tokenHash), IdlePrefix + tokenHash}, UserIndexPrefix, tokenHash).Int64()
 	if err != nil {
 		return false, fmt.Errorf("redis del: %w", err)
 	}
 	return n > 0, nil
 }
 
-// RevokeAll ends every session of userID and drops its index. It returns
+// RevokeAll ends every session of userID (with their idle keys) and drops
+// its index. It returns
 // how many live sessions it ended.
 func (s *RedisStore) RevokeAll(ctx context.Context, userID string) (int, error) {
-	n, err := revokeAllScript.Run(ctx, s.rdb, []string{UserIndexPrefix + userID}, KeyPrefix).Int()
+	n, err := revokeAllScript.Run(ctx, s.rdb, []string{UserIndexPrefix + userID}, KeyPrefix, IdlePrefix).Int()
 	if err != nil {
 		return 0, fmt.Errorf("redis revoke all: %w", err)
 	}
@@ -110,27 +122,32 @@ func (s *RedisStore) RevokeAll(ctx context.Context, userID string) (int, error) 
 // arguments aren't declared in KEYS, so they assume a single Redis node, as
 // the rest of this store does.
 var (
-	// KEYS[1] index; ARGV[1] token hash, ARGV[2] session TTL in ms. The
-	// index lives at least as long as its newest session.
+	// KEYS[1] index, KEYS[2] idle key; ARGV[1] token hash, ARGV[2] session
+	// TTL in ms, ARGV[3] idle TTL in ms. The index lives at least as long as
+	// its newest session.
 	indexScript = redis.NewScript(`
+redis.call('SET', KEYS[2], '1', 'PX', ARGV[3])
 redis.call('SADD', KEYS[1], ARGV[1])
 if redis.call('PTTL', KEYS[1]) < tonumber(ARGV[2]) then
   redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 return 1`)
 
-	// KEYS[1] session key; ARGV[1] index prefix, ARGV[2] token hash.
+	// KEYS[1] session key, KEYS[2] idle key; ARGV[1] index prefix, ARGV[2]
+	// token hash.
 	deleteScript = redis.NewScript(`
 local uid = redis.call('GET', KEYS[1])
 local n = redis.call('DEL', KEYS[1])
+redis.call('DEL', KEYS[2])
 if uid then redis.call('SREM', ARGV[1] .. uid, ARGV[2]) end
 return n`)
 
-	// KEYS[1] index; ARGV[1] session key prefix.
+	// KEYS[1] index; ARGV[1] session key prefix, ARGV[2] idle key prefix.
 	revokeAllScript = redis.NewScript(`
 local n = 0
 for _, h in ipairs(redis.call('SMEMBERS', KEYS[1])) do
   n = n + redis.call('DEL', ARGV[1] .. h)
+  redis.call('DEL', ARGV[2] .. h)
 end
 redis.call('DEL', KEYS[1])
 return n`)

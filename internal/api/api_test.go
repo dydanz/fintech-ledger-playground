@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"fintech-ledger-playground/internal/api"
+	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
@@ -53,7 +54,8 @@ func (f *fakeUsers) Create(_ context.Context, email, hash string) (repository.Us
 	}
 	f.seq++
 	now := time.Now()
-	u := &repository.User{ID: fmt.Sprintf("user-%d", f.seq), Email: email, PasswordHash: hash, Role: "user", CreatedAt: now, UpdatedAt: now}
+	u := &repository.User{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq), Email: email, PasswordHash: hash, Role: "user",
+		Status: "active", CreatedAt: now, UpdatedAt: now}
 	f.byID[u.ID] = u
 	return *u, nil
 }
@@ -172,6 +174,95 @@ func (f *fakeHistory) RevokeAllForUser(_ context.Context, userID string) (int64,
 	return n, nil
 }
 
+// fakeRecorder stands in for iam/store's transactions (service.Recorder):
+// the change goes to the fakes above and its audit event is kept, if both
+// succeed. Every event must pass audit.Event.Validate, as the real writer
+// requires.
+type fakeRecorder struct {
+	t          *testing.T
+	mu         sync.Mutex
+	users      *fakeUsers
+	history    *fakeHistory
+	events     []audit.Event
+	groups     map[string][]string // user id -> groups joined at registration
+	failAppend error               // every write fails with it when set
+}
+
+func (f *fakeRecorder) add(e audit.Event) error {
+	if err := e.Validate(); err != nil {
+		f.t.Errorf("invalid audit event %+v: %v", e, err)
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, e)
+	return nil
+}
+
+func (f *fakeRecorder) Register(ctx context.Context, email, hash string, e audit.Event) (repository.User, error) {
+	if f.failAppend != nil {
+		return repository.User{}, f.failAppend
+	}
+	u, err := f.users.Create(ctx, email, hash)
+	if err != nil {
+		return u, err
+	}
+	e.ActorKind, e.ActorUserID, e.TargetID = audit.ActorUser, &u.ID, u.ID
+	f.mu.Lock()
+	f.groups[u.ID] = []string{"customers"}
+	f.mu.Unlock()
+	return u, f.add(e)
+}
+
+func (f *fakeRecorder) Login(ctx context.Context, rec repository.TokenRecord, e audit.Event) error {
+	if f.failAppend != nil {
+		return f.failAppend
+	}
+	if err := f.history.Insert(ctx, rec); err != nil {
+		return err
+	}
+	return f.add(e)
+}
+
+func (f *fakeRecorder) Logout(ctx context.Context, tokenHash string, e audit.Event) (bool, error) {
+	if f.failAppend != nil {
+		return false, f.failAppend
+	}
+	ok, err := f.history.Revoke(ctx, tokenHash)
+	if err != nil {
+		return false, err
+	}
+	return ok, f.add(e)
+}
+
+func (f *fakeRecorder) SetPassword(ctx context.Context, userID, hash string, e audit.Event) error {
+	if f.failAppend != nil {
+		return f.failAppend
+	}
+	if err := f.users.UpdatePasswordHash(ctx, userID, hash); err != nil {
+		return err
+	}
+	return f.add(e)
+}
+
+func (f *fakeRecorder) Append(_ context.Context, e audit.Event) error {
+	if f.failAppend != nil {
+		return f.failAppend
+	}
+	return f.add(e)
+}
+
+// actions lists the recorded audit actions in order.
+func (f *fakeRecorder) actions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, e := range f.events {
+		out = append(out, e.Action)
+	}
+	return out
+}
+
 // --- harness ---
 
 type harness struct {
@@ -180,6 +271,7 @@ type harness struct {
 	mr      *miniredis.Miniredis
 	users   *fakeUsers
 	history *fakeHistory
+	audit   *fakeRecorder
 	logs    *bytes.Buffer
 }
 
@@ -195,6 +287,13 @@ func newHarnessWith(t *testing.T, adjust func(*api.Deps)) *harness {
 // writes to (the Auth middleware still reads the real one).
 func newHarnessSessions(t *testing.T, adjust func(*api.Deps), wrap func(service.SessionStore) service.SessionStore) *harness {
 	t.Helper()
+	return newHarnessFull(t, adjust, wrap, nil)
+}
+
+// newHarnessFull also lets a test wrap the lockout counter.
+func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.SessionStore) service.SessionStore,
+	wrapLockout func(service.Lockout) service.Lockout) *harness {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 
 	mr := miniredis.RunT(t)
@@ -209,7 +308,12 @@ func newHarnessSessions(t *testing.T, adjust func(*api.Deps), wrap func(service.
 	if wrap != nil {
 		authSessions = wrap(sessions)
 	}
-	authSvc, err := service.NewAuthService(users, history, authSessions, bcrypt.MinCost)
+	rec := &fakeRecorder{t: t, users: users, history: history, groups: map[string][]string{}}
+	var lockout service.Lockout = session.NewLockout(rdb)
+	if wrapLockout != nil {
+		lockout = wrapLockout(lockout)
+	}
+	authSvc, err := service.NewAuthService(users, history, authSessions, lockout, rec, bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +333,7 @@ func newHarnessSessions(t *testing.T, adjust func(*api.Deps), wrap func(service.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, srv: r, mr: mr, users: users, history: history, logs: logs}
+	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, logs: logs}
 }
 
 func (h *harness) do(method, path, bearer string, body any) *httptest.ResponseRecorder {
@@ -267,7 +371,7 @@ func (h *harness) registerAndLogin(email, pw string) string {
 	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
 		h.t.Fatal(err)
 	}
-	if res.ExpiresIn != 3600 || res.TokenType != "Bearer" || !token.WellFormed(res.AccessToken) {
+	if res.ExpiresIn != 21600 || res.TokenType != "Bearer" || !token.WellFormed(res.AccessToken) {
 		h.t.Fatalf("unexpected login response: %+v", res)
 	}
 	return res.AccessToken
@@ -279,13 +383,13 @@ func TestFullFlow(t *testing.T) {
 	h := newHarness(t)
 	tok := h.registerAndLogin("Alice@Example.com", "correct horse battery")
 
-	// Redis holds the session under the hashed key with a 1h TTL.
+	// Redis holds the session under the hashed key with a 6h TTL.
 	key := session.KeyPrefix + token.Hash(tok)
 	if !h.mr.Exists(key) {
 		t.Fatalf("expected redis key %s", key)
 	}
-	if ttl := h.mr.TTL(key); ttl != time.Hour {
-		t.Fatalf("ttl = %v, want 1h", ttl)
+	if ttl := h.mr.TTL(key); ttl != 6*time.Hour {
+		t.Fatalf("ttl = %v, want 6h", ttl)
 	}
 	if h.mr.Exists(session.KeyPrefix + tok) {
 		t.Fatal("raw token must not be used as a redis key")
@@ -332,11 +436,12 @@ func TestFullFlow(t *testing.T) {
 	}
 }
 
-func TestTokenExpiresAfterOneHour(t *testing.T) {
+func TestTokenExpiresAfterSixHours(t *testing.T) {
 	h := newHarness(t)
 	tok := h.registerAndLogin("bob@example.com", "password123")
 
-	h.mr.FastForward(59 * time.Minute)
+	// The idle key isn't checked until the guard (M2.2).
+	h.mr.FastForward(6*time.Hour - time.Minute)
 	if w := h.do("GET", "/api/v1/users/profile", tok, nil); w.Code != http.StatusOK {
 		t.Fatalf("before expiry: %d", w.Code)
 	}
@@ -400,11 +505,10 @@ func TestRedisDownReturns503(t *testing.T) {
 }
 
 func TestLoginFailedRedisRevokesAuditRow(t *testing.T) {
-	h := newHarness(t)
+	h := newHarnessSessions(t, nil, failCreate)
 	if w := h.do("POST", "/api/v1/auth/register", "", map[string]string{"email": "erin@example.com", "password": "password123"}); w.Code != http.StatusCreated {
 		t.Fatal(w.Body)
 	}
-	h.mr.SetError("boom")
 	w := h.do("POST", "/api/v1/auth/login", "", map[string]string{"email": "erin@example.com", "password": "password123"})
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("code = %d", w.Code)

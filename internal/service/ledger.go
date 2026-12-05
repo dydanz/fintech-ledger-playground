@@ -964,17 +964,23 @@ func (s *LedgerService) remember(ctx context.Context, k repository.IdempotencyKe
 	s.cacheOK(ctx, "idempotency_set")
 }
 
-// cacheUnavailable logs the failure that opened the breaker; the cache is
-// skipped for retryIn.
-func cacheUnavailable(ctx context.Context, operation string, err error, retryIn time.Duration) {
-	reason := "unknown"
+// callReason maps a failed dependency call to dependency.call's fixed
+// reasons: timeout, refused or unknown.
+func callReason(err error) string {
 	var netErr net.Error
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
-		reason = "timeout"
+		return "timeout"
 	case errors.Is(err, syscall.ECONNREFUSED):
-		reason = "refused"
+		return "refused"
 	}
+	return "unknown"
+}
+
+// cacheUnavailable logs the failure that opened the breaker; the cache is
+// skipped for retryIn.
+func cacheUnavailable(ctx context.Context, operation string, err error, retryIn time.Duration) {
+	reason := callReason(err)
 	logger.FromContext(ctx).WarnContext(ctx, "idempotency cache unavailable, using postgres", "event", "dependency.call",
 		"outcome", "failure", "reason", reason, "dependency", "redis", "operation", operation, "error", err,
 		"retry_in", retryIn.String())

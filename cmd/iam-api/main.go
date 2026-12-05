@@ -190,7 +190,8 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
-	if err := syncCatalog(ctx, log, store.New(db, audit.NewWriter())); err != nil {
+	iamStore := store.New(db, audit.NewWriter())
+	if err := syncCatalog(ctx, log, iamStore); err != nil {
 		return err
 	}
 
@@ -202,7 +203,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	users := repository.NewUserRepo(db)
 	sessions := session.NewRedisStore(rdb)
-	authSvc, err := service.NewAuthService(users, repository.NewTokenHistoryRepo(db), sessions, cfg.BcryptCost)
+	authSvc, err := service.NewAuthService(users, repository.NewTokenHistoryRepo(db), sessions, session.NewLockout(rdb), iamStore, cfg.BcryptCost)
 	if err != nil {
 		return err
 	}

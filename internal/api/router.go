@@ -35,7 +35,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	h := &Handlers{auth: d.Auth, users: d.Users}
 	requireAuth := Auth(d.Sessions)
 
-	v1 := r.Group("/api/v1")
+	v1 := r.Group("/api/v1", auditMeta)
 	{
 		auth := v1.Group("/auth")
 		auth.POST("/register", h.Register)
@@ -85,4 +85,13 @@ func newEngine(log *slog.Logger, trustedProxies []string, ready func(ctx context
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
 	return r, nil
+}
+
+// auditMeta puts the caller's address, user agent and request id on the
+// request context, for the audit rows AuthService writes. It runs after
+// ConsoleClientIP, so the address is the console's client when it relays.
+func auditMeta(c *gin.Context) {
+	c.Request = c.Request.WithContext(service.WithRequestMeta(c.Request.Context(), service.RequestMeta{
+		ClientIP: ClientIP(c), UserAgent: c.Request.UserAgent(), RequestID: c.GetString(ctxRequestID)}))
+	c.Next()
 }
