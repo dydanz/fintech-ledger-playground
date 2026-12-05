@@ -206,7 +206,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Role changes by outcome and reason (user.role_change)",
+      "title": "Super admin bootstrap by outcome and reason (iam.bootstrap)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -230,7 +230,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"user.role_change\" [5m]))",
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"iam.bootstrap\" [5m]))",
           "legendFormat": "{{outcome}} {{reason}}"
         }
       ]

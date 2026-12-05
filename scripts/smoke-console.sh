@@ -3,7 +3,7 @@
 # (make up): register -> login -> open account -> top up -> balance ->
 # refusals -> four top-ups freeze the account (the real fraud rule) ->
 # a spend on a frozen account is refused -> the ops screens (D§9): refused
-# without the ops role; with it, the top-up is on the Monitor, labelled
+# without the operations group; with it, the top-up is on the Monitor, labelled
 # normal, and the freezing top-up's timeline shows the fraud decision.
 # Everything goes through ledger-console, the way the browser does. The ops
 # access comes from the operations group: until the membership API (IAM

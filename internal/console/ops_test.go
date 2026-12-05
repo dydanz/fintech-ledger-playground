@@ -56,9 +56,9 @@ func (f *fakeProfiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Header.Get("Authorization") {
 	case "Bearer " + opsTok:
-		_, _ = w.Write([]byte(`{"id":"u-ops","email":"ops@example.com","role":"ops"}`))
+		_, _ = w.Write([]byte(`{"id":"u-ops","email":"ops@example.com","groups":["customers","operations"]}`))
 	case "Bearer " + userTok:
-		_, _ = w.Write([]byte(`{"id":"u-user","email":"user@example.com","role":"user"}`))
+		_, _ = w.Write([]byte(`{"id":"u-user","email":"user@example.com","groups":["customers"]}`))
 	default:
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"invalid or expired token"}}`))

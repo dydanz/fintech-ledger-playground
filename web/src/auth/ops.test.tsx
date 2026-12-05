@@ -13,7 +13,8 @@ const monitorBody = {
 
 const navLinks = () => within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((a) => a.textContent);
 
-// The ops screens need a logged-in user with the ops role (D§7.5).
+// The ops screens need a logged-in member of operations, or a super admin
+// (D§7.5, IAM M2.4).
 describe('ops access', () => {
   it.each(['/', '/transactions', '/transactions/t-1', '/accounts', '/accounts/a-1'])('sends a signed-out visitor from %s to log in', (path) => {
     const calls = mockFetch({});
@@ -38,6 +39,24 @@ describe('ops access', () => {
     expect(await screen.findByRole('region', { name: 'Totals' })).toBeInTheDocument();
     const monitor = calls.find((c) => c.path === '/ops/monitor');
     expect(monitor?.headers.Authorization).toBe('Bearer tok-ops');
+  });
+
+  it('shows a super admin the ops screens and links', async () => {
+    signInAs('super');
+    const calls = mockFetch({ 'GET /ops/monitor': { status: 200, body: monitorBody } });
+    renderApp('/');
+    expect(await screen.findByRole('region', { name: 'Totals' })).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/ops/monitor')?.headers.Authorization).toBe('Bearer tok-super');
+    expect(navLinks()).toEqual(['Monitor', 'Transactions', 'Accounts', 'My account']);
+  });
+
+  it('tells a plain user how ops access is granted now', async () => {
+    signInAs('user');
+    mockFetch({});
+    renderApp('/accounts');
+    await screen.findByRole('heading', { level: 1, name: 'Ops access needed' });
+    expect(screen.getByText('An administrator adds you to the operations group.')).toBeInTheDocument();
+    expect(screen.queryByText(/grant-role/)).not.toBeInTheDocument();
   });
 
   it('shows the ops links only to ops users', async () => {

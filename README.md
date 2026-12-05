@@ -41,14 +41,14 @@ make smoke-console        # the console's API end to end
 Then open the console:
 
 1. Register at http://localhost:8090/register (any email; nothing is sent).
-2. For the **Monitor**, **Transactions** and **Accounts** screens the user needs ops access: until IAM M2.4, `make grant-role EMAIL=you@example.com` plus the `operations` membership, as in the [Operations Guide §6.1](<spec/2026-11-10 Operations Guide.md#61-first-use>). Then sign in again.
+2. For the **Monitor**, **Transactions** and **Accounts** screens, make yourself the super admin: `make superadmin EMAIL=you@example.com` (the first one only; it registers the email if it's new, with a password typed at the prompt). Then sign in again. Other ops users: [Operations Guide §6.1](<spec/2026-11-10 Operations Guide.md#61-first-use>).
 3. **My account** opens a demo account and moves money. More than 3 top-ups in 5 minutes and the fraud engine freezes it.
 
 | Service | URL |
 | :--- | :--- |
 | iam-api | http://localhost:8080 |
 | ledger-api | http://localhost:8081 (127.0.0.1 only) |
-| Web console | http://localhost:8090 (127.0.0.1 only): Monitor, Transactions, Accounts (ops role), My account. See the [Operations Guide §6](<spec/2026-11-10 Operations Guide.md#6-web-console>) |
+| Web console | http://localhost:8090 (127.0.0.1 only): Monitor, Transactions, Accounts (`operations` group or super admin), My account. See the [Operations Guide §6](<spec/2026-11-10 Operations Guide.md#6-web-console>) |
 | Grafana | http://localhost:3000 (admin / admin): dashboards **iam-api overview** and **ledger overview** |
 
 ## Watch the system recover
@@ -58,7 +58,7 @@ On a throwaway stack (stop the default one first with `make down`: they use the 
 ```bash
 export COMPOSE_PROJECT_NAME=chaos
 make load-up                           # fraud thresholds out of the way
-make grant-role EMAIL=you@example.com  # after registering at http://localhost:8090/register
+make superadmin EMAIL=you@example.com  # the password is typed at the prompt
 make chaos FAULT=postgres              # or kafka, redis, worker
 ```
 
@@ -87,7 +87,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | `make psql` · `make kafka-topics` | Postgres shell · describe the Kafka topic |
 | `make vet test` | Unit tests |
 | `make test-web` | Web console typecheck and tests (in a Node container) |
-| `make grant-role EMAIL=you@example.com` | Show the console's ops menu to a registered user (`ROLE=user` takes it back). Until IAM M2.4 the ops data also needs the `operations` membership (Operations Guide §6.1) |
+| `make superadmin EMAIL=you@example.com` | The first super admin, who passes every route (`BY=`, `REASON=` optional): registers the email if new, with a password typed at the prompt, never a flag. Refused once a super admin exists |
 | `make demo-story EMAIL=you@example.com` | Walk one registered user through a top-up, purchases, a refund and a chargeback, explaining each step and checking the books (writes real transactions; local stack only) |
 | `make test-integration` | Integration tests (start `postgres kafka kafka-init archive-store` first) |
 | `make smoke-fraud` · `make check-alerts` | Fraud end to end · Grafana alert rules |

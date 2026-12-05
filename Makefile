@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version grant-role rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
+.PHONY: up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -21,8 +21,9 @@ migrate: ## apply pending migrations (`up` does this too)
 rebuild-projections: ## recompute projections from events + journal (TRD §7.6)
 	docker compose run --rm --no-deps ledger-worker rebuild-projections $(ARGS)
 
-grant-role: ## give a user a role: make grant-role EMAIL=you@example.com [ROLE=ops|user] [BY=name]. ops opens the console's ops screens; BY (default $$USER) is kept in user_role_changes
-	docker compose run --rm --no-deps iam-api grant-role --email '$(EMAIL)' --role '$(or $(ROLE),ops)' --by '$(or $(BY),$(USER))'
+superadmin: ## the first super admin (every route): make superadmin EMAIL=you@example.com [BY=name] [REASON=why]. Registers the email if new, with a password typed at the prompt; BY defaults to $$USER
+	@test -n '$(EMAIL)' || { echo 'usage: make superadmin EMAIL=you@example.com [BY=name] [REASON=why]'; exit 2; }
+	docker compose run --rm -it iam-api bootstrap-superadmin --email '$(EMAIL)' --by '$(or $(BY),$(USER))' --reason '$(or $(REASON),first super admin for testing by hand)'
 
 up-money-out: ## the stack plus money-out (profile money-out: MOM's database, topics and service, the bank middlewares and simulators, and payout-adapter)
 	docker compose --profile money-out up -d --build
@@ -82,7 +83,13 @@ TEST_S3_ACCESS_KEY ?= archive-dev
 TEST_S3_SECRET_KEY ?= archive_dev_secret
 TEST_DATABASE_URL ?= postgres://auth:auth_dev_password@localhost:5432/auth?sslmode=disable
 TEST_REDIS_ADDR ?= 127.0.0.1:6379
-TEST_REDIS_PASSWORD ?= redis_dev_password
+# Redis ACL users (docker-compose.yml): the tests log in as iam, and the ACL
+# test also as guard, ledger and fraud.
+TEST_REDIS_USERNAME ?= iam
+TEST_REDIS_PASSWORD ?= iam_dev_password
+TEST_REDIS_GUARD_PASSWORD ?= guard_dev_password
+TEST_REDIS_LEDGER_PASSWORD ?= ledger_dev_password
+TEST_REDIS_FRAUD_PASSWORD ?= fraud_dev_password
 # Web console: typecheck and unit tests in a Node container (no Node on the host needed).
 WEB_NODE ?= node:22-alpine
 test-web: ## web console: npm ci, tsc --noEmit and Vitest in $(WEB_NODE)
@@ -96,7 +103,7 @@ lint-openapi: ## lint spec/money-out/openapi/ with $(REDOCLY)
 		lint bank-middleware.yaml money-out-middleware.yaml payout-adapter.yaml
 
 test-integration:
-	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_KAFKA_BROKERS='$(TEST_KAFKA_BROKERS)' TEST_S3_ENDPOINT='$(TEST_S3_ENDPOINT)' TEST_S3_ACCESS_KEY='$(TEST_S3_ACCESS_KEY)' TEST_S3_SECRET_KEY='$(TEST_S3_SECRET_KEY)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' TEST_REDIS_PASSWORD='$(TEST_REDIS_PASSWORD)' go test -race -count=1 -tags integration ./...
+	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_KAFKA_BROKERS='$(TEST_KAFKA_BROKERS)' TEST_S3_ENDPOINT='$(TEST_S3_ENDPOINT)' TEST_S3_ACCESS_KEY='$(TEST_S3_ACCESS_KEY)' TEST_S3_SECRET_KEY='$(TEST_S3_SECRET_KEY)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' TEST_REDIS_USERNAME='$(TEST_REDIS_USERNAME)' TEST_REDIS_PASSWORD='$(TEST_REDIS_PASSWORD)' TEST_REDIS_GUARD_PASSWORD='$(TEST_REDIS_GUARD_PASSWORD)' TEST_REDIS_LEDGER_PASSWORD='$(TEST_REDIS_LEDGER_PASSWORD)' TEST_REDIS_FRAUD_PASSWORD='$(TEST_REDIS_FRAUD_PASSWORD)' go test -race -count=1 -tags integration ./...
 
 vet:
 	go vet ./...

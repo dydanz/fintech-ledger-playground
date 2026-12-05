@@ -108,31 +108,7 @@ func WalkRoutes(t *testing.T, r *gin.Engine, service, prefix string, rdb redis.U
 }
 
 func check(t *testing.T, r *gin.Engine, rt gin.RouteInfo, e catalog.Entry, rdb redis.UniversalClient) {
-	segs := strings.Split(rt.Path, "/")
-	for i, s := range segs {
-		if strings.HasPrefix(s, ":") || strings.HasPrefix(s, "*") {
-			segs[i] = pathParam
-		}
-	}
-	path := strings.Join(segs, "/")
-	do := func(tok string) int {
-		var body *strings.Reader
-		if rt.Method == http.MethodPost || rt.Method == http.MethodPut || rt.Method == http.MethodPatch {
-			body = strings.NewReader("{}")
-		} else {
-			body = strings.NewReader("")
-		}
-		req := httptest.NewRequest(rt.Method, path, body)
-		req.Header.Set("Content-Type", "application/json")
-		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
-		}
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		return w.Code
-	}
-	refused := func(s int) bool { return s == http.StatusUnauthorized || s == http.StatusForbidden }
-
+	do := func(tok string) int { return request(r, rt, tok) }
 	switch e.Kind {
 	case catalog.Proxied:
 		return
@@ -156,5 +132,61 @@ func check(t *testing.T, r *gin.Engine, rt gin.RouteInfo, e catalog.Entry, rdb r
 		}
 	default:
 		t.Errorf("entry %s has kind %s, which no route may have", e.Code, e.Kind)
+	}
+}
+
+func refused(s int) bool { return s == http.StatusUnauthorized || s == http.StatusForbidden }
+
+// request sends rt's method to its path, every :param filled, with tok as
+// the bearer token ("" for none), and returns the status.
+func request(r *gin.Engine, rt gin.RouteInfo, tok string) int {
+	segs := strings.Split(rt.Path, "/")
+	for i, s := range segs {
+		if strings.HasPrefix(s, ":") || strings.HasPrefix(s, "*") {
+			segs[i] = pathParam
+		}
+	}
+	body := ""
+	if rt.Method == http.MethodPost || rt.Method == http.MethodPut || rt.Method == http.MethodPatch {
+		body = "{}"
+	}
+	req := httptest.NewRequest(rt.Method, strings.Join(segs, "/"), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w.Code
+}
+
+// PassesEveryRoute logs userID in with codes and checks that no API route
+// of r under prefix answers 401 or 403 (plan M2.4: the super admin passes
+// the guard everywhere). Routes without a catalog entry are WalkRoutes'
+// business; here they're skipped.
+func PassesEveryRoute(t *testing.T, r *gin.Engine, service, prefix string, rdb redis.UniversalClient, userID string, codes []string) {
+	t.Helper()
+	entries := map[string]catalog.Entry{}
+	for _, e := range catalog.ForService(service) {
+		if e.Kind == catalog.API && strings.HasPrefix(e.Path, prefix) {
+			entries[e.Method+" "+e.Path] = e
+		}
+	}
+	checked := 0
+	for _, rt := range r.Routes() {
+		e, ok := entries[rt.Method+" "+rt.Path]
+		if !ok {
+			continue
+		}
+		checked++
+		// A session per route: logout ends the one it's sent with.
+		tok := Token(t)
+		Login(t, rdb, tok, userID, codes...)
+		if s := request(r, rt, tok); refused(s) {
+			t.Errorf("%s %s (%s): %d for the super admin, want neither 401 nor 403", rt.Method, rt.Path, e.Code, s)
+		}
+	}
+	if checked == 0 || checked != len(entries) {
+		t.Fatalf("checked %d of the %d API routes of %s under %s", checked, len(entries), service, prefix)
 	}
 }

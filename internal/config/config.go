@@ -23,6 +23,7 @@ type Config struct {
 	HTTPAddr       string
 	DatabaseURL    string
 	RedisAddr      string
+	RedisUsername  string // REDIS_USERNAME: this service's Redis ACL user (docker-compose.yml)
 	RedisPassword  string
 	RedisDB        int
 	BcryptCost     int
@@ -42,6 +43,7 @@ func Load() (Config, error) {
 		HTTPAddr:        getEnv("HTTP_ADDR", ":8080"),
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		RedisAddr:       getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisUsername:   os.Getenv("REDIS_USERNAME"),
 		RedisPassword:   os.Getenv("REDIS_PASSWORD"),
 		TrustedProxies:  splitList(os.Getenv("TRUSTED_PROXIES")),
 		ConsoleToken:    os.Getenv("CONSOLE_PROXY_TOKEN"),
@@ -120,6 +122,7 @@ type LedgerConfig struct {
 	HTTPAddr         string
 	DatabaseURL      string
 	RedisAddr        string // iam-api's session store, for the user routes
+	RedisUsername    string // REDIS_USERNAME: this service's Redis ACL user (docker-compose.yml)
 	RedisPassword    string
 	RedisDB          int
 	LogLevel         slog.Level
@@ -143,6 +146,7 @@ func LoadLedger() (LedgerConfig, error) {
 		HTTPAddr:         getEnv("LEDGER_HTTP_ADDR", ":8081"),
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		RedisAddr:        getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisUsername:    os.Getenv("REDIS_USERNAME"),
 		RedisPassword:    os.Getenv("REDIS_PASSWORD"),
 		TrustedProxies:   splitList(os.Getenv("TRUSTED_PROXIES")),
 		OverdraftClients: splitList(os.Getenv("LEDGER_OVERDRAFT_CLIENTS")),
@@ -301,6 +305,7 @@ type FraudConfig struct {
 	EventsTopic     string
 	Group           string
 	RedisAddr       string
+	RedisUsername   string // REDIS_USERNAME: this service's Redis ACL user (docker-compose.yml)
 	RedisPassword   string
 	RedisDB         int
 	LedgerAPIURL    string
@@ -328,6 +333,7 @@ func LoadFraud() (FraudConfig, error) {
 		EventsTopic:   getEnv("KAFKA_TOPIC_EVENTS", "ledger.events.v1"),
 		Group:         getEnv("FRAUD_CONSUMER_GROUP", "fraud-engine"),
 		RedisAddr:     getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisUsername: os.Getenv("REDIS_USERNAME"),
 		RedisPassword: os.Getenv("REDIS_PASSWORD"),
 		LedgerAPIURL:  getEnv("LEDGER_API_URL", "http://localhost:8081"),
 		ClientToken:   os.Getenv("FRAUD_CLIENT_TOKEN"),
@@ -548,6 +554,7 @@ type ConsoleConfig struct {
 	ReadToken       string // CONSOLE_READ_TOKEN: ledger-api's read operation, for the ops screens; never logged
 	ProxyToken      string // CONSOLE_PROXY_TOKEN: shared with auth-api, vouches for the client address it sends; never logged
 	RedisAddr       string // REDIS_ADDR: iam-api's sessions and access sets, read by the guard
+	RedisUsername   string // REDIS_USERNAME: this service's Redis ACL user (docker-compose.yml)
 	RedisPassword   string // REDIS_PASSWORD; never logged
 	RedisDB         int    // REDIS_DB
 	LokiURL         string // CONSOLE_LOKI_URL: the activity signals; "" leaves them out
@@ -573,6 +580,7 @@ func LoadConsole() (ConsoleConfig, error) {
 		ReadToken:       os.Getenv("CONSOLE_READ_TOKEN"),
 		ProxyToken:      os.Getenv("CONSOLE_PROXY_TOKEN"),
 		RedisAddr:       getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisUsername:   os.Getenv("REDIS_USERNAME"),
 		RedisPassword:   os.Getenv("REDIS_PASSWORD"),
 		LokiURL:         os.Getenv("CONSOLE_LOKI_URL"),
 		GrafanaURL:      strings.TrimRight(os.Getenv("CONSOLE_GRAFANA_URL"), "/"),

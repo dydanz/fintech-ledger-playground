@@ -48,56 +48,46 @@ func TestSetPasswordHashTx(t *testing.T) {
 	}
 }
 
-// A new user is a plain user; SetRole changes the role by email (any case)
-// and returns the previous one. The database refuses any other role.
-func TestUserRole(t *testing.T) {
+// GetByID and UpdateProfile return the codes of the user's unexpired
+// memberships, sorted: the profile's groups (IAM M2.4, replacing
+// users.role). user_role_changes stays, frozen and append-only.
+func TestUserGroups(t *testing.T) {
 	pool := pgtest.New(t)
 	ctx := context.Background()
 	users := repository.NewUserRepo(pool)
-	u, err := users.Create(ctx, "Role@Example.com", "h")
+	u, err := users.Create(ctx, "groups@example.com", "h")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Role != "user" {
-		t.Fatalf("new user role = %q, want user", u.Role)
+	got, err := users.GetByID(ctx, u.ID)
+	if err != nil || got.Groups == nil || len(got.Groups) != 0 {
+		t.Fatalf("groups of a user without memberships = %#v, %v; want an empty list", got.Groups, err)
 	}
-	prev, got, err := users.SetRole(ctx, "role@example.com", "ops", "alice-admin")
-	if err != nil || prev != "user" || got.Role != "ops" || got.ID != u.ID || !got.UpdatedAt.After(u.UpdatedAt) {
-		t.Fatalf("SetRole = %q %+v %v", prev, got, err)
-	}
-	if again, err := users.GetByID(ctx, u.ID); err != nil || again.Role != "ops" {
-		t.Fatalf("GetByID after SetRole = %+v %v", again, err)
-	}
-	if _, _, err := users.SetRole(ctx, "nobody@example.com", "ops", "alice-admin"); !errors.Is(err, repository.ErrNotFound) {
-		t.Fatalf("unknown email: %v, want ErrNotFound", err)
-	}
-	// Every change is recorded in the same statement, append-only: who ran
-	// it, the role before and after.
-	if _, _, err := users.SetRole(ctx, "role@example.com", "user", "bob-admin"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := pool.Query(ctx, `SELECT role, previous_role, changed_by FROM user_role_changes WHERE user_id = $1 ORDER BY id`, u.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var history []string
-	for rows.Next() {
-		var role, prev, by string
-		if err := rows.Scan(&role, &prev, &by); err != nil {
+	join := func(group, expires string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason, expires_at)
+			SELECT $1, id, 'test', 'membership for the test', `+expires+` FROM iam.groups WHERE code = $2`, u.ID, group); err != nil {
 			t.Fatal(err)
 		}
-		history = append(history, prev+"->"+role+" by "+by)
 	}
-	if strings.Join(history, ", ") != "user->ops by alice-admin, ops->user by bob-admin" {
-		t.Fatalf("role history = %v", history)
+	join("operations", "NULL")
+	join("customers", "now() + interval '1 day'")
+	join("auditors", "now() - interval '1 second'")
+	if got, err := users.GetByID(ctx, u.ID); err != nil || strings.Join(got.Groups, ",") != "customers,operations" {
+		t.Fatalf("GetByID groups = %v, %v; want customers,operations (sorted, the expired one left out)", got.Groups, err)
+	}
+	name := "G"
+	if got, err := users.UpdateProfile(ctx, u.ID, repository.ProfileUpdate{FullName: &name}); err != nil || strings.Join(got.Groups, ",") != "customers,operations" {
+		t.Fatalf("UpdateProfile groups = %v, %v", got.Groups, err)
+	}
+	// A row as grant-role wrote them, so the row triggers have one to guard.
+	if _, err := pool.Exec(ctx, `INSERT INTO user_role_changes (user_id, role, previous_role, changed_by) VALUES ($1, 'ops', 'user', 'x')`, u.ID); err != nil {
+		t.Fatal(err)
 	}
 	for _, stmt := range []string{`UPDATE user_role_changes SET changed_by = 'mallory'`, `DELETE FROM user_role_changes`, `TRUNCATE user_role_changes`} {
 		if _, err := pool.Exec(ctx, stmt); err == nil {
 			t.Fatalf("%s: allowed on the append-only role history", stmt)
 		}
-	}
-	if _, err := pool.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, u.ID); err == nil {
-		t.Fatal("the database accepted role 'admin'")
 	}
 }
 

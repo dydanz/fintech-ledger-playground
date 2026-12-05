@@ -26,13 +26,17 @@ type userResponse struct {
 	Email     string    `json:"email"`
 	FullName  string    `json:"full_name"`
 	Bio       string    `json:"bio"`
-	Role      string    `json:"role"`
+	Groups    []string  `json:"groups"` // codes of the user's groups (IAM M2.4; replaced role)
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func toUserResponse(u repository.User) userResponse {
-	return userResponse{ID: u.ID, Email: u.Email, FullName: u.FullName, Bio: u.Bio, Role: u.Role, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
+	groups := u.Groups
+	if groups == nil {
+		groups = []string{} // [] in JSON, never null
+	}
+	return userResponse{ID: u.ID, Email: u.Email, FullName: u.FullName, Bio: u.Bio, Groups: groups, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
 }
 
 // POST /api/v1/auth/register
