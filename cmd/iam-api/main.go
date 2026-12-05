@@ -17,6 +17,7 @@ import (
 
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
+	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
@@ -43,6 +44,16 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "grant-role" {
 		if err := grantRole(cfg, log, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "grant-role:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// `iam-api verify-audit [--from N]`: recompute iam.audit_log's hash chain
+	// (spec/2026-12-05 TRD - IAM §7.3). Exit 1 on a break.
+	if len(os.Args) > 1 && os.Args[1] == "verify-audit" {
+		if err := verifyAudit(cfg, log, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "verify-audit:", err)
 			os.Exit(1)
 		}
 		return
@@ -82,6 +93,29 @@ func grantRole(cfg config.Config, log *slog.Logger, args []string) error {
 		return err
 	}
 	fmt.Printf("user %s now has role %s\n", u.ID, u.Role)
+	return nil
+}
+
+// verifyAudit checks the audit chain after --from (0: all of it) and prints
+// the last verified id. A break is an error naming the first bad row.
+func verifyAudit(cfg config.Config, log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("verify-audit", flag.ContinueOnError)
+	from := fs.Int64("from", 0, "verify the rows after this id (0: from the start)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	last, err := audit.Verify(ctx, db, *from)
+	if err != nil {
+		return fmt.Errorf("%w (rows up to id %d are intact)", err, last)
+	}
+	fmt.Printf("audit chain intact through id %d\n", last)
 	return nil
 }
 
