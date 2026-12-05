@@ -50,7 +50,7 @@ func TestLoginAlwaysRunsBcrypt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			users := oneUser{u: repository.User{ID: "00000000-0000-4000-8000-000000000001", Email: "u@example.com",
 				PasswordHash: "stored", Status: c.status}}
-			s, err := NewAuthService(users, nil, nil, stubLockout{locked: c.locked}, nopRecorder{}, 4)
+			s, err := NewAuthService(users, nil, nil, stubLockout{locked: c.locked}, nopRecorder{}, nil, 4)
 			if err != nil {
 				t.Fatal(err)
 			}

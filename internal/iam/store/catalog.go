@@ -23,11 +23,31 @@ const syncLockKey = 0x1A4D0001
 const grantedByCatalog = "catalog"
 
 type Store struct {
-	db    *pgxpool.Pool
-	audit *audit.Writer
+	db      *pgxpool.Pool
+	audit   *audit.Writer
+	refresh Refresher
 }
 
 func New(db *pgxpool.Pool, aw *audit.Writer) *Store { return &Store{db: db, audit: aw} }
+
+// Refresher rebuilds the Redis access sets of the users with sessions
+// (access.Cache), reading through tx.
+type Refresher interface {
+	Refresh(ctx context.Context, tx pgx.Tx, userIDs []string) error
+}
+
+// WithRefresher returns a copy of s whose writes keep the access sets in
+// step (TRD §6.4). Without one, nothing is refreshed.
+func (s *Store) WithRefresher(r Refresher) *Store {
+	c := *s
+	c.refresh = r
+	return &c
+}
+
+// ErrCacheStale: the change committed, but the access sets of some logged-in
+// users couldn't be refreshed. It only adds access (removals refresh inside
+// the transaction), so those users get it at their next login.
+var ErrCacheStale = errors.New("access cache not refreshed")
 
 // SyncResult lists the codes a sync changed.
 type SyncResult struct {
@@ -46,14 +66,48 @@ var errDiffOnly = errors.New("catalog diff: rolled back")
 
 // SyncCatalog makes iam.access match entries (their stored kinds), in one
 // transaction, and records any change as one catalog.synced audit row.
+//
+// With a Refresher, the logged-in holders of retired entries lose them
+// inside the transaction (if Redis fails, nothing is synced), and the
+// holders of added, revived and re-granted entries get them once it commits
+// (if Redis fails then, the sync stands and the error wraps ErrCacheStale).
 func (s *Store) SyncCatalog(ctx context.Context, entries []catalog.Entry) (SyncResult, error) {
 	var r SyncResult
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var err error
-		r, err = s.sync(ctx, tx, entries)
-		return err
+		if r, err = s.sync(ctx, tx, entries); err != nil {
+			return err
+		}
+		return s.refreshHolders(ctx, tx, r.Retired)
 	})
-	return r, err
+	if err != nil {
+		return r, err
+	}
+	gained := slices.Concat(r.Added, r.Revived, r.Regranted)
+	if err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error { return s.refreshHolders(ctx, tx, gained) }); err != nil {
+		return r, fmt.Errorf("%w: %v", ErrCacheStale, err)
+	}
+	return r, nil
+}
+
+// refreshHolders refreshes the access sets of everyone granted any of codes.
+func (s *Store) refreshHolders(ctx context.Context, tx pgx.Tx, codes []string) error {
+	if s.refresh == nil || len(codes) == 0 {
+		return nil
+	}
+	users, err := strings(ctx, tx, "holders of codes", `SELECT DISTINCT ug.user_id::text
+		FROM iam.access a
+		JOIN iam.role_access ra ON ra.access_id = a.id
+		JOIN iam.group_roles gr ON gr.role_id = ra.role_id
+		JOIN iam.user_groups ug ON ug.group_id = gr.group_id
+		WHERE a.code = ANY($1) ORDER BY 1`, codes)
+	if err != nil {
+		return err
+	}
+	if err := s.refresh.Refresh(ctx, tx, users); err != nil {
+		return fmt.Errorf("catalog: refresh access: %w", err)
+	}
+	return nil
 }
 
 // CatalogDiff reports what SyncCatalog would change, without changing it:
