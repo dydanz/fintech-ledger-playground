@@ -20,14 +20,22 @@ import (
 	"fintech-ledger-playground/internal/archive"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
+	"fintech-ledger-playground/internal/testutil/s3test"
 )
 
-// Integration tests reach the compose S3 gateway (archive-store) here.
+// Integration tests reach the compose S3 gateway (archive-store) at
+// TEST_S3_ENDPOINT, or with TEST_S3_ENDPOINT=fake an in-process stand-in
+// (s3test), started per test: it shows the archiver's logic, not a real
+// gateway's behaviour.
 func s3Env(t *testing.T) (endpoint, access, secret string) {
 	t.Helper()
 	endpoint = os.Getenv("TEST_S3_ENDPOINT")
-	if endpoint == "" {
+	switch endpoint {
+	case "":
 		t.Skip("TEST_S3_ENDPOINT not set; skipping archive test")
+	case "fake":
+		t.Log("archive store: in-process fake S3 (TEST_S3_ENDPOINT=fake)")
+		return s3test.Start(t).Endpoint(), "fake", "fake"
 	}
 	return endpoint, os.Getenv("TEST_S3_ACCESS_KEY"), os.Getenv("TEST_S3_SECRET_KEY")
 }
