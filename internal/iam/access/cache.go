@@ -68,6 +68,23 @@ func (c *Cache) Replace(ctx context.Context, userID string, codes []string, minT
 	return nil
 }
 
+// Drop deletes the sets of userIDs. Call it after ending all of a user's
+// sessions, holding their lock (Lock): with no session the set is never
+// rebuilt by Refresh, so it would keep access a later change takes away.
+func (c *Cache) Drop(ctx context.Context, userIDs []string) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	keys := make([]string, len(userIDs))
+	for i, id := range userIDs {
+		keys[i] = KeyPrefix + id
+	}
+	if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
+		return fmt.Errorf("redis drop access: %w", err)
+	}
+	return nil
+}
+
 // Active returns those of userIDs with a session (their session:user index
 // exists), in the order given.
 func (c *Cache) Active(ctx context.Context, userIDs []string) ([]string, error) {
@@ -104,13 +121,9 @@ func (c *Cache) Build(ctx context.Context, q store.Querier, userID string, minTT
 // deadlock); the locks hold until tx ends, so a concurrent login waits for
 // the change. It implements store.Refresher.
 func (c *Cache) Refresh(ctx context.Context, tx pgx.Tx, userIDs []string) error {
-	ids := slices.Clone(userIDs)
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	for _, id := range ids {
-		if err := lock(ctx, tx, id); err != nil {
-			return err
-		}
+	ids := sortedIDs(userIDs)
+	if err := c.Lock(ctx, tx, ids); err != nil {
+		return err
 	}
 	active, err := c.Active(ctx, ids)
 	if err != nil {
@@ -124,11 +137,26 @@ func (c *Cache) Refresh(ctx context.Context, tx pgx.Tx, userIDs []string) error 
 	return nil
 }
 
-func lock(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockClass, userID); err != nil {
-		return fmt.Errorf("lock access of %s: %w", userID, err)
+// Lock takes the advisory locks of userIDs in tx, in sorted order so two
+// callers can't deadlock, in one round trip. They hold until tx ends.
+// Refresh takes them too; the admin service takes them before a removal,
+// so the change and the rebuild happen under them (TRD §6.4).
+func (c *Cache) Lock(ctx context.Context, tx pgx.Tx, userIDs []string) error {
+	ids := sortedIDs(userIDs)
+	if len(ids) == 0 {
+		return nil
+	}
+	// unnest keeps the array's order, so the locks are taken sorted.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext(id)) FROM unnest($2::text[]) AS id`, lockClass, ids); err != nil {
+		return fmt.Errorf("lock access of %d users: %w", len(ids), err)
 	}
 	return nil
+}
+
+func sortedIDs(userIDs []string) []string {
+	ids := slices.Clone(userIDs)
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // TxStarter is a pool.
@@ -148,7 +176,7 @@ func NewLoginBuilder(c *Cache, db TxStarter) *LoginBuilder { return &LoginBuilde
 // least ttl (the session's).
 func (b *LoginBuilder) BuildAtLogin(ctx context.Context, userID string, ttl time.Duration) error {
 	return pgx.BeginFunc(ctx, b.db, func(tx pgx.Tx) error {
-		if err := lock(ctx, tx, userID); err != nil {
+		if err := b.c.Lock(ctx, tx, []string{userID}); err != nil {
 			return err
 		}
 		return b.c.Build(ctx, tx, userID, ttl)
