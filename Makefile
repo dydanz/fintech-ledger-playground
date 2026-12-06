@@ -60,11 +60,11 @@ load-up: ## make up for a load run: fraud thresholds out of the way (it measures
 	FRAUD_TOPUP_MAX=1000000000 FRAUD_DEBIT_MAX_COUNT=1000000000 FRAUD_DEBIT_LIMITS=IDR:1000000000000000 \
 	PG_SHARED_BUFFERS=1GB PG_MAX_WAL_SIZE=8GB PG_CHECKPOINT_TIMEOUT=15min PG_WAL_COMPRESSION=lz4 $(MAKE) up
 
+load-iam: ## IAM M3.4 load check: logins at 50/s and the guarded ledger read at 300/s, pre-IAM code (BASE_REF=b9966d0) against HEAD on throwaway stacks; needs the default ports free. Results in load-results/iam-<run>/
+	./scripts/load/iam-check.sh
+
 chaos: ## TRD §13.5 fault drill, FAULT=redis|kafka|postgres|worker. It stops and kills containers: use a throwaway COMPOSE_PROJECT_NAME started with make load-up
 	FAULT=$(FAULT) ./scripts/chaos/run.sh
-
-load-iam: ## IAM M3.4 load check: logins (LOGIN_RATE=50/s) and the guarded ledger read (READ_RATE=300/s) on the pre-IAM build (BASE_REF) and this checkout, compared. Stop the default stack first; run under caffeinate -i on a Mac
-	./scripts/load/iam-check.sh
 
 load-credits: ## k6 credits at RATE/s for DURATION; prints the max outbox lag (needs make up)
 	./scripts/load/outbox-lag.sh 60 & docker compose --profile load run --rm k6 run /scripts/ledger-credits.js; wait
