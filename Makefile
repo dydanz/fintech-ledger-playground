@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
+.PHONY: up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -62,6 +62,9 @@ load-up: ## make up for a load run: fraud thresholds out of the way (it measures
 
 chaos: ## TRD §13.5 fault drill, FAULT=redis|kafka|postgres|worker. It stops and kills containers: use a throwaway COMPOSE_PROJECT_NAME started with make load-up
 	FAULT=$(FAULT) ./scripts/chaos/run.sh
+
+load-iam: ## IAM M3.4 load check: logins (LOGIN_RATE=50/s) and the guarded ledger read (READ_RATE=300/s) on the pre-IAM build (BASE_REF) and this checkout, compared. Stop the default stack first; run under caffeinate -i on a Mac
+	./scripts/load/iam-check.sh
 
 load-credits: ## k6 credits at RATE/s for DURATION; prints the max outbox lag (needs make up)
 	./scripts/load/outbox-lag.sh 60 & docker compose --profile load run --rm k6 run /scripts/ledger-credits.js; wait
