@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the ledger observability wiring against a running stack (make up):
-#   1. Grafana loaded the provisioned alert rules (ledger and money-out);
-#   2. every query in the ledger, money-out and iam-api dashboards parses and runs on Loki;
+#   1. Grafana loaded the provisioned alert rules (ledger, money-out and iam);
+#   2. every query in the ledger, money-out, iam-api and iam dashboards parses and runs on Loki;
 #   3. every alert is quiet on a healthy stack, then goes Pending/Firing on
 #      synthetic log lines pushed to Loki.
 # Step 3 leaves those alerts firing for up to 10 minutes, so prefer a
@@ -11,9 +11,10 @@ set -euo pipefail
 GRAFANA="${GRAFANA_URL:-http://localhost:3000}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
-DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam-api.json")
+DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam-api.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
-  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight app-panic)
+  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight app-panic
+  iam-audit-chain-broken iam-login-brute-force iam-privileged-grant iam-denied-spike)
 
 fail() { echo "FAIL $*"; exit 1; }
 
@@ -124,15 +125,26 @@ payout = [line(level="error", service="payout-adapter", message="payout void ref
 # Shaped like api.Recovery's line (any Gin service; iam-api here).
 panic = [line(level="error", service="iam-api", message="panic recovered", event="app.panic", outcome="failure",
               panic="synthetic", stack="synthetic")]
+# IAM, shaped like jobs.Verifier, service.AuthService.Login, admin.Service and guard.Guard's lines.
+iam = [line(level="error", service="iam-api", message="audit chain broken", event="iam.audit_verify", outcome="failure",
+            reason="chain_broken", id=42, **{"break": "hash_mismatch"}, from_id=0, last_id=41),
+       line(level="info", service="iam-api", message="access changed", event="iam.change", outcome="success",
+            action="group.member_added", target_type="user", target_id="00000000-0000-0000-0000-000000000005",
+            actor="00000000-0000-0000-0000-000000000006", privileged=True)]
+for i in range(51):  # > 50 bad-credential logins in 5 min
+    iam.append(line(level="warn", service="iam-api", message="login failed", event="auth.login", outcome="denied",
+                    reason="bad_password" if i % 2 else "unknown_email"))
+guard = [line(level="warn", service="ledger-api", message="request refused", event="iam.authz", outcome="denied",
+              reason="not_granted", access="ledger.account.read") for _ in range(101)]  # > 100 denials in 5 min
 streams = []
-for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout), ("iam-api", panic)):
+for svc, lines in (("ledger-api", api), ("ledger-worker", worker), ("fraud-engine", fraud), ("money-out-middleware", mom), ("payout-adapter", payout), ("iam-api", panic + iam), ("ledger-api", guard)):
     for i, l in enumerate(lines):
         streams.append({"stream": {"service": svc, "level": json.loads(l)["level"], "synthetic": "true"},
                         "values": [[str(now + i), l]]})
 req = urllib.request.Request(f"{loki}/loki/api/v1/push", json.dumps({"streams": streams}).encode(),
                              {"Content-Type": "application/json"})
 urllib.request.urlopen(req, timeout=10)
-print(f"ok   pushed {len(api) + len(worker) + len(fraud) + len(mom) + len(payout) + len(panic)} synthetic lines")
+print(f"ok   pushed {len(api) + len(worker) + len(fraud) + len(mom) + len(payout) + len(panic) + len(iam) + len(guard)} synthetic lines")
 PY
 
 wait_states "inactive|normal|missing|nodata" 150 || fail "alerts did not trip within 150s: $states"

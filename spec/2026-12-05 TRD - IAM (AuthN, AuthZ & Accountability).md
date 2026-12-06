@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Status** | **Approved 2026-12-05:** all §11 recommendations accepted, except Q5 (maker-checker), **postponed**. A super admin is added for manual testing (§4.4). Amended while planning (marked *Amended*); plan: [Development Plan - IAM](<2026-12-05 Development Plan - IAM.md>). Nothing is built yet. |
 | **Date** | 2026-12-05 |
-| **Builds on** | [Auth API Reference](<2026-11-10 Auth API Reference.md>) (`A§`), [Web Console Design](<2026-11-10 Web Console Design - Ledger Trust Monitor.md>) D§7.5 (the ops role), [Ledger TRD](<2026-11-06 TRD - Immutable Ledger & Event-Sourced Balance System.md>) §6 (ledger-api's callers) |
+| **Builds on** | [Auth API Reference, now the IAM API Reference](<2026-12-05 IAM API Reference.md>) (`A§`), [Web Console Design](<2026-11-10 Web Console Design - Ledger Trust Monitor.md>) D§7.5 (the ops role), [Ledger TRD](<2026-11-06 TRD - Immutable Ledger & Event-Sourced Balance System.md>) §6 (ledger-api's callers) |
 | **Logging rules** | `.claude/rules/observability-logging.md` |
 
 ## Contents

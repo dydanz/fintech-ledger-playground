@@ -1,12 +1,12 @@
 # Operations Guide
 
-How to run, observe, migrate and test the stack locally. API details are in the [Auth API Reference](<2026-11-10 Auth API Reference.md>) and the [Ledger API Reference](<2026-11-10 Ledger API Reference.md>).
+How to run, observe, migrate and test the stack locally. API details are in the [IAM API Reference](<2026-12-05 IAM API Reference.md>) and the [Ledger API Reference](<2026-11-10 Ledger API Reference.md>).
 
 ## 1. Services
 
 `make up` builds and starts everything with `docker compose`. It then reloads Grafana's alert rules (`scripts/grafana-reload.sh`), because Grafana only reads them at startup.
 
-**Compose project name:** `fintech-ledger` (`name:` in `docker-compose.yml`), so the containers are `fintech-ledger-<service>-1` and the data volumes `fintech-ledger_pgdata`, `fintech-ledger_kafkadata` and so on. The auth service's image is `fintech-ledger:local`; the service itself is still called auth-api (its `SERVICE_NAME`, log label and dashboard). Throwaway runs override the project with `COMPOSE_PROJECT_NAME=…`.
+**Compose project name:** `fintech-ledger` (`name:` in `docker-compose.yml`), so the containers are `fintech-ledger-<service>-1` and the data volumes `fintech-ledger_pgdata`, `fintech-ledger_kafkadata` and so on. The Go services' image is `fintech-ledger:local`. The identity service is iam-api (formerly auth-api; compose service, `SERVICE_NAME` and log label `iam-api`). Throwaway runs override the project with `COMPOSE_PROJECT_NAME=…`.
 
 **Coming from the old name `auth-api`:** a renamed project starts on new, empty volumes. To keep your data, copy the old volumes once, then start as usual:
 
@@ -20,16 +20,16 @@ make up
 
 | Service | Where | What it does |
 | :--- | :--- | :--- |
-| api (auth-api) | http://localhost:8080 | Registration, login, sessions, profile |
+| iam-api | http://localhost:8080 | Registration, login, sessions, profile; who can do what (groups, roles, access) and the guard every service uses; the admin API `/api/v1/iam/*`; the hash-chained audit trail; jobs listed in §1.1 ([IAM API Reference](<2026-12-05 IAM API Reference.md>)) |
 | ledger-api | http://localhost:8081, bound to 127.0.0.1 | Ledger accounts and transactions: internal routes for trusted services, user routes for end users |
-| ledger-console | http://localhost:8090, bound to 127.0.0.1 | The web console: a React app (`web/`) served by a Go server (`cmd/ledger-console`), built by `Dockerfile.console`. Client routes get the app shell; `/console/api/*` is JSON only. `/console/api/auth/*`, `/profile` and `/password` pass through to auth-api (`CONSOLE_AUTH_API_URL`) with the user's own token; `/console/api/me/account` and `/me/transactions` pass through to ledger-api's user routes (`CONSOLE_LEDGER_API_URL`). Demo actions (`/me/open`, `/me/credit`, `/me/debit`; `CONSOLE_DEMO_ACTIONS`, on in compose) use `CONSOLE_ONBOARDING_TOKEN` and `CONSOLE_PAYMENTS_TOKEN` on the caller's own account, IDR, 1 to 1,000,000 per action, and log `console.demo_action`. The ops routes need a signed-in user with the **ops role**: grant it with `make grant-role EMAIL=<email>` (`ROLE=user` takes it back). Without it they answer `401` (not signed in) or `403` (no role), and the app shows "Ops access needed". Calls to auth-api carry the browser's address, vouched for by `CONSOLE_PROXY_TOKEN` (the same value on both services), so console logins record it in `auth_token_history`; a mismatch is logged as `auth.proxy` `denied`. The console answers only the `Host` headers in `CONSOLE_ALLOWED_HOSTS` (default `localhost:8090,127.0.0.1:8090`; change it if you publish another port, or `*` behind a proxy that checks the host). The ops routes (`/console/api/ops/monitor`, `/ops/transactions[/:id]`, `/ops/accounts[/:id]`, the last with its transactions, `?cursor=` for older ones) read ledger-api with `CONSOLE_READ_TOKEN` (the read-only `console` client) and the activity signals from Loki (`CONSOLE_LOKI_URL`); a transaction's trace id links to Grafana Explore at `CONSOLE_GRAFANA_URL` (Grafana as the browser reaches it; no link when unset); responses are cached 2 s; without Loki they answer from the ledger data with `signals.available=false`. The Monitor screen (`/`) polls `/ops/monitor` every 3 s while its tab is visible |
+| ledger-console | http://localhost:8090, bound to 127.0.0.1 | The web console: a React app (`web/`) served by a Go server (`cmd/ledger-console`), built by `Dockerfile.console`. Client routes get the app shell; `/console/api/*` is JSON only. `/console/api/auth/*`, `/profile` and `/password` pass through to iam-api (`CONSOLE_AUTH_API_URL`) with the user's own token; `/console/api/me/account` and `/me/transactions` pass through to ledger-api's user routes (`CONSOLE_LEDGER_API_URL`). Demo actions (`/me/open`, `/me/credit`, `/me/debit`; `CONSOLE_DEMO_ACTIONS`, on in compose) use `CONSOLE_ONBOARDING_TOKEN` and `CONSOLE_PAYMENTS_TOKEN` on the caller's own account, IDR, 1 to 1,000,000 per action, and log `console.demo_action`. The ops routes need a signed-in user whose groups grant the screen's access code (the `operations` group, or a super admin; §6.1). Without it they answer `401` (not signed in) or `403` (not granted), and the app shows "Ops access needed". Calls to iam-api carry the browser's address, vouched for by `CONSOLE_PROXY_TOKEN` (the same value on both services), so console logins record it in `auth_token_history`; a mismatch is logged as `auth.proxy` `denied`. The console answers only the `Host` headers in `CONSOLE_ALLOWED_HOSTS` (default `localhost:8090,127.0.0.1:8090`; change it if you publish another port, or `*` behind a proxy that checks the host). The ops routes (`/console/api/ops/monitor`, `/ops/transactions[/:id]`, `/ops/accounts[/:id]`, the last with its transactions, `?cursor=` for older ones) read ledger-api with `CONSOLE_READ_TOKEN` (the read-only `console` client) and the activity signals from Loki (`CONSOLE_LOKI_URL`); a transaction's trace id links to Grafana Explore at `CONSOLE_GRAFANA_URL` (Grafana as the browser reaches it; no link when unset); responses are cached 2 s; without Loki they answer from the ledger data with `signals.available=false`. The Monitor screen (`/`) polls `/ops/monitor` every 3 s while its tab is visible |
 | ledger-worker | no published port | Background jobs, each with one leader across replicas (a Postgres advisory lock), listed below |
 | fraud-engine | no published port | Consumes `ledger.events.v1` and freezes accounts on three rules: `topup_velocity` (more than 3 top-ups in 5 min), `debit_volume` (more than 30 debits, or over the currency limit, Rp 50 m, in 1 h) and `payout_volume` (payout-adapter's debits, judged apart from spending: more than 10, or over Rp 500 m, in 1 h; `FRAUD_PAYOUT_*`). A void takes its debit back out of the window, so a failed payout whose debit was voided doesn't count |
 | Postgres 17 | `127.0.0.1:5432` | The authority: users, audit trail, ledger schema |
 | Redis | `127.0.0.1:6379` | Sessions, idempotency cache, fraud windows |
 | Kafka | `127.0.0.1:9094` from the host (`kafka:9092` in containers) | Topic `ledger.events.v1`, 12 partitions. `make kafka-topics` describes it |
 | archive-store | `127.0.0.1:7070` | S3 API with Object Lock (Versity S3 gateway): the archiver's write-once bucket `ledger-archive` |
-| Grafana | http://localhost:3000 (admin / admin) | Dashboards **auth-api overview** and **ledger overview**; alert rules in folder **ledger** |
+| Grafana | http://localhost:3000 (admin / admin) | Dashboards **iam-api overview**, **IAM overview** and **ledger overview**; alert rules in folders **ledger** and **iam** |
 | Loki · Alloy | http://localhost:3100 · http://localhost:12345 | Log store · log shipper |
 
 **ledger-worker jobs:**
@@ -54,11 +54,41 @@ When the reconciler reports drift, `make rebuild-projections` recomputes the pro
 - reconcile failure;
 - partitions running out;
 - archiver failing;
-- recovered panic in any service (`app-panic`, ticket: one alert per service).
+- recovered panic in any service (`app-panic`, ticket: one alert per service);
+- the four IAM rules of §1.1 (folder **iam**).
 
-`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json`, `money-out.json` and `auth-api.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
+`make check-alerts` checks that the rules load, the dashboard queries run (`ledger.json`, `money-out.json`, `iam-api.json` and `iam.json`), and the alerts trip on synthetic log lines. It covers the money-out rules too; their service needn't be running.
 
-### 1.1 Money-out
+### 1.1 IAM
+
+iam-api decides who can do what on every service ([IAM API Reference](<2026-12-05 IAM API Reference.md>)): users get access through groups, groups through roles, roles through access entries, and every route checks its entry in Redis.
+
+**Commands** (each runs a one-off `iam-api` container against the stack):
+
+| Command | What it does |
+| :--- | :--- |
+| `make superadmin EMAIL=you@example.com` | The first super admin (`BY=`, `REASON=` optional). Registers the email if new, with the password typed at the prompt (never a flag, env var or file). Refused once `super-admins` has an active member: more admins come from the admin API |
+| `docker compose run --rm iam-api verify-audit [--from N]` | Recomputes `iam.audit_log`'s hash chain and prints the last intact id, or names the first bad row and exits 1 |
+| `docker compose run --rm iam-api sync-catalog --check` | Prints how `iam.access` differs from the catalog in code, and exits 1 if it does. iam-api syncs at every start; `sync-catalog` without `--check` syncs now |
+| `make smoke-iam` | The admin API end to end on a running stack: a group with a role, a member who gains and loses access, the audit rows |
+
+**Jobs** (in iam-api, one leader per job across replicas):
+
+| Job | Interval | What it does |
+| :--- | :--- | :--- |
+| `iam_membership_expiry` | 1 min | Removes memberships past their `expires_at` from Postgres and from the logged-in users' access sets in Redis, each audited as `group.member_expired` by actor `system` (`iam.expiry`, `iam.change`) |
+| `iam_audit_verify` | 10 min | Re-checks the audit chain from the last verified row (from the start after each restart) and logs `iam.audit_verify` |
+
+**Observability:** dashboard **IAM overview** (`iam.json`: logins, failures and lockouts, denials by access code, admin changes, privileged grants, cache errors, the jobs), next to **iam-api overview** (`iam-api.json`: requests, latency, every iam-api event). Alert rules in folder **iam**:
+
+| Rule | Severity | Fires on |
+| :--- | :--- | :--- |
+| `iam-audit-chain-broken` | page | any `iam.audit_verify` `chain_broken` in 15 min: a row was changed outside iam-api. Confirm with `verify-audit` and treat it as a security incident |
+| `iam-login-brute-force` | ticket | over 50 `auth.login` denials for `unknown_email` or `bad_password` in 5 min |
+| `iam-privileged-grant` | ticket | any `iam.change` with `privileged: true` in 5 min: a group with `iam-admin` or `super-admin` got a member, or such a role was granted. Check the reason in `GET /api/v1/iam/audit` |
+| `iam-denied-spike` | ticket | over 100 `iam.authz` denials in 5 min across iam-api, ledger-api and ledger-console |
+
+### 1.2 Money-out
 
 Money-out (bank transfers out of the core) is off in `make up`. `make up-money-out` starts the stack with the compose profile `money-out`, which adds:
 
@@ -190,16 +220,14 @@ The console is `ledger-console`, at http://localhost:8090. It's bound to 127.0.0
    make up
    make superadmin EMAIL=you@example.com      # BY=<you> REASON=<why> optional
    ```
-   It registers the email if it's new, asking for the password twice (no echo; never a flag, env var or file), then adds the user to `super-admins`, which holds every access entry. Two `iam.audit_log` rows record it (`user.registered` if new, `group.member_added`), actor `cli`. It's refused once `super-admins` has an active member: there's one bootstrapped super admin, and more come from the admin API (IAM M3).
+   It registers the email if it's new, asking for the password twice (no echo; never a flag, env var or file), then adds the user to `super-admins`, which holds every access entry. Two `iam.audit_log` rows record it (`user.registered` if new, `group.member_added`), actor `cli`. It's refused once `super-admins` has an active member: there's one bootstrapped super admin, and more come from the admin API.
 
-   To make another user an ops viewer before the admin API exists, add the `operations` membership in Postgres:
+   To make another user an ops viewer, add them to `operations` with the admin API, as a user in `iam-admins` (or the super admin), with a reason (optionally an `expires_at` up to 90 days away):
    ```bash
-   echo "INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
-     SELECT u.id, g.id, '$USER', 'ops access for local testing' FROM users u, iam.groups g
-     WHERE u.email = :'email' AND g.code = 'operations'" \
-     | docker compose exec -T postgres psql -U auth -d auth -v email=you@example.com
+   curl -X PUT http://localhost:8080/api/v1/iam/groups/<operations group id>/members/<user id> \
+     -H "Authorization: Bearer $TOKEN" -d '{"reason":"ops access for local testing"}'
    ```
-   Then sign in again: login builds the access set. Without the membership the ops screens answer `403`, and the console doesn't show their links (it reads `groups` from the profile).
+   `GET /api/v1/iam/groups` and `GET /api/v1/iam/users?q=<email>` give the ids. The change reaches a logged-in user's next request; without the membership the ops screens answer `403`, and the console doesn't show their links (it reads `groups` from the profile).
 
 ### 6.2 Screens
 

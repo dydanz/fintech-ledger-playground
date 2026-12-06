@@ -6,7 +6,7 @@
 | :--- | :--- |
 | **Status** | Approved 2026-12-05. TRD §11: all recommendations accepted except Q5 (maker-checker), **postponed**. A super admin for manual testing is added (M1.2, M1.3, M2.4). Execution: **native**, with a manual gate after every phase. |
 | **Date** | 2026-12-05 |
-| **Spec** | [TRD: IAM](<2026-12-05 TRD - IAM (AuthN, AuthZ & Accountability).md>), cited `T§n`; [Auth API Reference](<2026-11-10 Auth API Reference.md>), cited `A§` |
+| **Spec** | [TRD: IAM](<2026-12-05 TRD - IAM (AuthN, AuthZ & Accountability).md>), cited `T§n`; [Auth API Reference, now the IAM API Reference](<2026-12-05 IAM API Reference.md>), cited `A§` |
 | **Repo** | `github.com/dydanz/fintech-ledger-playground` |
 
 **Goal:** every user-facing API route and console page is allowed by group → role → access entry, sessions last 6 h (30 min idle), and every identity or access change is in a hash-chained audit log.

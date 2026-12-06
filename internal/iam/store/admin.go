@@ -300,3 +300,28 @@ func deleted(tag pgconn.CommandTag, err error) error {
 	}
 	return nil
 }
+
+// ExpiredMembership is a membership past its expires_at, still in the table.
+type ExpiredMembership struct {
+	GroupID, UserID string
+	ExpiresAt       time.Time
+}
+
+// ExpiredMemberships lists up to limit memberships whose expiry has passed,
+// oldest first (the expiry job, TRD §6.4).
+func (t *AdminTx) ExpiredMemberships(ctx context.Context, limit int) ([]ExpiredMembership, error) {
+	rows, err := t.tx.Query(ctx, `SELECT group_id::text, user_id::text, expires_at FROM iam.user_groups
+		WHERE expires_at IS NOT NULL AND expires_at <= now() ORDER BY expires_at, group_id, user_id LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("admin: expired memberships: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ExpiredMembership, error) {
+		var m ExpiredMembership
+		err := r.Scan(&m.GroupID, &m.UserID, &m.ExpiresAt)
+		return m, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("admin: expired memberships: %w", err)
+	}
+	return out, nil
+}
