@@ -24,11 +24,16 @@ type Deps struct {
 	// with it, the console's X-Console-Client-IP is the client address.
 	// "" ignores those headers.
 	ConsoleToken string
+	// IAM serves the admin and self API under /api/v1/iam (TRD §8).
+	IAM IAMDeps
 }
 
 func NewRouter(d Deps) (*gin.Engine, error) {
 	if d.Guard == nil {
 		return nil, errors.New("api: Guard is required")
+	}
+	if d.IAM.Admin == nil || d.IAM.Reader == nil || d.IAM.Sessions == nil {
+		return nil, errors.New("api: IAM.Admin, IAM.Reader and IAM.Sessions are required")
 	}
 	r, err := newEngine(d.Logger, d.TrustedProxies, d.Ready)
 	if err != nil {
@@ -53,6 +58,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		users.GET("/profile", need("iam.profile.read"), h.GetProfile)
 		users.PUT("/profile", need("iam.profile.update"), h.UpdateProfile)
 		users.PUT("/password", need("iam.password.change"), h.ChangePassword)
+
+		registerIAM(v1, need, d.IAM)
 	}
 
 	return r, nil

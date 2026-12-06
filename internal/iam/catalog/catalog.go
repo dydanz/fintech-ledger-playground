@@ -47,6 +47,8 @@ func (e Entry) Stored() bool { return e.Kind == API || e.Kind == Page }
 var (
 	customer = []string{"customer"}
 	ops      = []string{"ops-viewer"}
+	iamRead  = []string{"auditor", "iam-admin"}
+	iamAdmin = []string{"iam-admin"}
 )
 
 var all = []Entry{
@@ -57,6 +59,29 @@ var all = []Entry{
 	{Code: "iam.profile.read", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/users/profile", Description: "Read your profile", Roles: customer},
 	{Code: "iam.profile.update", Kind: API, Service: "iam-api", Method: "PUT", Path: "/api/v1/users/profile", Description: "Change your name and bio", Roles: customer},
 	{Code: "iam.password.change", Kind: API, Service: "iam-api", Method: "PUT", Path: "/api/v1/users/password", Description: "Change your password", Roles: customer},
+	{Code: "iam.me.read", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/me", Description: "Your groups, roles, access and session", Roles: customer},
+	// The admin API (TRD §8): auditors read, IAM admins read and change.
+	{Code: "iam.users.list", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/users", Description: "List users", Roles: iamRead},
+	{Code: "iam.users.get", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/users/:id", Description: "A user, their groups and where each access comes from", Roles: iamRead},
+	{Code: "iam.users.disable", Kind: API, Service: "iam-api", Method: "POST", Path: "/api/v1/iam/users/:id/disable", Description: "Disable a user and end their sessions", Roles: iamAdmin},
+	{Code: "iam.users.enable", Kind: API, Service: "iam-api", Method: "POST", Path: "/api/v1/iam/users/:id/enable", Description: "Enable a disabled user", Roles: iamAdmin},
+	{Code: "iam.users.revoke_sessions", Kind: API, Service: "iam-api", Method: "POST", Path: "/api/v1/iam/users/:id/sessions/revoke", Description: "End every session of a user", Roles: iamAdmin},
+	{Code: "iam.groups.list", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/groups", Description: "List groups", Roles: iamRead},
+	{Code: "iam.groups.create", Kind: API, Service: "iam-api", Method: "POST", Path: "/api/v1/iam/groups", Description: "Create a group", Roles: iamAdmin},
+	{Code: "iam.groups.get", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/groups/:id", Description: "A group, its members and roles", Roles: iamRead},
+	{Code: "iam.groups.update", Kind: API, Service: "iam-api", Method: "PATCH", Path: "/api/v1/iam/groups/:id", Description: "Change a group's name or description", Roles: iamAdmin},
+	{Code: "iam.groups.members.put", Kind: API, Service: "iam-api", Method: "PUT", Path: "/api/v1/iam/groups/:id/members/:user_id", Description: "Add a member, or change their expiry", Roles: iamAdmin},
+	{Code: "iam.groups.members.delete", Kind: API, Service: "iam-api", Method: "DELETE", Path: "/api/v1/iam/groups/:id/members/:user_id", Description: "Remove a member", Roles: iamAdmin},
+	{Code: "iam.groups.roles.put", Kind: API, Service: "iam-api", Method: "PUT", Path: "/api/v1/iam/groups/:id/roles/:role_id", Description: "Give a group a role", Roles: iamAdmin},
+	{Code: "iam.groups.roles.delete", Kind: API, Service: "iam-api", Method: "DELETE", Path: "/api/v1/iam/groups/:id/roles/:role_id", Description: "Take a role from a group", Roles: iamAdmin},
+	{Code: "iam.roles.list", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/roles", Description: "List roles", Roles: iamRead},
+	{Code: "iam.roles.create", Kind: API, Service: "iam-api", Method: "POST", Path: "/api/v1/iam/roles", Description: "Create a role", Roles: iamAdmin},
+	{Code: "iam.roles.get", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/roles/:id", Description: "A role, its access and the groups with it", Roles: iamRead},
+	{Code: "iam.roles.update", Kind: API, Service: "iam-api", Method: "PATCH", Path: "/api/v1/iam/roles/:id", Description: "Change a role's name or description", Roles: iamAdmin},
+	{Code: "iam.roles.access.put", Kind: API, Service: "iam-api", Method: "PUT", Path: "/api/v1/iam/roles/:id/access/:access_id", Description: "Give a role an access entry", Roles: iamAdmin},
+	{Code: "iam.roles.access.delete", Kind: API, Service: "iam-api", Method: "DELETE", Path: "/api/v1/iam/roles/:id/access/:access_id", Description: "Take an access entry from a role", Roles: iamAdmin},
+	{Code: "iam.access.list", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/access", Description: "The access catalog", Roles: iamRead},
+	{Code: "iam.audit.list", Kind: API, Service: "iam-api", Method: "GET", Path: "/api/v1/iam/audit", Description: "The audit log, newest first", Roles: iamRead},
 
 	// ledger-api user routes (internal/api/ledger_router.go). The
 	// /internal/v1 routes use service tokens and aren't here (TRD §2, Q7).
