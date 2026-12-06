@@ -311,3 +311,17 @@ func (s *fakeSessions) RevokeAll(_ context.Context, userID string) (int, error) 
 	s.cache.mu.Unlock()
 	return 2, nil
 }
+
+func (t *fakeTx) ExpiredMemberships(_ context.Context, limit int) ([]store.ExpiredMembership, error) {
+	var out []store.ExpiredMembership
+	for k, exp := range t.s.members {
+		if exp != nil && !exp.After(time.Now()) {
+			out = append(out, store.ExpiredMembership{GroupID: k[0], UserID: k[1], ExpiresAt: *exp})
+		}
+	}
+	slices.SortFunc(out, func(a, b store.ExpiredMembership) int { return a.ExpiresAt.Compare(b.ExpiresAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, t.fail("ExpiredMemberships")
+}

@@ -399,3 +399,145 @@ groups:
             A request handler panicked (a code bug). api.Recovery answered it 500 internal_error and the service kept running.
             The app.panic line carries panic and stack, and request_id / trace_id lead to the request:
             {service="<service>"} | json | event="app.panic". Fix the bug; nothing needs replaying, the caller got a 500.
+
+  # IAM (spec/2026-12-05 TRD - IAM §9). Logins are auth.login in this repo
+  # (the TRD's sketch calls it iam.login); bad credentials are its denied
+  # reasons unknown_email and bad_password.
+  - orgId: 1
+    name: iam
+    folder: iam
+    interval: 30s
+    rules:
+      - uid: iam-audit-chain-broken
+        title: IAM audit chain broken
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: sum(count_over_time({service="iam-api", level="error"} | json | event="iam.audit_verify" | reason="chain_broken" [15m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: {severity: page, service: iam-api}
+        annotations:
+          summary: 'iam.audit_log hash chain broken: a row was changed or removed outside iam-api.'
+          description: >-
+            Job iam_audit_verify (every 10 min) found a row whose prev_hash or hash doesn't match (TRD §7.3). The line
+            names the first bad row (id) and how it broke (break: prev_hash_mismatch or hash_mismatch):
+            {service="iam-api"} | json | event="iam.audit_verify". The job reports it again every run until it's dealt
+            with. Treat it as a security incident: confirm with `iam-api verify-audit`, find who had write access to
+            the database, and compare the row with a backup. Nothing in iam-api repairs the chain.
+
+      - uid: iam-login-brute-force
+        title: IAM many failed logins
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service="iam-api", level="warn"} | json | event="auth.login" | outcome="denied"
+                | reason=~"unknown_email|bad_password" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [50]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: {severity: ticket, service: iam-api}
+        annotations:
+          summary: '{{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}Over 50{{ end }} failed logins (bad credentials) in 5 minutes.'
+          description: >-
+            More than 50 logins refused for an unknown email or a wrong password in 5 minutes: someone may be guessing
+            passwords. Accounts lock after 5 failures in 15 min (reason locked), which this rule doesn't count. Look at
+            the access log's client_ip for POST /api/v1/auth/login, and at user_id on bad_password lines
+            ({service="iam-api"} | json | event="auth.login" | outcome="denied"). There is no per-IP limit yet.
+
+      - uid: iam-privileged-grant
+        title: IAM privileged access granted
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service="iam-api", level="info"} | json | event="iam.change" | outcome="success"
+                | privileged="true" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        # Ticket, not a block: maker-checker is postponed (Q5), so a privileged grant takes effect at once and
+        # this is the second pair of eyes.
+        labels: {severity: ticket, service: iam-api}
+        annotations:
+          summary: 'A privileged role (iam-admin, super-admin) was granted.'
+          description: >-
+            An admin added a member to a group holding a privileged role, gave such a role to a group, or added an entry
+            to a privileged role (TRD §7.2). Check the change was meant: the iam.change line has action, target_type,
+            target_id and actor ({service="iam-api"} | json | event="iam.change" | privileged="true"), and the
+            reason is in iam.audit_log (GET /api/v1/iam/audit). The first super admin (make superadmin) is audited
+            with actor cli and doesn't raise this.
+
+      - uid: iam-denied-spike
+        title: IAM many refused requests
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service=~"iam-api|ledger-api|ledger-console", level="warn"} | json | event="iam.authz"
+                | outcome="denied" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [100]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: {severity: ticket, service: iam-api}
+        annotations:
+          summary: '{{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}Over 100{{ end }} requests refused by the guard in 5 minutes.'
+          description: >-
+            More than 100 iam.authz denials across iam-api, ledger-api and ledger-console in 5 minutes. By reason:
+            missing_token / malformed_token / invalid_or_expired (a client with a bad or old token, or a scan),
+            not_granted (a user or client calling routes they lack: access is the route's code), idle_timeout,
+            no_access_set. See "Denials by access code" on the IAM dashboard.
