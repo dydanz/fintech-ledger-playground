@@ -368,6 +368,7 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 		Users:  service.NewUserService(users),
 		Guard:  guard.New(rdb),
 		Ready:  func(context.Context) error { return nil },
+		IAM:    api.IAMDeps{Admin: &fakeIAMAdmin{}, Reader: &fakeIAMReader{}, Sessions: sessions},
 	}
 	if adjust != nil {
 		adjust(&deps)
