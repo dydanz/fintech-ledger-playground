@@ -18,6 +18,7 @@ import (
 	"fintech-ledger-playground/internal/api"
 	"fintech-ledger-playground/internal/config"
 	"fintech-ledger-playground/internal/iam/access"
+	"fintech-ledger-playground/internal/iam/admin"
 	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/iam/catalog"
 	"fintech-ledger-playground/internal/iam/guard"
@@ -213,10 +214,15 @@ func run(cfg config.Config, log *slog.Logger) error {
 
 	gin.SetMode(gin.ReleaseMode)
 	router, err := api.NewRouter(api.Deps{
-		Logger:         log,
-		Auth:           authSvc,
-		Users:          service.NewUserService(users),
-		Guard:          guard.New(rdb),
+		Logger: log,
+		Auth:   authSvc,
+		Users:  service.NewUserService(users),
+		Guard:  guard.New(rdb),
+		IAM: api.IAMDeps{
+			Admin:    admin.New(admin.PG(iamStore), accessCache, sessions),
+			Reader:   iamStore,
+			Sessions: sessions,
+		},
 		TrustedProxies: cfg.TrustedProxies,
 		ConsoleToken:   cfg.ConsoleToken,
 		Ready: func(ctx context.Context) error {

@@ -96,6 +96,21 @@ func (s *RedisStore) Get(ctx context.Context, tokenHash string) (Session, error)
 	return Session{UserID: get.Val(), ExpiresAt: time.Now().Add(ttl)}, nil
 }
 
+// TTLs returns how long the session of tokenHash and its idle key have
+// left, read in one round trip (GET /api/v1/iam/me). A missing key is
+// reported as 0.
+func (s *RedisStore) TTLs(ctx context.Context, tokenHash string) (session, idle time.Duration, err error) {
+	var abs, idl *redis.DurationCmd
+	if _, err := s.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		abs = p.PTTL(ctx, key(tokenHash))
+		idl = p.PTTL(ctx, IdlePrefix+tokenHash)
+		return nil
+	}); err != nil {
+		return 0, 0, fmt.Errorf("redis session ttl: %w", err)
+	}
+	return max(abs.Val(), 0), max(idl.Val(), 0), nil
+}
+
 // Delete removes the session, its idle key and its entry in the user's
 // index. It reports
 // whether a session was removed.
