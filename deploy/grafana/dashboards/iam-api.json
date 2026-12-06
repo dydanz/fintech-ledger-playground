@@ -464,6 +464,72 @@
         }
       ],
       "description": "The guard (internal/iam/guard) refusing a request. denied: missing_token, malformed_token, invalid_or_expired, idle_timeout, no_access_set (401) and not_granted (403). failure: session_store_error (Redis unreachable, 503; the request is refused). Allowed requests are only in the access log, with the access code."
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Access changes by outcome and reason (iam.change)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 102
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"iam-api\"} | json | event=\"iam.change\" [5m]))",
+          "legendFormat": "{{outcome}} {{reason}}"
+        }
+      ],
+      "description": "Admin changes to groups, roles, memberships, grants and users (internal/iam/admin). denied: reason_required, invalid_input, self_change, last_admin, not_found, conflict. failure: pg_error, session_store_error (Redis couldn't be updated before a removal or a disable: nothing changed, 503). The durable record is the row in iam.audit_log."
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Access cache out of step with the database (iam.cache)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 110
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (reason) (count_over_time({service=\"iam-api\"} | json | event=\"iam.cache\" [5m]))",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "description": "stale_grant: an addition committed but logged-in users' access sets weren't rebuilt (they get it at their next login). refresh_failed: a removal was refused because Redis couldn't be updated in its transaction (nothing changed). Should be 0."
     }
   ]
 }
