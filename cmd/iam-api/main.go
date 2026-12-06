@@ -22,12 +22,14 @@ import (
 	"fintech-ledger-playground/internal/iam/audit"
 	"fintech-ledger-playground/internal/iam/catalog"
 	"fintech-ledger-playground/internal/iam/guard"
+	"fintech-ledger-playground/internal/iam/jobs"
 	"fintech-ledger-playground/internal/iam/store"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/repository"
 	"fintech-ledger-playground/internal/service"
 	"fintech-ledger-playground/internal/session"
 	"fintech-ledger-playground/internal/startup"
+	"fintech-ledger-playground/internal/worker"
 )
 
 func main() {
@@ -212,6 +214,18 @@ func run(cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 
+	adminSvc := admin.New(admin.PG(iamStore), accessCache, sessions)
+
+	// The membership-expiry and audit-verify jobs (TRD §6.4, §7.3), one
+	// leader per job across replicas. They stop, releasing their leases,
+	// before the pool closes.
+	jobsDone := make(chan struct{})
+	go func() {
+		defer close(jobsDone)
+		worker.NewRunner(db, jobs.Jobs(adminSvc, jobs.NewVerifier(db))...).Run(ctx)
+	}()
+	defer func() { stop(); <-jobsDone }()
+
 	gin.SetMode(gin.ReleaseMode)
 	router, err := api.NewRouter(api.Deps{
 		Logger: log,
@@ -219,7 +233,7 @@ func run(cfg config.Config, log *slog.Logger) error {
 		Users:  service.NewUserService(users),
 		Guard:  guard.New(rdb),
 		IAM: api.IAMDeps{
-			Admin:    admin.New(admin.PG(iamStore), accessCache, sessions),
+			Admin:    adminSvc,
 			Reader:   iamStore,
 			Sessions: sessions,
 		},

@@ -37,7 +37,18 @@ import (
 )
 
 // Actor is the admin making the change, and their request.
-type Actor struct{ UserID, IP, UserAgent, RequestID string }
+type Actor struct {
+	UserID, IP, UserAgent, RequestID string
+	system                           bool // the expiry job: audited with actor_kind system
+}
+
+// name is the actor in iam.change events.
+func (a Actor) name() string {
+	if a.system {
+		return "system"
+	}
+	return a.UserID
+}
 
 var (
 	ErrReasonRequired = errors.New("reason must be 10-500 characters")
@@ -103,6 +114,7 @@ type Tx interface {
 	AddRoleAccess(ctx context.Context, roleID, accessID, by string) error
 	DeleteRoleAccess(ctx context.Context, roleID, accessID string) error
 	SetUserStatus(ctx context.Context, userID, status string) error
+	ExpiredMemberships(ctx context.Context, limit int) ([]store.ExpiredMembership, error)
 	RevokeTokenHistory(ctx context.Context, userID string) (int64, error)
 	Append(ctx context.Context, e audit.Event) error
 }
@@ -212,7 +224,7 @@ func (s *Service) do(ctx context.Context, a Actor, o *op, reason string, st step
 	}
 	if e == nil { // already so: nothing written
 		log.InfoContext(ctx, "access change made no difference", "event", "iam.change", "outcome", "success",
-			"action", o.action, "target_type", o.targetType, "target_id", o.targetID, "actor", a.UserID, "changed", false)
+			"action", o.action, "target_type", o.targetType, "target_id", o.targetID, "actor", a.name(), "changed", false)
 		return Result{}, nil
 	}
 	if st.kind == removing {
@@ -222,7 +234,11 @@ func (s *Service) do(ctx context.Context, a Actor, o *op, reason string, st step
 			return Result{}, s.refused(ctx, a, o, fmt.Errorf("%w: %v", ErrUnavailable, err))
 		}
 	}
-	e.ActorKind, e.ActorUserID = audit.ActorUser, &a.UserID
+	if a.system {
+		e.ActorKind = audit.ActorSystem
+	} else {
+		e.ActorKind, e.ActorUserID = audit.ActorUser, &a.UserID
+	}
 	e.ActorIP, e.UserAgent, e.RequestID, e.Reason = a.IP, a.UserAgent, a.RequestID, reason
 	if err := tx.Append(ctx, *e); err != nil {
 		return Result{}, s.refused(ctx, a, o, err)
@@ -240,7 +256,7 @@ func (s *Service) do(ctx context.Context, a Actor, o *op, reason string, st step
 		}
 	}
 	attrs := []any{"event", "iam.change", "outcome", "success", "action", o.action, "target_type", o.targetType,
-		"target_id", o.targetID, "actor", a.UserID}
+		"target_id", o.targetID, "actor", a.name()}
 	if o.privileged {
 		attrs = append(attrs, "privileged", true)
 	}
@@ -266,7 +282,7 @@ func (s *Service) refresh(ctx context.Context, users []string) error {
 // returns err.
 func (s *Service) refused(ctx context.Context, a Actor, o *op, err error) error {
 	log := logger.FromContext(ctx)
-	attrs := []any{"event", "iam.change", "action", o.action, "target_type", o.targetType, "target_id", o.targetID, "actor", a.UserID}
+	attrs := []any{"event", "iam.change", "action", o.action, "target_type", o.targetType, "target_id", o.targetID, "actor", a.name()}
 	denied := map[error]string{ErrReasonRequired: "reason_required", ErrInvalid: "invalid_input", ErrSelfChange: "self_change",
 		ErrLastAdmin: "last_admin", ErrNotFound: "not_found", ErrConflict: "conflict"}
 	for sentinel, why := range denied {
@@ -430,6 +446,92 @@ func (s *Service) RemoveMember(ctx context.Context, a Actor, groupID, userID, re
 		},
 	})
 	return err
+}
+
+// --- expired memberships (the expiry job) ---
+
+// ExpiryBatch is how many expired memberships one ExpireMemberships call
+// removes at most; the job runs again a minute later for the rest.
+const ExpiryBatch = 500
+
+// ExpireMemberships removes memberships past their expiry, each in its own
+// transaction with the removal order (TRD §6.4: Redis, under the user's
+// lock, before the commit) and an audit row group.member_expired with
+// actor system. The guard already refuses the access once the expiry passes
+// in Postgres (every access query skips expired rows); this takes it out of
+// the logged-in users' sets in Redis and tidies the table.
+//
+// The last-admin rule doesn't apply: the membership has already ended, and
+// keeping the row wouldn't give its access back. removed counts the
+// memberships taken out; failed those that weren't (each logged as an
+// iam.change failure, and retried on the next run). err is set only when
+// the list couldn't be read.
+func (s *Service) ExpireMemberships(ctx context.Context) (removed, failed int, err error) {
+	tx, err := s.store.Begin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	expired, err := tx.ExpiredMemberships(ctx, ExpiryBatch)
+	tx.Rollback(context.WithoutCancel(ctx))
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, m := range expired {
+		if ctx.Err() != nil {
+			return removed, failed, ctx.Err()
+		}
+		done, err := s.expireMember(ctx, m)
+		switch {
+		case err != nil:
+			failed++
+		case done:
+			removed++
+		}
+	}
+	return removed, failed, nil
+}
+
+// expireMember removes one expired membership, unless it was renewed or
+// removed since it was listed (done false, nothing written).
+func (s *Service) expireMember(ctx context.Context, m store.ExpiredMembership) (done bool, err error) {
+	a := Actor{system: true}
+	o := &op{action: "group.member_expired", targetType: "user", targetID: m.UserID}
+	var g store.Group
+	var cur *store.Membership
+	reason := "membership expired at " + m.ExpiresAt.UTC().Format(time.RFC3339)
+	_, err = s.do(ctx, a, o, reason, step{kind: removing,
+		prepare: func(ctx context.Context, tx Tx) ([]string, error) {
+			if err := tx.LockStructure(ctx, false); err != nil {
+				return nil, err
+			}
+			var err error
+			if g, err = tx.Group(ctx, m.GroupID); err != nil {
+				return nil, err
+			}
+			if _, ok := protected[g.Code]; ok {
+				if err := tx.LockAdmins(ctx); err != nil {
+					return nil, err
+				}
+			}
+			if cur, err = tx.Membership(ctx, g.ID, m.UserID); err != nil {
+				return nil, err
+			}
+			return []string{m.UserID}, nil
+		},
+		apply: func(ctx context.Context, tx Tx) (*audit.Event, error) {
+			// Renewed (a new expiry, or permanent) or already gone: nothing to do.
+			if cur == nil || cur.ExpiresAt == nil || cur.ExpiresAt.After(s.now()) {
+				return nil, nil
+			}
+			if err := tx.DeleteMember(ctx, g.ID, m.UserID); err != nil {
+				return nil, err
+			}
+			done = true
+			return &audit.Event{Action: o.action, TargetType: "user", TargetID: m.UserID,
+				Before: map[string]any{"group": g.Code, "expires_at": expiry(cur.ExpiresAt)}}, nil
+		},
+	})
+	return done && err == nil, err
 }
 
 // --- a group's roles ---

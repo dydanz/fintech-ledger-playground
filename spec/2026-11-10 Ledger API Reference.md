@@ -78,7 +78,7 @@ End users call these with the `access_token` from iam-api's `/api/v1/auth/login`
 
 ## Configuration (TRD §12.2)
 
-ledger-api also reads, as auth-api does ([Auth API Reference](<2026-11-10 Auth API Reference.md>)):
+ledger-api also reads, as auth-api does ([IAM API Reference](<2026-12-05 IAM API Reference.md>)):
 - `DATABASE_URL`;
 - `REDIS_*`: iam-api's sessions and access sets, for the user routes;
 - `LOG_LEVEL`;
