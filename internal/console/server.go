@@ -74,6 +74,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		for _, rt := range authRoutes {
 			apiGroup.Handle(rt.method, rt.path, authProxy.handle(rt))
 		}
+		for _, rt := range iamRoutes {
+			apiGroup.Handle(rt.method, rt.path, authProxy.handle(rt))
+		}
 	}
 	if d.Ledger.BaseURL != "" {
 		ledgerProxy = newProxy(d.Ledger)

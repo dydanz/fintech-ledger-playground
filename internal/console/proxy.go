@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -58,6 +59,47 @@ var meRoutes = []proxyRoute{
 	{"GET", "/me/transactions", "/api/v1/ledger/transactions", "me_transactions", true},
 }
 
+// iamRoutes pass the IAM API through to iam-api (IAM M4.2), one per route
+// of its /api/v1/iam (A§1.2–1.3), under the same path at /console/api/iam.
+// iam-api's guard checks each with the user's own token; the console adds
+// no token and no check of its own. The lists keep their query string
+// (filters, paging); a DELETE keeps its body and its ?reason=.
+// TestIAMProxyRoutesMatchCatalog checks this list against the catalog.
+var iamRoutes = []proxyRoute{
+	{"GET", "/iam/me", "/api/v1/iam/me", "iam_me_read", false},
+	{"GET", "/iam/users", "/api/v1/iam/users", "iam_users_list", true},
+	{"GET", "/iam/users/:id", "/api/v1/iam/users/:id", "iam_users_get", false},
+	{"POST", "/iam/users/:id/disable", "/api/v1/iam/users/:id/disable", "iam_users_disable", false},
+	{"POST", "/iam/users/:id/enable", "/api/v1/iam/users/:id/enable", "iam_users_enable", false},
+	{"POST", "/iam/users/:id/sessions/revoke", "/api/v1/iam/users/:id/sessions/revoke", "iam_users_revoke_sessions", false},
+	{"GET", "/iam/groups", "/api/v1/iam/groups", "iam_groups_list", false},
+	{"POST", "/iam/groups", "/api/v1/iam/groups", "iam_groups_create", false},
+	{"GET", "/iam/groups/:id", "/api/v1/iam/groups/:id", "iam_groups_get", false},
+	{"PATCH", "/iam/groups/:id", "/api/v1/iam/groups/:id", "iam_groups_update", false},
+	{"PUT", "/iam/groups/:id/members/:user_id", "/api/v1/iam/groups/:id/members/:user_id", "iam_groups_members_put", false},
+	{"DELETE", "/iam/groups/:id/members/:user_id", "/api/v1/iam/groups/:id/members/:user_id", "iam_groups_members_delete", true},
+	{"PUT", "/iam/groups/:id/roles/:role_id", "/api/v1/iam/groups/:id/roles/:role_id", "iam_groups_roles_put", false},
+	{"DELETE", "/iam/groups/:id/roles/:role_id", "/api/v1/iam/groups/:id/roles/:role_id", "iam_groups_roles_delete", true},
+	{"GET", "/iam/roles", "/api/v1/iam/roles", "iam_roles_list", false},
+	{"POST", "/iam/roles", "/api/v1/iam/roles", "iam_roles_create", false},
+	{"GET", "/iam/roles/:id", "/api/v1/iam/roles/:id", "iam_roles_get", false},
+	{"PATCH", "/iam/roles/:id", "/api/v1/iam/roles/:id", "iam_roles_update", false},
+	{"PUT", "/iam/roles/:id/access/:access_id", "/api/v1/iam/roles/:id/access/:access_id", "iam_roles_access_put", false},
+	{"DELETE", "/iam/roles/:id/access/:access_id", "/api/v1/iam/roles/:id/access/:access_id", "iam_roles_access_delete", true},
+	{"GET", "/iam/access", "/api/v1/iam/access", "iam_access_list", true},
+	{"GET", "/iam/audit", "/api/v1/iam/audit", "iam_audit_list", true},
+}
+
+// IAMRoutes lists the IAM relay as "METHOD console-path upstream-path
+// operation", for the test that checks it against the catalog.
+func IAMRoutes() [][4]string {
+	out := make([][4]string, 0, len(iamRoutes))
+	for _, r := range iamRoutes {
+		out = append(out, [4]string{r.method, APIPrefix + r.path, r.upstreamPath, r.operation})
+	}
+	return out
+}
+
 // forwardedHeaders are the only request headers sent upstream. Cookies and
 // X-Forwarded-* never are.
 var forwardedHeaders = []string{"Content-Type", "Authorization", "User-Agent", "Accept"}
@@ -85,7 +127,7 @@ func newProxy(up Upstream) *proxy {
 // logged by that service, not again here. Bodies are never logged.
 func (p *proxy) handle(rt proxyRoute) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		target := rt.upstreamPath
+		target := expandParams(rt.upstreamPath, c)
 		if rt.keepQuery && c.Request.URL.RawQuery != "" {
 			target += "?" + c.Request.URL.RawQuery
 		}
@@ -108,6 +150,21 @@ func (p *proxy) handle(rt proxyRoute) gin.HandlerFunc {
 		c.Status(resp.StatusCode)
 		_, _ = io.Copy(c.Writer, io.LimitReader(resp.Body, maxUpstreamBody))
 	}
+}
+
+// expandParams fills a route's :params from the request, each escaped as
+// one path segment, so a value can't add a segment or a query.
+func expandParams(path string, c *gin.Context) string {
+	if !strings.Contains(path, ":") {
+		return path
+	}
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		if name, ok := strings.CutPrefix(s, ":"); ok {
+			segs[i] = url.PathEscape(c.Param(name))
+		}
+	}
+	return strings.Join(segs, "/")
 }
 
 // call sends one request upstream with the given headers, plus the request
