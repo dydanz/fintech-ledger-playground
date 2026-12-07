@@ -2,6 +2,8 @@ import { Link } from 'react-router';
 import { LabelChip } from './LabelChip';
 import { clock, money, shortId } from './format';
 import type { FeedItem } from './types';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { link, mono } from '@/components/page';
 
 const typeName = { CREDIT: 'Credit', DEBIT: 'Debit', VOID: 'Void' };
 
@@ -9,37 +11,41 @@ const typeName = { CREDIT: 'Credit', DEBIT: 'Debit', VOID: 'Void' };
 // list, an account's page). "What happened" links to the transaction.
 export function TxTable({ label, items, account = true }: { label: string; items: FeedItem[]; account?: boolean }) {
   return (
-    <table aria-label={label}>
-      <thead>
-        <tr>
-          <th>Time</th>
-          {account && <th>Account</th>}
-          <th>Type</th>
-          <th className="num">Amount</th>
-          <th>Outcome</th>
-          <th>What happened</th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table aria-label={label}>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Time</TableHead>
+          {account && <TableHead>Account</TableHead>}
+          <TableHead>Type</TableHead>
+          <TableHead className="text-right">Amount</TableHead>
+          <TableHead>Outcome</TableHead>
+          <TableHead>What happened</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {items.map(({ transaction: t, label: l, what, attention }) => (
-          <tr key={t.id}>
-            <td>{clock(t.updated_at)}</td>
+          <TableRow key={t.id}>
+            <TableCell className="whitespace-nowrap tabular-nums">{clock(t.updated_at)}</TableCell>
             {account && (
-              <td className="mono" title={t.account_id}>
-                <Link to={`/accounts/${t.account_id}`}>{shortId(t.account_id)}</Link>
-              </td>
+              <TableCell className={mono} title={t.account_id}>
+                <Link className={link} to={`/accounts/${t.account_id}`}>
+                  {shortId(t.account_id)}
+                </Link>
+              </TableCell>
             )}
-            <td>{typeName[t.type]}</td>
-            <td className="num">{money(t.amount, t.currency)}</td>
-            <td>
+            <TableCell>{typeName[t.type]}</TableCell>
+            <TableCell className="text-right whitespace-nowrap tabular-nums">{money(t.amount, t.currency)}</TableCell>
+            <TableCell>
               <LabelChip label={l} attention={attention} />
-            </td>
-            <td>
-              <Link to={`/transactions/${t.id}`}>{what}</Link>
-            </td>
-          </tr>
+            </TableCell>
+            <TableCell>
+              <Link className={link} to={`/transactions/${t.id}`}>
+                {what}
+              </Link>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }

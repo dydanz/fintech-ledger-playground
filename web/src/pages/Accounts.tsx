@@ -4,6 +4,10 @@ import { api } from '../api/client';
 import { ErrorLine } from '../auth/Notice';
 import { money, shortId, when } from '../ops/format';
 import type { Account, AccountPage } from '../ops/types';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Muted, PageHeader, link, mono } from '@/components/page';
 
 export function StatusChip({ status }: { status: Account['status'] }) {
   return <span className={`chip ${status === 'FROZEN' ? 'c-rej' : 'c-ok'}`}>{status === 'FROZEN' ? 'Frozen' : 'Active'}</span>;
@@ -24,42 +28,45 @@ export function Accounts() {
   const accounts = q.data?.pages.flatMap((p) => p.accounts) ?? [];
   return (
     <section>
-      <h1>Accounts</h1>
-      <p className="sub">Every account, its status and its balances. Click one to see its history and transactions.</p>
+      <PageHeader title="Accounts">Every account, its status and its balances. Click one to see its history and transactions.</PageHeader>
       <ErrorLine error={q.error} />
       {q.isSuccess && (
-        <div className="card">
-          <table aria-label="Accounts">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th>Status</th>
-                <th>Balances</th>
-                <th>Opened</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((a) => (
-                <tr key={a.id}>
-                  <td className="mono" title={a.id}>
-                    <Link to={`/accounts/${a.id}`}>{shortId(a.id)}</Link>
-                  </td>
-                  <td>
-                    <StatusChip status={a.status} />
-                  </td>
-                  <td>{balances(a)}</td>
-                  <td>{when(a.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {accounts.length === 0 && <p className="sub">No accounts yet.</p>}
-          {q.hasNextPage && (
-            <button type="button" className="more" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
-              Load more
-            </button>
-          )}
-        </div>
+        <Card>
+          <CardContent className="space-y-3">
+            <Table aria-label="Accounts">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Account</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Balances</TableHead>
+                  <TableHead>Opened</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {accounts.map((a) => (
+                  <TableRow key={a.id}>
+                    <TableCell className={mono} title={a.id}>
+                      <Link className={link} to={`/accounts/${a.id}`}>
+                        {shortId(a.id)}
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <StatusChip status={a.status} />
+                    </TableCell>
+                    <TableCell className="tabular-nums">{balances(a)}</TableCell>
+                    <TableCell>{when(a.created_at)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {accounts.length === 0 && <Muted>No accounts yet.</Muted>}
+            {q.hasNextPage && (
+              <Button variant="outline" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
+                Load more
+              </Button>
+            )}
+          </CardContent>
+        </Card>
       )}
     </section>
   );

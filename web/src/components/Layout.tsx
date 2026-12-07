@@ -1,25 +1,46 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { Outlet, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { session, useToken } from '../auth/session';
 import { isOps, useProfile } from '../auth/useProfile';
+import { AppSidebar } from './AppSidebar';
+import { ThemeToggle } from './ThemeToggle';
 
-// The ops screens are linked only for members of operations and super
-// admins (D§7.5, IAM M2.4).
-const links = [
-  { to: '/', label: 'Monitor', end: true, ops: true },
-  { to: '/transactions', label: 'Transactions', ops: true },
-  { to: '/accounts', label: 'Accounts', ops: true },
-  { to: '/me', label: 'My account', ops: false },
-];
+// crumbs names where the user is: the menu group, the screen, and the item
+// for a detail page.
+export function crumbs(pathname: string): string[] {
+  const [first = '', second] = pathname.split('/').filter(Boolean);
+  switch (first) {
+    case '':
+      return ['Operations', 'Monitor'];
+    case 'transactions':
+      return second ? ['Operations', 'Transactions', 'Transaction'] : ['Operations', 'Transactions'];
+    case 'accounts':
+      return second ? ['Operations', 'Accounts', 'Account'] : ['Operations', 'Accounts'];
+    case 'me':
+      return ['You', 'My account'];
+    case 'profile':
+      return ['You', 'Profile'];
+    case 'login':
+      return ['Log in'];
+    case 'register':
+      return ['Register'];
+    default:
+      return ['Not found'];
+  }
+}
 
+// Layout is the shell of mockup v2: the sidebar (menu, user, log out), a
+// header with the breadcrumb and the theme toggle, and the screen.
 export function Layout() {
   const token = useToken();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const ops = isOps(useProfile().data);
+  const profile = useProfile().data;
+  const ops = isOps(profile);
+  const trail = crumbs(useLocation().pathname);
 
-  // Logging out always ends the session here, even if auth-api can't be
+  // Logging out always ends the session here, even if iam-api can't be
   // reached; the server-side session then expires on its own.
   async function logout() {
     try {
@@ -33,33 +54,27 @@ export function Layout() {
   }
 
   return (
-    <>
-      <header className="topbar">
-        <b className="brand">fintech-ledger-playground</b>
-        <nav aria-label="Main">
-          {links.filter((l) => !l.ops || ops).map((l) => (
-            <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => (isActive ? 'on' : undefined)}>
-              {l.label}
-            </NavLink>
-          ))}
-        </nav>
-        {ops && <span className="viewer">ops · read only</span>}
-        <span className="account" aria-label="Account">
-          {token ? (
-            <>
-              <Link to="/profile">Profile</Link>
-              <button type="button" className="link" onClick={logout}>
-                Log out
-              </button>
-            </>
-          ) : (
-            <Link to="/login">Log in</Link>
-          )}
-        </span>
-      </header>
-      <main className="page">
-        <Outlet />
-      </main>
-    </>
+    <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]">
+      <AppSidebar signedIn={!!token} ops={ops} profile={profile} onLogout={logout} />
+      <div className="min-w-0">
+        <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/85 px-6 backdrop-blur">
+          <nav aria-label="Breadcrumb" className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+            {trail.map((c, i) =>
+              i === trail.length - 1 ? (
+                <b key={c} className="font-medium text-foreground" aria-current="page">
+                  {c}
+                </b>
+              ) : (
+                <span key={c}>{c} / </span>
+              ),
+            )}
+          </nav>
+          <ThemeToggle />
+        </header>
+        <main className="mx-auto max-w-[1240px] px-6 py-6">
+          <Outlet />
+        </main>
+      </div>
+    </div>
   );
 }

@@ -1,10 +1,11 @@
+import './lib/theme';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { makeQueryClient } from './api/queryClient';
 import { App } from './App';
-import './styles.css';
+import './index.css';
 
 const queryClient = makeQueryClient();
 
