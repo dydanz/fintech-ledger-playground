@@ -5,6 +5,10 @@ import { ErrorLine } from '../auth/Notice';
 import { SignalsNote } from '../ops/SignalsNote';
 import { TxTable } from '../ops/TxTable';
 import type { TxPage } from '../ops/types';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { NativeSelect } from '@/components/ui/input';
+import { Muted, PageHeader } from '@/components/page';
 
 const statuses = ['PENDING', 'SETTLED', 'FAILED', 'VOIDED'];
 const types = ['CREDIT', 'DEBIT', 'VOID'];
@@ -29,38 +33,39 @@ export function Transactions() {
   });
   const items = q.data?.pages.flatMap((p) => p.transactions) ?? [];
   const select = (label: string, value: string, set: (v: string) => void, options: string[]) => (
-    <label className="inline">
+    <label className="flex items-center gap-2 text-sm text-muted-foreground">
       {label}{' '}
-      <select value={value} onChange={(e) => set(e.target.value)}>
+      <NativeSelect value={value} onChange={(e) => set(e.target.value)}>
         <option value="">All</option>
         {options.map((o) => (
           <option key={o} value={o}>
             {title(o)}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
   return (
     <section>
-      <h1>Transactions</h1>
-      <p className="sub">Every account's transactions, the most recently changed first. Click one to see its full audit trail.</p>
-      <div className="filters">
+      <PageHeader title="Transactions">Every account's transactions, the most recently changed first. Click one to see its full audit trail.</PageHeader>
+      <div className="mb-4 flex flex-wrap gap-4">
         {select('Status', status, setStatus, statuses)}
         {select('Type', type, setType, types)}
       </div>
       <ErrorLine error={q.error} />
       {q.data?.pages.some((p) => !p.signals.available) && <SignalsNote />}
       {q.isSuccess && (
-        <div className="card">
-          <TxTable label="Transactions" items={items} />
-          {items.length === 0 && <p className="sub">No transactions match.</p>}
-          {q.hasNextPage && (
-            <button type="button" className="more" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
-              Load more
-            </button>
-          )}
-        </div>
+        <Card>
+          <CardContent className="space-y-3">
+            <TxTable label="Transactions" items={items} />
+            {items.length === 0 && <Muted>No transactions match.</Muted>}
+            {q.hasNextPage && (
+              <Button variant="outline" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
+                Load more
+              </Button>
+            )}
+          </CardContent>
+        </Card>
       )}
     </section>
   );

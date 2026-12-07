@@ -3,6 +3,11 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api } from '../api/client';
 import { safeNext, session } from '../auth/session';
 import { ErrorLine, Notice } from '../auth/Notice';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Muted, PageHeader, link } from '@/components/page';
 
 type LoginResponse = { access_token: string };
 
@@ -30,26 +35,35 @@ export function Login() {
   }
 
   return (
-    <section className="narrow">
-      <h1>Log in</h1>
-      <Notice />
-      <form onSubmit={submit} className="form">
-        <label>
-          Email
-          <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          Password
-          <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        <ErrorLine error={error} />
-        <button type="submit" disabled={busy}>
-          {busy ? 'Logging in…' : 'Log in'}
-        </button>
-      </form>
-      <p className="sub">
-        No account yet? <Link to="/register">Register</Link>
-      </p>
+    <section className="mx-auto max-w-sm pt-6">
+      <PageHeader title="Log in" />
+      <div className="mb-4 empty:hidden">
+        <Notice />
+      </div>
+      <Card>
+        <CardContent>
+          <form onSubmit={submit} className="grid gap-4">
+            <Label>
+              Email
+              <Input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            </Label>
+            <Label>
+              Password
+              <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Label>
+            <ErrorLine error={error} />
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Logging in…' : 'Log in'}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+      <Muted className="mt-4">
+        No account yet?{' '}
+        <Link className={`${link} text-foreground underline`} to="/register">
+          Register
+        </Link>
+      </Muted>
     </section>
   );
 }

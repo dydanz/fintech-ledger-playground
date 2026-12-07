@@ -1,12 +1,15 @@
 import { Link } from 'react-router';
+import { PageHeader, link } from '@/components/page';
 
 export function NotFound() {
   return (
     <section>
-      <h1>Page not found</h1>
-      <p className="sub">
-        Nothing lives at this address. <Link to="/">Back to the monitor</Link>
-      </p>
+      <PageHeader title="Page not found">
+        Nothing lives at this address.{' '}
+        <Link className={`${link} text-foreground underline`} to="/">
+          Back to the monitor
+        </Link>
+      </PageHeader>
     </section>
   );
 }

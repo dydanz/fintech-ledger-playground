@@ -3,6 +3,13 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, ApiError } from '../api/client';
 import { ErrorLine } from '../auth/Notice';
 import { newKey } from '../api/key';
+import { OkLine } from '../auth/Notice';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Hint, Label } from '@/components/ui/label';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Muted, PageHeader, Tile, Tiles } from '@/components/page';
 
 type Ledger = { id: string; currency: string; balance: number };
 type Account = { id: string; status: 'ACTIVE' | 'FROZEN'; ledgers: Ledger[] };
@@ -67,26 +74,25 @@ export function MyAccount() {
   if (account.isPending)
     return (
       <section>
-        <h1>My account</h1>
-        <p className="sub">Loading your account…</p>
+        <PageHeader title="My account" />
+        <Muted>Loading your account…</Muted>
       </section>
     );
   if (account.error instanceof ApiError && account.error.code === 'account_not_found') {
     return (
-      <section className="narrow">
-        <h1>My account</h1>
-        <p className="sub">You don't have a ledger account yet.</p>
+      <section className="max-w-md space-y-4">
+        <PageHeader title="My account">You don't have a ledger account yet.</PageHeader>
         <ErrorLine error={open.error} />
-        <button type="button" onClick={() => open.mutate()} disabled={open.isPending}>
+        <Button onClick={() => open.mutate()} disabled={open.isPending}>
           Open my account
-        </button>
+        </Button>
       </section>
     );
   }
   if (account.isError)
     return (
       <section>
-        <h1>My account</h1>
+        <PageHeader title="My account" />
         <ErrorLine error={account.error} />
       </section>
     );
@@ -94,87 +100,84 @@ export function MyAccount() {
   const a = account.data;
   const disabled = action.error instanceof ApiError && action.error.code === 'demo_actions_disabled';
   return (
-    <section>
-      <h1>My account</h1>
-      {a.status === 'FROZEN' && (
-        <p className="error" role="alert">
-          This account is frozen. Money can still come in, but spending is blocked.
-        </p>
-      )}
-      <div className="tiles">
+    <section className="space-y-4">
+      <PageHeader title="My account" />
+      {a.status === 'FROZEN' && <ErrorLine error="This account is frozen. Money can still come in, but spending is blocked." />}
+      <Tiles>
         {a.ledgers.map((l) => (
-          <div className="tile" key={l.id}>
-            <div className="k">Balance ({l.currency})</div>
-            <div className="v" data-testid={`balance-${l.currency}`}>
-              {money(l.balance, l.currency)}
-            </div>
-          </div>
+          <Tile key={l.id} k={`Balance (${l.currency})`} v={money(l.balance, l.currency)} testId={`balance-${l.currency}`} />
         ))}
-      </div>
+      </Tiles>
 
-      <form
-        className="form narrow"
-        onSubmit={(e: FormEvent) => e.preventDefault()}
-        aria-label="Demo money"
-      >
-        <h2>Demo money</h2>
-        <p className="sub">Real ledger transactions on your own account, in IDR. Four top-ups within 5 minutes trigger the fraud freeze.</p>
-        <label>
-          Amount <span className="hint">1 to 1,000,000</span>
-          <input type="number" min={1} max={1000000} step={1} required value={amount} onChange={(e) => setAmount(e.target.value)} />
-        </label>
-        <div className="row">
-          <button type="button" onClick={() => action.mutate('credit')} disabled={action.isPending || disabled}>
-            Add demo money
-          </button>
-          <button type="button" onClick={() => action.mutate('debit')} disabled={action.isPending || disabled}>
-            Spend
-          </button>
-        </div>
-        {disabled ? (
-          <p className="sub">Demo actions are turned off on this console.</p>
-        ) : action.isSuccess ? (
-          <p className="notice" role="status">
-            {outcome(action.data, null)}
-          </p>
-        ) : action.isError ? (
-          <p className="error" role="alert">
-            {outcome(undefined, action.error)}
-          </p>
-        ) : null}
-      </form>
+      <Card className="max-w-lg">
+        <CardHeader>
+          <CardTitle as="h2">Demo money</CardTitle>
+          <CardDescription>Real ledger transactions on your own account, in IDR. Four top-ups within 5 minutes trigger the fraud freeze.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form className="grid gap-4" onSubmit={(e: FormEvent) => e.preventDefault()} aria-label="Demo money">
+            <Label>
+              <span>
+                Amount <Hint>1 to 1,000,000</Hint>
+              </span>
+              <Input type="number" min={1} max={1000000} step={1} required value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </Label>
+            <div className="flex gap-2">
+              <Button onClick={() => action.mutate('credit')} disabled={action.isPending || disabled}>
+                Add demo money
+              </Button>
+              <Button variant="outline" onClick={() => action.mutate('debit')} disabled={action.isPending || disabled}>
+                Spend
+              </Button>
+            </div>
+            {disabled ? (
+              <Muted>Demo actions are turned off on this console.</Muted>
+            ) : action.isSuccess ? (
+              <OkLine role="status">{outcome(action.data, null)}</OkLine>
+            ) : action.isError ? (
+              <ErrorLine error={outcome(undefined, action.error)} />
+            ) : null}
+          </form>
+        </CardContent>
+      </Card>
 
-      <h2>History</h2>
-      <ErrorLine error={history.error} />
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Type</th>
-            <th>Amount</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {history.data?.pages.flatMap((p) => p.transactions).map((t) => (
-            <tr key={t.id}>
-              <td>{new Date(t.created_at).toLocaleString()}</td>
-              <td>{t.type}</td>
-              <td>{money(t.amount, t.currency)}</td>
-              <td>
-                {t.status}
-                {t.failure_reason ? ` (${t.failure_reason.replace(/_/g, ' ')})` : ''}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {history.data?.pages[0]?.transactions.length === 0 && <p className="sub">No transactions yet.</p>}
-      {history.hasNextPage && (
-        <button type="button" onClick={() => history.fetchNextPage()} disabled={history.isFetchingNextPage}>
-          Load more
-        </button>
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2">History</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <ErrorLine error={history.error} />
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Time</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Amount</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {history.data?.pages.flatMap((p) => p.transactions).map((t) => (
+                <TableRow key={t.id}>
+                  <TableCell className="whitespace-nowrap">{new Date(t.created_at).toLocaleString()}</TableCell>
+                  <TableCell>{t.type}</TableCell>
+                  <TableCell className="tabular-nums">{money(t.amount, t.currency)}</TableCell>
+                  <TableCell>
+                    {t.status}
+                    {t.failure_reason ? ` (${t.failure_reason.replace(/_/g, ' ')})` : ''}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {history.data?.pages[0]?.transactions.length === 0 && <Muted>No transactions yet.</Muted>}
+          {history.hasNextPage && (
+            <Button variant="outline" onClick={() => history.fetchNextPage()} disabled={history.isFetchingNextPage}>
+              Load more
+            </Button>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }

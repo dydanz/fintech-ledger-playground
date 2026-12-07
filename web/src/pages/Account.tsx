@@ -8,6 +8,9 @@ import { num, shortId, when } from '../ops/format';
 import type { AccountDetail, AccountEvent } from '../ops/types';
 import { StatusChip } from './Accounts';
 import { notFound } from './Transaction';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Muted, PageHeader, Tile, Tiles, TwoColumns, mono } from '@/components/page';
 
 const actorName: Record<string, string> = { 'fraud-engine': 'the fraud engine' };
 const ruleName: Record<string, string> = {
@@ -51,7 +54,7 @@ export function Account() {
   if (!first) {
     return (
       <section>
-        <h1>Account</h1>
+        <PageHeader title="Account" />
         {q.isError && <ErrorLine error={notFound(q.error, 'No account with this id.')} />}
       </section>
     );
@@ -62,44 +65,50 @@ export function Account() {
   const history = [...first.events].reverse();
   return (
     <section>
-      <h1>Account {shortId(a.id)}</h1>
-      <p className="sub">
-        <StatusChip status={a.status} /> <span className="mono">{a.id}</span>
-      </p>
+      <PageHeader title={`Account ${shortId(a.id)}`}>
+        <span className="flex flex-wrap items-center gap-2">
+          <StatusChip status={a.status} /> <span className={mono}>{a.id}</span>
+        </span>
+      </PageHeader>
       <ErrorLine error={q.error} />
       {q.data!.pages.some((p) => !p.signals.available) && <SignalsNote />}
-      <div className="tiles" role="region" aria-label="Balances">
+      <Tiles role="region" aria-label="Balances">
         {a.ledgers.map((l) => (
-          <div className="tile" key={l.id}>
-            <div className="k">{l.currency}</div>
-            <div className="v">{num(l.balance)}</div>
-          </div>
+          <Tile key={l.id} k={l.currency} v={num(l.balance)} />
         ))}
-        {a.ledgers.length === 0 && <p className="sub">No ledger yet.</p>}
-      </div>
-      <div className="grid">
-        <div className="card">
-          <h3>Transactions</h3>
-          <TxTable label="Transactions of this account" items={items} account={false} />
-          {items.length === 0 && <p className="sub">No transactions yet.</p>}
-          {q.hasNextPage && (
-            <button type="button" className="more" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
-              Load older
-            </button>
-          )}
-        </div>
-        <div className="card">
-          <h3>Status history</h3>
-          <ul className="healing" aria-label="Status history">
-            {history.map((e, i) => (
-              <li key={i}>
-                <span className="when">{when(e.occurred_at)}</span>
-                {historyLine(e)}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+        {a.ledgers.length === 0 && <Muted>No ledger yet.</Muted>}
+      </Tiles>
+      <TwoColumns>
+        <Card>
+          <CardHeader>
+            <CardTitle>Transactions</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <TxTable label="Transactions of this account" items={items} account={false} />
+            {items.length === 0 && <Muted>No transactions yet.</Muted>}
+            {q.hasNextPage && (
+              <Button variant="outline" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
+                Load older
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Status history</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y text-sm" aria-label="Status history">
+              {history.map((e, i) => (
+                <li key={i} className="py-1.5">
+                  <span className="mr-2.5 text-muted-foreground tabular-nums">{when(e.occurred_at)}</span>
+                  {historyLine(e)}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      </TwoColumns>
     </section>
   );
 }

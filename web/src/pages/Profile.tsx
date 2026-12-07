@@ -5,6 +5,12 @@ import { api } from '../api/client';
 import { session } from '../auth/session';
 import { ErrorLine } from '../auth/Notice';
 import { useProfile, type Profile as ProfileData } from '../auth/useProfile';
+import { OkLine } from '../auth/Notice';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input, Textarea } from '@/components/ui/input';
+import { Hint, Label } from '@/components/ui/label';
+import { Muted, PageHeader } from '@/components/page';
 
 export function Profile() {
   const queryClient = useQueryClient();
@@ -40,60 +46,80 @@ export function Profile() {
 
   if (profile.isPending || profile.isError)
     return (
-      <section className="narrow">
-        <h1>Profile</h1>
-        {profile.isError ? <ErrorLine error={profile.error} /> : <p className="sub">Loading your profile…</p>}
+      <section className="max-w-lg">
+        <PageHeader title="Profile" />
+        {profile.isError ? <ErrorLine error={profile.error} /> : <Muted>Loading your profile…</Muted>}
       </section>
     );
 
   return (
-    <section className="narrow">
-      <h1>Profile</h1>
-      <p className="sub">{profile.data.email}</p>
-      <form
-        className="form"
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-      >
-        <h2>Details</h2>
-        <label>
-          Full name
-          <input value={fullName} onChange={(e) => setFullName(e.target.value)} />
-        </label>
-        <label>
-          Bio
-          <textarea value={bio} onChange={(e) => setBio(e.target.value)} />
-        </label>
-        <ErrorLine error={save.error} />
-        {save.isSuccess && <p className="notice">Saved.</p>}
-        <button type="submit" disabled={save.isPending}>
-          Save
-        </button>
-      </form>
-      <form
-        className="form"
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          change.mutate();
-        }}
-      >
-        <h2>Change password</h2>
-        <p className="sub">This logs you out everywhere, including here.</p>
-        <label>
-          Current password
-          <input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-        </label>
-        <label>
-          New password <span className="hint">8 to 72 characters</span>
-          <input type="password" autoComplete="new-password" required minLength={8} value={next} onChange={(e) => setNext(e.target.value)} />
-        </label>
-        <ErrorLine error={change.error} />
-        <button type="submit" disabled={change.isPending}>
-          Change password
-        </button>
-      </form>
+    <section className="max-w-lg space-y-4">
+      <PageHeader title="Profile">{profile.data.email}</PageHeader>
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2">Details</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form
+            className="grid gap-4"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              save.mutate();
+            }}
+          >
+            <Label>
+              Full name
+              <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
+            </Label>
+            <Label>
+              Bio
+              <Textarea value={bio} onChange={(e) => setBio(e.target.value)} />
+            </Label>
+            <ErrorLine error={save.error} />
+            {save.isSuccess && <OkLine>Saved.</OkLine>}
+            <Button type="submit" className="justify-self-start" disabled={save.isPending}>
+              Save
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2">Change password</CardTitle>
+          <CardDescription>This logs you out everywhere, including here.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            className="grid gap-4"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              change.mutate();
+            }}
+          >
+            <Label>
+              Current password
+              <Input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+            </Label>
+            <Label>
+              <span>
+                New password <Hint>8 to 72 characters</Hint>
+              </span>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={next}
+                onChange={(e) => setNext(e.target.value)}
+              />
+            </Label>
+            <ErrorLine error={change.error} />
+            <Button type="submit" className="justify-self-start" disabled={change.isPending}>
+              Change password
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </section>
   );
 }

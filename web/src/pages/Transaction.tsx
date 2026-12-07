@@ -5,6 +5,12 @@ import { ErrorLine } from '../auth/Notice';
 import { LabelChip } from '../ops/LabelChip';
 import { money, shortId, when } from '../ops/format';
 import type { JournalLine, TimelineEntry, TransactionDetail } from '../ops/types';
+import { AlertTriangle } from 'lucide-react';
+import { Alert } from '@/components/ui/alert';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Facts, Muted, PageHeader, TwoColumns, link, mono } from '@/components/page';
+import { cn } from '@/lib/utils';
 
 const typeName = { CREDIT: 'Credit', DEBIT: 'Debit', VOID: 'Void' };
 const stepClass: Record<TimelineEntry['kind'], string> = { ok: 'ok', recovered: 'rec', refused: 'bad', info: 'info' };
@@ -26,7 +32,7 @@ export function Transaction() {
   if (!d) {
     return (
       <section>
-        <h1>Transaction</h1>
+        <PageHeader title="Transaction" />
         {q.isError && <ErrorLine error={notFound(q.error, 'No transaction with this id.')} />}
       </section>
     );
@@ -34,32 +40,42 @@ export function Transaction() {
   const t = d.transaction;
   return (
     <section>
-      <h1>
-        {typeName[t.type]} · {money(t.amount, t.currency)}
-      </h1>
-      <p className="sub">
-        <LabelChip label={d.label.label} attention={d.label.attention} /> {d.label.what}
-      </p>
+      <PageHeader title={`${typeName[t.type]} · ${money(t.amount, t.currency)}`}>
+        <span className="flex flex-wrap items-center gap-2">
+          <LabelChip label={d.label.label} attention={d.label.attention} /> {d.label.what}
+        </span>
+      </PageHeader>
       {q.isError && <ErrorLine error={q.error} />}
       {!d.signals.available && (
-        <p className="signals-note" role="note">
-          <b>Activity signals unavailable.</b> The logs can't be read right now, so the recovery, fraud and reconciler steps aren't shown. The
-          steps from the ledger's own record are complete.
-        </p>
+        <Alert tone="warn" role="note" className="mb-4">
+          <AlertTriangle aria-hidden />
+          <p>
+            <b>Activity signals unavailable.</b> The logs can't be read right now, so the recovery, fraud and reconciler steps aren't shown.
+            The steps from the ledger's own record are complete.
+          </p>
+        </Alert>
       )}
-      <div className="grid">
-        <div className="card">
-          <h3>What happened</h3>
-          <Timeline steps={d.timeline} />
-        </div>
-        <div>
-          <div className="card">
-            <h3>Double entry</h3>
-            <Journal lines={d.journal} status={t.status} />
-          </div>
+      <TwoColumns>
+        <Card>
+          <CardHeader>
+            <CardTitle>What happened</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Timeline steps={d.timeline} />
+          </CardContent>
+        </Card>
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Double entry</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Journal lines={d.journal} status={t.status} />
+            </CardContent>
+          </Card>
           <Traceability d={d} />
         </div>
-      </div>
+      </TwoColumns>
     </section>
   );
 }
@@ -73,21 +89,23 @@ function Timeline({ steps }: { steps: TimelineEntry[] }) {
   // Sorted here too: the order is the point of the screen.
   const sorted = [...steps].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return (
-    <ol className="timeline" aria-label="Timeline">
+    <ol className="timeline ml-1.5 border-l-2 pt-1" aria-label="Timeline">
       {sorted.map((s, i) => (
         <li key={i} className={stepClass[s.kind]}>
           <div>
-            <span className="t" data-testid="step-title">
+            <span className="font-semibold" data-testid="step-title">
               {s.title}
             </span>{' '}
-            <span className={`source ${s.source}`}>{s.source === 'ledger' ? 'ledger record' : 'logs'}</span>
+            <span className={cn('chip ml-1 px-1.5 text-[11px] font-medium', s.source === 'ledger' ? 'c-ok' : 'c-rec')}>
+              {s.source === 'ledger' ? 'ledger record' : 'logs'}
+            </span>
           </div>
           {s.actor && (
-            <div className="actor" data-testid="step-actor">
+            <div className="text-xs text-muted-foreground" data-testid="step-actor">
               by {s.actor}
             </div>
           )}
-          <div className="when">{when(s.at)}</div>
+          <div className="text-xs text-muted-foreground">{when(s.at)}</div>
           {s.detail && <div>{s.detail}</div>}
         </li>
       ))}
@@ -100,49 +118,56 @@ function Timeline({ steps }: { steps: TimelineEntry[] }) {
 function Journal({ lines, status }: { lines: JournalLine[]; status: string }) {
   if (lines.length === 0) {
     const why =
-      status === 'FAILED' ? 'No money moved: the transaction was refused.' : 'No money has moved yet: the transaction is still in progress.';
-    return <p className="sub">{why}</p>;
+      status === 'FAILED'
+        ? 'No money moved: the transaction was refused.'
+        : 'No money has moved yet: the transaction is still in progress.';
+    return <Muted>{why}</Muted>;
   }
   const cur = lines[0].currency;
   const into = lines.filter((l) => l.amount > 0).reduce((n, l) => n + l.amount, 0);
   const out = lines.filter((l) => l.amount < 0).reduce((n, l) => n - l.amount, 0);
   return (
     <>
-      <table aria-label="Double entry">
-        <thead>
-          <tr>
-            <th>Ledger</th>
-            <th className="num">Money in</th>
-            <th className="num">Money out</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table aria-label="Double entry">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Ledger</TableHead>
+            <TableHead className="text-right">Money in</TableHead>
+            <TableHead className="text-right">Money out</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {lines.map((l) => (
-            <tr key={l.id}>
-              <td>
+            <TableRow key={l.id}>
+              <TableCell>
                 {l.ledger_kind === 'USER' && l.account_id ? (
                   <>
-                    Account <Link to={`/accounts/${l.account_id}`}>{shortId(l.account_id)}</Link>
+                    Account{' '}
+                    <Link className={link} to={`/accounts/${l.account_id}`}>
+                      {shortId(l.account_id)}
+                    </Link>
                   </>
                 ) : (
                   `System: ${l.ledger_code ?? 'ledger'}`
                 )}
-              </td>
-              <td className="num">{l.amount > 0 ? money(l.amount, l.currency) : ''}</td>
-              <td className="num">{l.amount < 0 ? money(-l.amount, l.currency) : ''}</td>
-            </tr>
+              </TableCell>
+              <TableCell className="text-right whitespace-nowrap tabular-nums">{l.amount > 0 ? money(l.amount, l.currency) : ''}</TableCell>
+              <TableCell className="text-right whitespace-nowrap tabular-nums">
+                {l.amount < 0 ? money(-l.amount, l.currency) : ''}
+              </TableCell>
+            </TableRow>
           ))}
-          <tr className="total">
-            <td>Total</td>
-            <td className="num">{money(into, cur)}</td>
-            <td className="num">{money(out, cur)}</td>
-          </tr>
-        </tbody>
-      </table>
+          <TableRow className="font-semibold">
+            <TableCell>Total</TableCell>
+            <TableCell className="text-right whitespace-nowrap tabular-nums">{money(into, cur)}</TableCell>
+            <TableCell className="text-right whitespace-nowrap tabular-nums">{money(out, cur)}</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
       {into === out ? (
-        <p className="good">Balanced: money in equals money out.</p>
+        <p className="good mt-3 text-sm">Balanced: money in equals money out.</p>
       ) : (
-        <p className="bad">Not balanced: money in and money out differ. The reconciler reports this.</p>
+        <p className="bad mt-3 text-sm">Not balanced: money in and money out differ. The reconciler reports this.</p>
       )}
     </>
   );
@@ -150,52 +175,62 @@ function Journal({ lines, status }: { lines: JournalLine[]; status: string }) {
 
 function Traceability({ d }: { d: TransactionDetail }) {
   const t = d.transaction;
-  const txLink = (id: string) => <Link to={`/transactions/${id}`}>{shortId(id)}</Link>;
+  const txLink = (id: string) => (
+    <Link className={link} to={`/transactions/${id}`}>
+      {shortId(id)}
+    </Link>
+  );
   return (
-    <div className="card spaced-card" role="region" aria-label="Traceability">
-      <h3>Traceability</h3>
-      <dl className="facts">
-        <dt>Transaction</dt>
-        <dd className="mono">{t.id}</dd>
-        <dt>Account</dt>
-        <dd className="mono">
-          <Link to={`/accounts/${t.account_id}`}>{t.account_id}</Link>
-        </dd>
-        <dt>Requested by</dt>
-        <dd>{t.requested_by}</dd>
-        <dt>Trace id</dt>
-        <dd>
-          <span className="mono">{t.trace_id}</span>
-          {d.explore_url && (
+    <Card role="region" aria-label="Traceability">
+      <CardHeader>
+        <CardTitle>Traceability</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <Facts>
+          <dt>Transaction</dt>
+          <dd className={mono}>{t.id}</dd>
+          <dt>Account</dt>
+          <dd className={mono}>
+            <Link className={link} to={`/accounts/${t.account_id}`}>
+              {t.account_id}
+            </Link>
+          </dd>
+          <dt>Requested by</dt>
+          <dd>{t.requested_by}</dd>
+          <dt>Trace id</dt>
+          <dd>
+            <span className={mono}>{t.trace_id}</span>
+            {d.explore_url && (
+              <>
+                <br />
+                <a className={cn(link, 'text-info')} href={d.explore_url} target="_blank" rel="noreferrer">
+                  Open its logs in Grafana ↗
+                </a>
+              </>
+            )}
+          </dd>
+          {t.original_transaction_id && (
             <>
-              <br />
-              <a href={d.explore_url} target="_blank" rel="noreferrer">
-                Open its logs in Grafana ↗
-              </a>
+              <dt>Reverses</dt>
+              <dd className={mono}>{txLink(t.original_transaction_id)}</dd>
             </>
           )}
-        </dd>
-        {t.original_transaction_id && (
-          <>
-            <dt>Reverses</dt>
-            <dd className="mono">{txLink(t.original_transaction_id)}</dd>
-          </>
-        )}
-        {d.reversed_by && (
-          <>
-            <dt>Reversed by</dt>
-            <dd className="mono">{txLink(d.reversed_by)}</dd>
-          </>
-        )}
-        <dt>Created</dt>
-        <dd>{when(t.created_at)}</dd>
-        {t.settled_at && (
-          <>
-            <dt>Settled</dt>
-            <dd>{when(t.settled_at)}</dd>
-          </>
-        )}
-      </dl>
-    </div>
+          {d.reversed_by && (
+            <>
+              <dt>Reversed by</dt>
+              <dd className={mono}>{txLink(d.reversed_by)}</dd>
+            </>
+          )}
+          <dt>Created</dt>
+          <dd>{when(t.created_at)}</dd>
+          {t.settled_at && (
+            <>
+              <dt>Settled</dt>
+              <dd>{when(t.settled_at)}</dd>
+            </>
+          )}
+        </Facts>
+      </CardContent>
+    </Card>
   );
 }

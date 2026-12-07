@@ -6,6 +6,11 @@ import { labelName } from '../ops/LabelChip';
 import { TxTable } from '../ops/TxTable';
 import { between, clock, duration, num, percent } from '../ops/format';
 import type { FeedItem, Incident, Label, Monitor as MonitorData } from '../ops/types';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Alert } from '@/components/ui/alert';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Muted, PageHeader, Tile, Tiles as TileGrid, TwoColumns } from '@/components/page';
+import { cn } from '@/lib/utils';
 
 // POLL_MS is how often the Monitor refreshes while its tab is visible
 // (TanStack pauses the interval in a background tab, D§10 "about 3 s").
@@ -25,11 +30,10 @@ export function Monitor() {
   const m = q.data;
   return (
     <section>
-      <h1>Monitor</h1>
-      <p className="sub">
+      <PageHeader title="Monitor">
         Is money handled correctly right now, what went wrong, and how did the system recover? The last 10 minutes, refreshed every {POLL_MS / 1000} s
         {m ? `; updated ${clock(m.generated_at)}` : ''}.
-      </p>
+      </PageHeader>
       {q.isError && <ErrorLine error={q.error} />}
       {m && <Body m={m} />}
     </section>
@@ -41,31 +45,26 @@ function Body({ m }: { m: MonitorData }) {
   return (
     <>
       {!signals && (
-        <p className="signals-note" role="note">
-          <b>Activity signals unavailable.</b> The logs (Loki) can't be read right now, so outages, recoveries and the reconciler's result aren't
-          shown. Balances and transactions come from the ledger itself and are complete.
-        </p>
+        <Alert tone="warn" role="note" className="mb-4">
+          <AlertTriangle aria-hidden />
+          <p>
+            <b>Activity signals unavailable.</b> The logs (Loki) can't be read right now, so outages, recoveries and the reconciler's result aren't
+            shown. Balances and transactions come from the ledger itself and are complete.
+          </p>
+        </Alert>
       )}
       <Tiles m={m} />
       {signals && <Incidents incidents={m.incidents ?? []} now={m.generated_at} />}
-      <div className="grid">
+      <TwoColumns className="mt-4">
         <Feed feed={m.feed ?? []} />
-        <div className="card">
-          <Handled m={m} />
-          {signals && <SelfHealing items={m.self_healing ?? []} />}
-        </div>
-      </div>
+        <Card>
+          <CardContent className="space-y-6">
+            <Handled m={m} />
+            {signals && <SelfHealing items={m.self_healing ?? []} />}
+          </CardContent>
+        </Card>
+      </TwoColumns>
     </>
-  );
-}
-
-function Tile({ k, v, s, tone }: { k: string; v: string; s: string; tone?: string }) {
-  return (
-    <div className="tile">
-      <div className="k">{k}</div>
-      <div className={`v ${tone ?? ''}`.trim()}>{v}</div>
-      <div className="s">{s}</div>
-    </div>
   );
 }
 
@@ -93,7 +92,7 @@ function Tiles({ m }: { m: MonitorData }) {
 
   const ob = t.outbox;
   return (
-    <div className="tiles" role="region" aria-label="Totals">
+    <TileGrid role="region" aria-label="Totals">
       <Tile k="Transactions (last 10 min)" v={num(t.transactions.count)} s={`${t.transactions.per_second.toFixed(1)} / s`} />
       <Tile
         k="Handled correctly"
@@ -115,7 +114,7 @@ function Tiles({ m }: { m: MonitorData }) {
         tone={ob.oldest_age_ms > outboxSlowMs ? 'warnc' : ''}
         s={ob.pending > 0 ? `oldest ${duration(ob.oldest_age_ms)}` : 'all delivered'}
       />
-    </div>
+    </TileGrid>
   );
 }
 
@@ -123,25 +122,23 @@ function Tiles({ m }: { m: MonitorData }) {
 function Incidents({ incidents, now }: { incidents: Incident[]; now: string }) {
   const sorted = [...incidents].sort((a, b) => Number(b.active) - Number(a.active) || b.started_at.localeCompare(a.started_at));
   return (
-    <>
+    <div className="space-y-3">
       {sorted.map((inc) => {
         const head = inc.active
           ? `Incident in progress: ${inc.title} since ${clock(inc.started_at)} (${between(inc.started_at, now)})`
           : `Resolved: ${inc.title}, ${clock(inc.started_at)} to ${clock(inc.ended_at!)} (${between(inc.started_at, inc.ended_at!)})`;
         return (
           <div key={`${inc.kind}-${inc.started_at}`} className={inc.active ? 'banner' : 'banner resolved'} role="status" aria-label={head}>
-            <div className="icon" aria-hidden>
-              {inc.active ? '⚠️' : '✅'}
-            </div>
+            {inc.active ? <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warn" aria-hidden /> : <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-ok" aria-hidden />}
             <div>
               <b>{head}</b>
               <br />
-              {inc.text}
+              <span className="text-muted-foreground">{inc.text}</span>
             </div>
           </div>
         );
       })}
-    </>
+    </div>
   );
 }
 
@@ -151,25 +148,38 @@ function Feed({ feed }: { feed: FeedItem[] }) {
   const [only, setOnly] = useState<Label | null>(null);
   const shown = only ? feed.filter((f) => f.label === only) : feed;
   const filter = (l: Label | null, name: string, n: number) => (
-    <button key={name} type="button" className={`pill${only === l ? ' on' : ''}`} aria-pressed={only === l} onClick={() => setOnly(l)}>
+    <button
+      key={name}
+      type="button"
+      className={cn(
+        'cursor-pointer rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-accent',
+        only === l && 'border-foreground font-semibold text-foreground',
+      )}
+      aria-pressed={only === l}
+      onClick={() => setOnly(l)}
+    >
       {name} ({n})
     </button>
   );
   return (
-    <div className="card">
-      <h3>Live transactions</h3>
-      <div className="filters">
-        {filter(null, 'All', feed.length)}
-        {labels.map((l) => filter(l, labelName[l], feed.filter((f) => f.label === l).length))}
-      </div>
-      <TxTable label="Live transactions" items={shown} />
-      {feed.length === 0 && <p className="sub">No transactions yet.</p>}
-      {feed.length > 0 && shown.length === 0 && (
-        <p className="sub">
-          None of the newest {feed.length} transactions is {labelName[only!]}.
-        </p>
-      )}
-    </div>
+    <Card>
+      <CardHeader>
+        <CardTitle>Live transactions</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by outcome">
+          {filter(null, 'All', feed.length)}
+          {labels.map((l) => filter(l, labelName[l], feed.filter((f) => f.label === l).length))}
+        </div>
+        <TxTable label="Live transactions" items={shown} />
+        {feed.length === 0 && <Muted>No transactions yet.</Muted>}
+        {feed.length > 0 && shown.length === 0 && (
+          <Muted>
+            None of the newest {feed.length} transactions is {labelName[only!]}.
+          </Muted>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -180,7 +190,7 @@ const handledName: Record<MonitorData['handled'][number]['label'], [string, stri
   rejected: ['Rejected by a business rule', 'var(--bad)'],
   reversed: ['Reversed (voids)', 'var(--warn)'],
   timed_out: ['Timed out', 'var(--bad)'],
-  in_progress: ['Still in progress', 'var(--muted)'],
+  in_progress: ['Still in progress', 'var(--muted-foreground)'],
 };
 
 // Handled: a bar per way of handling, for the window. Recoveries and
@@ -191,15 +201,15 @@ function Handled({ m }: { m: MonitorData }) {
   const top = Math.max(1, ...known.map((h) => h.count));
   return (
     <>
-      <h3>How the last 10 minutes were handled</h3>
-      <ul className="bars" aria-label="How it was handled">
+      <CardTitle className="mb-3">How the last 10 minutes were handled</CardTitle>
+      <ul className="space-y-2 text-sm" aria-label="How it was handled">
         {m.handled.map((h) => {
           const [name, color] = handledName[h.label];
           const unknown = !m.signals.available && fromLogs(h.label);
           const width = unknown || h.count === 0 ? 0 : Math.max(3, (h.count / top) * 180);
           return (
-            <li key={h.label}>
-              <i style={{ width, background: color }} />
+            <li key={h.label} className="flex items-center gap-2">
+              <i className="block h-2.5 rounded-sm" style={{ width, background: color }} />
               {name} · {unknown ? 'unknown' : num(h.count)}
             </li>
           );
@@ -212,14 +222,14 @@ function Handled({ m }: { m: MonitorData }) {
 function SelfHealing({ items }: { items: { at: string; text: string }[] }) {
   return (
     <>
-      <h3 className="spaced">Self-healing activity</h3>
+      <CardTitle className="mb-3">Self-healing activity</CardTitle>
       {items.length === 0 ? (
-        <p className="sub">Nothing needed fixing in the last 30 minutes.</p>
+        <Muted>Nothing needed fixing in the last 30 minutes.</Muted>
       ) : (
-        <ul className="healing" aria-label="Self-healing activity">
+        <ul className="divide-y text-sm" aria-label="Self-healing activity">
           {items.map((h, i) => (
-            <li key={i}>
-              <span className="when">{clock(h.at)}</span>
+            <li key={i} className="py-1.5">
+              <span className="mr-2.5 text-muted-foreground tabular-nums">{clock(h.at)}</span>
               {h.text}
             </li>
           ))}
