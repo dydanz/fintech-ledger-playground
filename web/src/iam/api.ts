@@ -1,0 +1,91 @@
+import { api } from '../api/client';
+
+// Typed calls to the IAM API (A§1.3), through the console's relay at
+// /console/api/iam/*. iam-api's guard decides every call; the screens only
+// hide what the user can't do.
+
+export type UserStatus = 'active' | 'disabled';
+
+export type UserSummary = {
+  id: string;
+  email: string;
+  full_name: string;
+  status: UserStatus;
+  groups: string[];
+  created_at: string;
+  disabled_at: string | null;
+};
+
+export type UserPage = { users: UserSummary[]; next_cursor?: string };
+
+export type Membership = {
+  group_id: string;
+  group: string;
+  name: string;
+  expires_at: string | null;
+  expired: boolean;
+  granted_by: string;
+  granted_at: string;
+  reason: string;
+};
+
+export type Grant = { code: string; kind: string; group: string; role: string };
+
+export type UserDetail = UserSummary & {
+  bio: string;
+  password_changed_at: string | null;
+  memberships: Membership[] | null;
+  access: Grant[] | null;
+};
+
+export type GroupSummary = {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  created_by: string;
+  created_at: string;
+  members: number;
+  roles: string[];
+};
+
+// ChangeResult is a change's answer: {"cache"} for an addition, nothing (204)
+// for the rest. "stale" means saved, but logged-in users get it at their
+// next login.
+export type ChangeResult = { cache?: 'fresh' | 'stale' } | undefined;
+
+export type UserFilters = { q: string; group: string; status: string };
+
+export function usersPath(f: UserFilters, cursor: string): string {
+  const p = new URLSearchParams();
+  if (f.q) p.set('q', f.q);
+  if (f.group) p.set('group', f.group);
+  if (f.status) p.set('status', f.status);
+  if (cursor) p.set('cursor', cursor);
+  const qs = p.toString();
+  return `/iam/users${qs ? `?${qs}` : ''}`;
+}
+
+const seg = encodeURIComponent;
+
+export const iam = {
+  users: (f: UserFilters, cursor: string) => api<UserPage>(usersPath(f, cursor), { auth: true }),
+  user: (id: string) => api<UserDetail>(`/iam/users/${seg(id)}`, { auth: true }),
+  groups: () => api<{ groups: GroupSummary[] }>('/iam/groups', { auth: true }).then((r) => r.groups ?? []),
+
+  userAction: (id: string, action: 'disable' | 'enable' | 'sessions/revoke', reason: string) =>
+    api<ChangeResult>(`/iam/users/${seg(id)}/${action}`, { method: 'POST', auth: true, body: { reason } }),
+
+  // putMember adds a member, or sets their expiry; without expiresAt the
+  // membership is permanent.
+  putMember: (groupId: string, userId: string, reason: string, expiresAt?: string) =>
+    api<ChangeResult>(`/iam/groups/${seg(groupId)}/members/${seg(userId)}`, {
+      method: 'PUT',
+      auth: true,
+      body: expiresAt ? { reason, expires_at: expiresAt } : { reason },
+    }),
+
+  // deleteMember sends the reason in the body (Review Focus 3).
+  deleteMember: (groupId: string, userId: string, reason: string) =>
+    api<ChangeResult>(`/iam/groups/${seg(groupId)}/members/${seg(userId)}`, { method: 'DELETE', auth: true, body: { reason } }),
+};

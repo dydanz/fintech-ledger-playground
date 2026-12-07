@@ -14,6 +14,8 @@ import { NotFound } from './pages/NotFound';
 import { RequireAuth } from './auth/RequireAuth';
 import { RequirePage } from './auth/RequirePage';
 import { IAMPlaceholder } from './iam/Placeholder';
+import { User } from './iam/User';
+import { Users } from './iam/Users';
 import { setUnauthorizedHandler } from './api/client';
 
 // page is a screen behind a login and its page code (internal/iam/catalog):
@@ -41,17 +43,8 @@ export function App() {
         <Route path="transactions/:id" element={page('page.transaction', <Transaction />)} />
         <Route path="accounts" element={page('page.accounts', <Accounts />)} />
         <Route path="accounts/:id" element={page('page.account', <Account />)} />
-        <Route
-          path="iam/users"
-          element={page(
-            'page.iam.users',
-            <IAMPlaceholder title="Users" what="Find a user, see their groups and access, disable them or end their sessions." />,
-          )}
-        />
-        <Route
-          path="iam/users/:id"
-          element={page('page.iam.user', <IAMPlaceholder title="User" what="One user's groups, access and actions." />)}
-        />
+        <Route path="iam/users" element={page('page.iam.users', <Users />)} />
+        <Route path="iam/users/:id" element={page('page.iam.user', <User />)} />
         <Route
           path="iam/groups"
           element={page('page.iam.groups', <IAMPlaceholder title="Groups" what="Groups, their members and roles." />)}
