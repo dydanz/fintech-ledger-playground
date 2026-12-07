@@ -75,7 +75,7 @@ These are applied to the TRD in the same docs PR as this plan.
 | **M1** Schema, catalog, audit, AuthN | T§4, T§5, T§7.1, T§7.3 (CLI) | M1.1 rename; M1.2–M1.4 schema, catalog, audit; M1.5 AuthN |
 | **M2** Guard | T§6 | M2.1–M2.2 access cache and guard; M2.3 switch the services; M2.4 Redis ACLs, drop `users.role` |
 | **M3** Admin and accountability | T§7.2, T§8, T§9 | M3.1–M3.2 admin service and API; M3.3 jobs, events, alerts, docs; M3.4 load |
-| **M4** Console screens | T§10 M4 | After the UI revamp; planned then |
+| **M4** Console screens | T§10 M4 | M4.1 the revamp (Tailwind + shadcn); M4.2 menu, page access, IAM proxy; M4.3–M4.5 users, groups and roles, audit; M4.6 smoke and docs |
 | **M5** Maker-checker | Q5 | **Postponed** |
 
 ## 2. Working conventions
@@ -548,9 +548,134 @@ These are applied to the TRD in the same docs PR as this plan.
 
 **End of M3:** all tests, a summary, and a stop for your go-ahead.
 
-### M4: Console screens (planned after the UI revamp)
+### M4: Console screens
 
-Users, groups, roles and audit screens; the menu from `GET /api/v1/iam/me`; page entries for each new screen (the catalog test in M1.3 forces them). This will be planned in detail once the Tailwind + shadcn layout from the v2 mockup is in `main`.
+**Planned 2026-12-07.** The plan scheduled M4 after the UI revamp, which wasn't on `main` when M3 closed. M4 therefore starts with the revamp itself (M4.1), so the IAM screens are built once, on the new layout.
+
+**Goal:** the console looks like mockup v2 (`spec/mockups/2026-12-05 console-monitor-v2.html`), its menu comes from `GET /api/v1/iam/me`, and an `iam-admin` manages users, groups and roles, and an `auditor` reads them and the audit log, without `curl`.
+
+**Architecture:**
+- **Styling:** Tailwind CSS v4 through `@tailwindcss/vite`, and shadcn/ui components copied into `web/src/components/ui/` (they're source, not a dependency). The theme tokens are the mockup's: the neutral "zinc" base, `--radius: 0.625rem`, and light and dark. This replaces the C3 decision of one plain stylesheet and no component library (Web Console Design §4).
+- **CSP stays `default-src 'self'`** (`internal/console/server.go`). No inline `<style>` elements, no `style=""` in markup, no fonts or scripts from other origins. Components that inject a `<style>` element at runtime are not used. Radix Dialog's scroll lock does that (`react-remove-scroll`), so dialogs are the native `<dialog>` element styled as shadcn's Dialog. Each M4 PR's evidence includes a browser check of the built app with zero `securitypolicyviolation` events.
+- **The menu is data:** the sidebar shows a page only if its code is in `access.pages` from `/iam/me`. `RequireOps` and `isOps` (a group check) are replaced by `RequirePage(code)`, which shows a "no access" panel. As before, this only decides what's shown: every API the page calls is still checked by the guard (T§6.3).
+- **The console proxies the IAM API:** `/console/api/iam/*` passes through to iam-api's `/api/v1/iam/*` with the user's own token, like `authRoutes`. iam-api's guard decides; the console adds no token and no access check of its own. One explicit proxy route per IAM route (no wildcard), with the query string kept on the lists.
+- **Write controls follow `access.api`:** a button whose API code the user lacks isn't shown. iam-api refuses the call anyway.
+- **Every change goes through one reason dialog:** it requires 10–500 characters (trimmed, the server's rule) before the button is enabled, maps the admin errors (A§1.3) to plain sentences, and shows a notice when the answer is `{"cache":"stale"}`.
+
+**Tech Stack:** React 19, TypeScript, Vite, React Router, TanStack Query (unchanged); added: `tailwindcss`, `@tailwindcss/vite`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` (icons), and the individual Radix primitives that don't inject styles, only where a component needs one. Versions are pinned in `package-lock.json`. The build stays in Docker (`Dockerfile.console`, `make test-web`): there's no Node.js on the host.
+
+**New page entries** (Task M4.2 to M4.5; `TestWebRoutesHavePages` forces one per route, and `TestPageNeedsGrantedTogether` that a role granting a page grants its `Needs`):
+
+| Code | Path | Needs | Roles |
+| :--- | :--- | :--- | :--- |
+| `page.iam.users` | `/iam/users` | `iam.users.list` | `auditor`, `iam-admin` |
+| `page.iam.user` | `/iam/users/:id` | `iam.users.get` | `auditor`, `iam-admin` |
+| `page.iam.groups` | `/iam/groups` | `iam.groups.list` | `auditor`, `iam-admin` |
+| `page.iam.group` | `/iam/groups/:id` | `iam.groups.get` | `auditor`, `iam-admin` |
+| `page.iam.roles` | `/iam/roles` | `iam.roles.list` | `auditor`, `iam-admin` |
+| `page.iam.role` | `/iam/roles/:id` | `iam.roles.get`, `iam.access.list` | `auditor`, `iam-admin` |
+| `page.iam.audit` | `/iam/audit` | `iam.audit.list` | `auditor`, `iam-admin` |
+| `page.iam.access` | `/iam/access` | `iam.access.list` | `auditor`, `iam-admin` |
+
+`super-admin` gets them all through the catalog sync, as it does every entry.
+
+**M4 Review Focus:**
+1. **A page the user lacks, opened by URL.** Expected: the "no access" panel, and no API call for the page's data. Test: `RequirePage` in Vitest (M4.2).
+2. **A hidden button, called anyway.** An auditor `PUT`s a membership through the console proxy. Expected: `403` from iam-api's guard, relayed as is, and an `iam.authz` `not_granted` event from iam-api. Test: `TestIAMProxyRelaysGuardRefusal` (M4.2).
+3. **A `DELETE` with a reason.** Some clients drop DELETE bodies. Expected: the console sends the reason in the body, and the proxy relays the body and keeps `?reason=` if given; the audit row has the reason. Test: `TestIAMProxyRelaysDeleteBody` (M4.2) and `make smoke-console` (M4.6).
+4. **The CSP.** Expected: no `securitypolicyviolation` while every screen is opened, in light and dark. Checked by hand with a headless browser in each PR's evidence.
+5. **The admin changes their own access from the console.** Expected: the `403 self_change` answer is shown in the dialog as a sentence, and nothing changes. Test: Vitest on the reason dialog (M4.3).
+
+#### Task M4.1: The revamp: Tailwind, shadcn components, the sidebar layout
+
+**Files:**
+- Modify: `web/package.json`, `web/package-lock.json`, `web/vite.config.ts`, `web/tsconfig.json` (the `@/` path alias), `web/index.html` (the `dark` class set before React renders, from `localStorage`, with no inline script: a small `theme.ts` imported first).
+- Create: `web/src/index.css` (Tailwind and the theme tokens), `web/src/lib/utils.ts` (`cn`), `web/src/components/ui/` (`button`, `card`, `badge`, `table`, `input`, `label`, `alert`, `separator`, `skeleton`, `tabs`, `dialog` on `<dialog>`), `web/src/components/AppSidebar.tsx`, `web/src/components/ThemeToggle.tsx`.
+- Modify: `web/src/components/Layout.tsx` (sidebar, header with breadcrumb and theme toggle, user block with log out) and every page: Monitor, Transactions, Transaction, Accounts, Account, My account, Login, Register, Profile, Not found. `web/src/ops/*` (tiles, chips, tables) move onto the components.
+- Delete: `web/src/styles.css`.
+- Modify: `spec/2026-11-10 Web Console Design - Ledger Trust Monitor.md` §4 (the styling decision) and §5 (the layout).
+
+**Rules:**
+- Behaviour doesn't change: same routes, same API calls, same polling, same text for the states (loading, empty, error, signals unavailable). The existing 85 Vitest tests pass with at most changes to how they find elements, never to what they assert.
+- The sidebar groups follow the mockup: **Operations** (Monitor, Transactions, Accounts) and **You** (My account, Profile). Until M4.2 the Operations group still uses `isOps`.
+- Every control has an accessible name; colour is never the only signal (labels keep their text).
+
+- [ ] **Step 1:** Add the tooling and the components; `npm run build` and `make test-web` pass with the old pages unchanged.
+- [ ] **Step 2:** Move the layout and each page, one commit per screen group.
+- [ ] **Step 3:** New tests: `Layout` renders the sidebar groups and toggles dark mode (persisted); a test that `index.html` and the built CSS contain no inline `<style>` or `style=` markup.
+- [ ] **Step 4:** Rebuild the console image, run `make smoke-console`, and open every screen in a headless browser, light and dark: screenshots for the PR, and zero CSP violations.
+- [ ] **Step 5:** Commit `feat(console): Tailwind and shadcn layout from mockup v2`.
+
+#### Task M4.2: The menu from `/iam/me`, page access, the IAM proxy
+
+**Files:**
+- Modify: `internal/console/proxy.go`: `iamRoutes`, one per route of A§1.2–1.3 (22), to iam-api with operations `iam_me`, `iam_users_list`, … (named after the access code). Lists keep the query string.
+- Modify: `internal/console/server.go`: mount them under `/console/api/iam`.
+- Create: `web/src/auth/useMe.ts` (`/iam/me`, cached with the profile's lifetime, cleared at log out), `web/src/auth/RequirePage.tsx`, `web/src/auth/can.ts` (`canPage(me, code)`, `canAPI(me, code)`).
+- Modify: `App.tsx` (each route wrapped in `RequirePage` with its code), `AppSidebar.tsx` (items filtered by `access.pages`; an **Access** group for the IAM pages; the user block shows the groups and the session's expiry and idle times from `/iam/me`).
+- Delete: `RequireOps.tsx`, `isOps`.
+- Modify: `internal/iam/catalog/catalog.go`: the eight page entries above. `.claude/rules/observability-logging.md`: the new `operation` names on `dependency.call` (console.proxy, `dependency=iam-api`).
+
+- [ ] **Step 1: Write the failing tests:**
+  - Go: `TestIAMProxyRoutesMatchCatalog` (every `iam-api` catalog entry under `/api/v1/iam` has exactly one proxy route, and the reverse); `TestIAMProxyRelaysGuardRefusal` (Review Focus 2); `TestIAMProxyRelaysDeleteBody` (Review Focus 3); `TestConsoleRoutesBehindTheGuard` still passes.
+  - Vitest: the menu for a customer, an ops user, an auditor and a super admin; `RequirePage` (Review Focus 1); the session block's times.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement. The IAM pages are placeholders ("coming in M4.3") so the routes and entries exist.
+- [ ] **Step 4:** Rerun. Expected: PASS. Mutation checks: drop a page code from `App.tsx` (the Go walk fails); show a page without its code (Vitest fails); remove one proxy route (the catalog match fails).
+- [ ] **Step 5:** Commit `feat(console): menu and page access from /iam/me, IAM proxy`.
+
+#### Task M4.3: Users
+
+**Files:** `web/src/iam/Users.tsx`, `User.tsx`, `ReasonDialog.tsx`, `errors.ts`, `api.ts` (typed calls), tests beside them.
+
+- **`/iam/users`:** search (`q`, debounced), group and status filters in the URL's query, the table (email, name, status badge, groups, created), and **Load more** from `next_cursor`.
+- **`/iam/users/:id`:**
+  - summary (status, created, password changed, disabled at);
+  - memberships with expiry ("expires in 12 days", expired shown greyed), who granted it, when, and the reason;
+  - effective access grouped by kind, each code with the group and role it comes from;
+  - actions, each through `ReasonDialog` and shown only with its API code: **Disable** / **Enable**, **End sessions**, **Add to group** (group picker, optional expiry within 90 days, validated before sending), **Remove from group**, **Change expiry**.
+- **`ReasonDialog`:** the reason field (10–500 characters, counter), the action's summary, the error sentences for `reason_required`, `invalid_request`, `self_change`, `last_admin`, `not_found`, `conflict`, `session_store_unavailable` and `unavailable`, and the `cache: stale` notice after success. On success, the affected queries are invalidated.
+
+- [ ] **Step 1: Failing tests (Vitest):** the list pages with `next_cursor`; filters round-trip through the URL; an auditor sees no action buttons; `ReasonDialog` keeps the button disabled under 10 characters, sends the trimmed reason, and shows `self_change` and `last_admin` as sentences (Review Focus 5); the stale notice; an expiry 91 days out is refused before sending.
+- [ ] **Steps 2–4:** FAIL, implement, PASS. Mutation check: allow a 9-character reason (Vitest fails).
+- [ ] **Step 5:** Commit `feat(console): IAM users screens`.
+
+#### Task M4.4: Groups and roles
+
+**Files:** `web/src/iam/Groups.tsx`, `Group.tsx`, `Roles.tsx`, `Role.tsx`, `AccessPicker.tsx`, tests.
+
+- **`/iam/groups`:** the table (code, name, members, roles) and **New group** (code, name, description, reason; `409 conflict` shown on the code field).
+- **`/iam/groups/:id`:** edit name and description; the members (add a user by email search through `iam.users.list`, optional expiry; remove; change expiry); the roles (add, remove). Removing a member or role says what it does: "they lose this access on their next request".
+- **`/iam/roles`:** the table (code, name, privileged badge, entries, groups) and **New role** (with `privileged`, fixed after creation, said so).
+- **`/iam/roles/:id`:** edit; the access entries, grouped by service and kind, with grant and revoke through `AccessPicker` (the live catalog from `iam.access.list`, filterable, retired entries hidden); the groups that have the role. The `super-admin` role is read only, with the reason shown ("the catalog sync grants it every entry").
+- A grant of a privileged role, or to a group holding one, warns in the dialog that it raises the `iam-privileged-grant` ticket.
+
+- [ ] **Step 1: Failing tests (Vitest):** create group with a conflict; add and remove a member; the privileged warning; `super-admin` has no grant controls; the picker hides retired entries.
+- [ ] **Steps 2–4:** FAIL, implement, PASS.
+- [ ] **Step 5:** Commit `feat(console): IAM groups and roles screens`.
+
+#### Task M4.5: Audit and catalog
+
+**Files:** `web/src/iam/Audit.tsx`, `Access.tsx`, tests.
+
+- **`/iam/audit`:** newest first; filters `actor` (a user, or `system` / `cli` / `anonymous`), `target`, `action`, `from`, `to` in the URL; **Load more** from `next_cursor`. Each row shows time, actor (linked to the user), action, target (linked to the user, group or role), reason, and expands to `before` / `after` and the request id. Links from the user, group and role screens open the audit pre-filtered on that target.
+- **`/iam/access`:** the catalog, read only: code, kind, service, method, path, description, retired, filterable by kind and service.
+
+- [ ] **Step 1: Failing tests (Vitest):** paging appends without duplicates; filters round-trip; a `system` actor isn't a link; the target links resolve to the right screen.
+- [ ] **Steps 2–4:** FAIL, implement, PASS.
+- [ ] **Step 5:** Commit `feat(console): IAM audit and catalog screens`.
+
+#### Task M4.6: Smoke, docs, screenshots
+
+**Files:**
+- Modify: `scripts/smoke-console.sh`: through the console proxy, as a super admin: create a group, add the smoke user to `operations` with a reason (replacing today's `psql` insert, an M3 leftover), check the user's next ops request passes, remove a member with a `DELETE` body reason, and find both changes in `/console/api/iam/audit`.
+- Modify: `spec/2026-11-10 Web Console Design - Ledger Trust Monitor.md` (§5.5 the IAM screens), `spec/2026-12-05 IAM API Reference.md` (the console is a client), `spec/2026-11-10 Operations Guide.md` §1.1 (managing access in the console), `README.md`.
+
+- [ ] **Step 1:** Extend the smoke, run it on a fresh `-p iamconsole` stack.
+- [ ] **Step 2:** Screenshots of every IAM screen, light and dark, as a super admin and as an auditor, attached to the PR; the CSP check.
+- [ ] **Step 3:** Commit `docs(console): IAM screens; smoke through the console`.
+
+**End of M4:** the full regression on the Mac, a summary on the M4 issue, and a stop for your go-ahead.
 
 ### M5: Maker-checker for privileged grants (postponed)
 

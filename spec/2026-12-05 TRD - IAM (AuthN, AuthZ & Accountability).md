@@ -318,7 +318,7 @@ Events follow the catalog format in `.claude/rules/observability-logging.md`, an
 | **M1** Schema and AuthN | Schema `iam` with the new tables; catalog and seed; data migration: `role = 'ops'` → `operations`, every user → `customers`. *Amended:* `user_role_changes` is kept, frozen, rather than copied; the audit chain starts with one `iam.migrated` row. iam-api serves the AuthN routes with 6 h sessions. | All of auth-api's tests pass against iam-api. |
 | **M2** Guard | `internal/iam/guard`, the catalog tests, `iam:access` sets. ledger-api user routes and the console move to the guard; the console's proxy points at iam-api. auth-api leaves compose; `users.role` and `grant-role` are dropped. | Today's smoke tests (`smoke`, `smoke-console`) pass unchanged; an ops user is refused once removed from `operations`, on the next request. |
 | **M3** Admin and accountability | Admin API, audit chain and verifier, lockout, idle timeout, alerts, dashboard. | §12 passes, including the mutation checks. |
-| **M4** Console screens | Users, groups, roles and audit screens in the revamped console; menu from `/api/v1/iam/me`. | After the UI revamp. |
+| **M4** Console screens | Users, groups, roles and audit screens in the revamped console; menu from `/api/v1/iam/me`. | Starts with the UI revamp (plan Task M4.1). |
 | **M5** Maker-checker | **Postponed** (Q5). Pending changes table and approval flow for privileged grants. | |
 
 **Sessions at cutover:** existing tokens are valid for at most an hour and have no `iam:access` set. The guard treats a missing set as "no access" (`403`), so users log in once after the switch. That's acceptable for a playground and simpler than backfilling sets.
