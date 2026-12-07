@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
+.PHONY: up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -59,6 +59,9 @@ load: ## TRD §13.4 ledger load (PROFILE=full: 30 min at 300 TPS + 10 hot accoun
 load-up: ## make up for a load run: fraud thresholds out of the way (it measures writes, not freezes) and production-like Postgres memory and WAL settings
 	FRAUD_TOPUP_MAX=1000000000 FRAUD_DEBIT_MAX_COUNT=1000000000 FRAUD_DEBIT_LIMITS=IDR:1000000000000000 \
 	PG_SHARED_BUFFERS=1GB PG_MAX_WAL_SIZE=8GB PG_CHECKPOINT_TIMEOUT=15min PG_WAL_COMPRESSION=lz4 $(MAKE) up
+
+load-iam: ## IAM M3.4 load check: logins at 50/s and the guarded ledger read at 300/s, pre-IAM code (BASE_REF=b9966d0) against HEAD on throwaway stacks; needs the default ports free. Results in load-results/iam-<run>/
+	./scripts/load/iam-check.sh
 
 chaos: ## TRD §13.5 fault drill, FAULT=redis|kafka|postgres|worker. It stops and kills containers: use a throwaway COMPOSE_PROJECT_NAME started with make load-up
 	FAULT=$(FAULT) ./scripts/chaos/run.sh
