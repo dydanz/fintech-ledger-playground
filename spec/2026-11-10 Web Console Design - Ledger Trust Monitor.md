@@ -74,12 +74,16 @@ ledger-console (new Go service: serves the built SPA + /console/api/*)
 
 **SPA** (`web/`):
 - **Stack:** React 19 with TypeScript, built with Vite.
-- **Libraries:** React Router for pages and TanStack Query for fetching and polling. No component library; plain CSS. *Decided in C3 (#55):* one shared stylesheet, `web/src/styles.css`, rather than CSS modules. The screens share a small set of classes (tiles, cards, chips, the timeline), and one file keeps them consistent with no build step.
+- **Libraries:** React Router for pages and TanStack Query for fetching and polling.
+- **Styling** (since IAM M4.1, replacing C3's one plain stylesheet, `web/src/styles.css`): Tailwind CSS v4 through `@tailwindcss/vite`, and shadcn/ui components copied into `web/src/components/ui/` as source, not a dependency. The theme tokens are mockup v2's, in `web/src/index.css`: the neutral "zinc" base, `--radius: 0.625rem`, light and dark.
+  - **Tones are named classes** (`chip`, `c-ok`, `c-rec`, `c-rej`, `c-warn`, `c-bad`, `good`, `bad`, `banner resolved`, the timeline's step kinds), defined with `@apply` in `index.css`. They carry meaning (how a transaction was handled), so the screens and tests use them rather than colour utilities.
+  - **The CSP stays `default-src 'self'`.** Tailwind builds one static CSS file. Nothing injects a `<style>` element at runtime: that rules out Radix Dialog's scroll lock, so dialogs use the native `<dialog>`. The dark theme is set by `web/src/lib/theme.ts`, imported first by `main.tsx`, not by an inline script. `web/src/lib/csp.test.ts` checks `index.html`.
+  - **Layout:** a sidebar with the menu in groups (Operations: Monitor, Transactions, Accounts; You: My account), the user's block with Profile and Log out, and a header with a breadcrumb and the light/dark toggle (remembered in `localStorage`).
 - **Tests:** Vitest and React Testing Library.
 
 ## 5. Screens
 
-The reviewed mockup, [`mockups/2026-11-10 console-monitor-v1.html`](mockups/2026-11-10%20console-monitor-v1.html) (open it in a browser), is the baseline: Monitor and Transaction detail, with numbers from the chaos drills. Changes from it are noted.
+The reviewed mockup, [`mockups/2026-11-10 console-monitor-v1.html`](mockups/2026-11-10%20console-monitor-v1.html) (open it in a browser), is the baseline: Monitor and Transaction detail, with numbers from the chaos drills. Changes from it are noted. The look follows [`mockups/2026-12-05 console-monitor-v2.html`](mockups/2026-12-05%20console-monitor-v2.html) since IAM M4.1: the same screens and content, in Tailwind and shadcn/ui.
 
 ### 5.1 Monitor (`/`)
 
