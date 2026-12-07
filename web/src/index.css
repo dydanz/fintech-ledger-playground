@@ -1,0 +1,183 @@
+/*
+ * The console's styles: Tailwind CSS v4 and shadcn/ui's theme tokens, as in
+ * spec/mockups/2026-12-05 console-monitor-v2.html (neutral "zinc" base,
+ * --radius 0.625rem, light and dark). Built into one static file: the CSP
+ * (default-src 'self') allows no inline <style>.
+ */
+@import 'tailwindcss';
+
+/* Dark mode follows the `dark` class on <html> (theme.ts), not the OS alone. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #ffffff;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #a1a1aa;
+  --sidebar: #fafafa;
+  --ok: #16a34a;
+  --ok-bg: #f0fdf4;
+  --ok-line: #bbf7d0;
+  --info: #2563eb;
+  --info-bg: #eff6ff;
+  --info-line: #bfdbfe;
+  --warn: #d97706;
+  --warn-bg: #fffbeb;
+  --warn-line: #fde68a;
+  --bad: #dc2626;
+  --bad-bg: #fef2f2;
+  --bad-line: #fecaca;
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #111113;
+  --card-foreground: #fafafa;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
+  --accent: #1f1f23;
+  --accent-foreground: #fafafa;
+  --primary: #fafafa;
+  --primary-foreground: #18181b;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #52525b;
+  --sidebar: #0c0c0e;
+  --ok: #4ade80;
+  --ok-bg: #052e16;
+  --ok-line: #14532d;
+  --info: #60a5fa;
+  --info-bg: #0b1a33;
+  --info-line: #1e3a8a;
+  --warn: #fbbf24;
+  --warn-bg: #2a1d05;
+  --warn-line: #78350f;
+  --bad: #f87171;
+  --bad-bg: #2a0a0a;
+  --bad-line: #7f1d1d;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-line: var(--ok-line);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-info-line: var(--info-line);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-line: var(--warn-line);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-bad-line: var(--bad-line);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-sm antialiased;
+  }
+  h1 {
+    @apply text-2xl font-semibold tracking-tight;
+  }
+}
+
+/*
+ * Tones: how a transaction, an account or a step was handled. They're named
+ * classes rather than utilities because they carry meaning: the screens and
+ * their tests say "c-rej" (rejected), not a colour. Each tone has text, so
+ * colour is never the only signal.
+ */
+@layer components {
+  .chip {
+    @apply inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold whitespace-nowrap;
+  }
+  .c-ok {
+    @apply border-ok-line bg-ok-bg text-ok;
+  }
+  .c-rec {
+    @apply border-info-line bg-info-bg text-info;
+  }
+  .c-rej {
+    @apply border-bad-line bg-bad-bg text-bad;
+  }
+  .c-warn {
+    @apply border-warn-line bg-warn-bg text-warn;
+  }
+  .c-bad {
+    @apply border-bad bg-bad text-white dark:text-background;
+  }
+  .c-muted {
+    @apply border-border bg-muted text-muted-foreground;
+  }
+  .good {
+    @apply text-ok;
+  }
+  .warnc {
+    @apply text-warn;
+  }
+  .bad {
+    @apply text-bad;
+  }
+
+  /* An incident banner (D§5.1): amber while active, green once resolved. */
+  .banner {
+    @apply flex items-start gap-3 rounded-lg border border-warn-line bg-warn-bg p-4 text-foreground;
+  }
+  .banner.resolved {
+    @apply border-ok-line bg-ok-bg;
+  }
+
+  /* The Transaction timeline (D§5.2): a dot per step, coloured by kind. */
+  .timeline > li {
+    @apply relative mb-4 pl-5 before:absolute before:top-1.5 before:-left-[6px] before:size-2.5 before:rounded-full before:bg-muted-foreground;
+  }
+  .timeline > li.ok {
+    @apply before:bg-ok;
+  }
+  .timeline > li.rec {
+    @apply before:bg-info;
+  }
+  .timeline > li.bad {
+    @apply before:bg-bad;
+  }
+}
