@@ -49,6 +49,59 @@ export type GroupSummary = {
   roles: string[];
 };
 
+export type GroupMember = {
+  user_id: string;
+  email: string;
+  full_name: string;
+  status: UserStatus;
+  expires_at: string | null;
+  expired: boolean;
+  granted_by: string;
+  granted_at: string;
+  reason: string;
+};
+
+export type RoleRef = { id: string; code: string; name: string; privileged: boolean; granted_by: string; granted_at: string };
+
+export type GroupDetail = GroupSummary & { member_list: GroupMember[] | null; role_list: RoleRef[] | null };
+
+export type RoleSummary = {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  privileged: boolean;
+  created_by: string;
+  created_at: string;
+  access: number;
+  groups: string[];
+};
+
+export type AccessEntry = {
+  id: string;
+  code: string;
+  kind: 'api' | 'page' | string;
+  service: string;
+  method: string | null;
+  path: string;
+  description: string;
+  retired_at: string | null;
+};
+
+export type RoleAccess = AccessEntry & { granted_by: string; granted_at: string };
+
+export type RoleDetail = RoleSummary & {
+  access_list: RoleAccess[] | null;
+  group_list: { id: string; code: string; name: string }[] | null;
+};
+
+export type NewItem = { code: string; name: string; description: string; privileged?: boolean };
+export type Created = { id: string; code: string; name: string; description: string; privileged?: boolean };
+
+// The role the catalog sync grants every entry: its grants aren't changed
+// by hand (iam-api refuses with invalid_request).
+export const SUPER_ADMIN_ROLE = 'super-admin';
+
 // ChangeResult is a change's answer: {"cache"} for an addition, nothing (204)
 // for the rest. "stale" means saved, but logged-in users get it at their
 // next login.
@@ -72,6 +125,28 @@ export const iam = {
   users: (f: UserFilters, cursor: string) => api<UserPage>(usersPath(f, cursor), { auth: true }),
   user: (id: string) => api<UserDetail>(`/iam/users/${seg(id)}`, { auth: true }),
   groups: () => api<{ groups: GroupSummary[] }>('/iam/groups', { auth: true }).then((r) => r.groups ?? []),
+
+  group: (id: string) => api<GroupDetail>(`/iam/groups/${seg(id)}`, { auth: true }),
+  roles: () => api<{ roles: RoleSummary[] }>('/iam/roles', { auth: true }).then((r) => r.roles ?? []),
+  role: (id: string) => api<RoleDetail>(`/iam/roles/${seg(id)}`, { auth: true }),
+  access: () => api<{ access: AccessEntry[] }>('/iam/access', { auth: true }).then((r) => r.access ?? []),
+
+  createGroup: (g: NewItem, reason: string) =>
+    api<Created>('/iam/groups', { method: 'POST', auth: true, body: { code: g.code, name: g.name, description: g.description, reason } }),
+  updateGroup: (id: string, name: string, description: string, reason: string) =>
+    api<Created>(`/iam/groups/${seg(id)}`, { method: 'PATCH', auth: true, body: { name, description, reason } }),
+  createRole: (r: NewItem, reason: string) =>
+    api<Created>('/iam/roles', { method: 'POST', auth: true, body: { ...r, privileged: !!r.privileged, reason } }),
+  updateRole: (id: string, name: string, description: string, reason: string) =>
+    api<Created>(`/iam/roles/${seg(id)}`, { method: 'PATCH', auth: true, body: { name, description, reason } }),
+  putGroupRole: (groupId: string, roleId: string, reason: string) =>
+    api<ChangeResult>(`/iam/groups/${seg(groupId)}/roles/${seg(roleId)}`, { method: 'PUT', auth: true, body: { reason } }),
+  deleteGroupRole: (groupId: string, roleId: string, reason: string) =>
+    api<ChangeResult>(`/iam/groups/${seg(groupId)}/roles/${seg(roleId)}`, { method: 'DELETE', auth: true, body: { reason } }),
+  putRoleAccess: (roleId: string, accessId: string, reason: string) =>
+    api<ChangeResult>(`/iam/roles/${seg(roleId)}/access/${seg(accessId)}`, { method: 'PUT', auth: true, body: { reason } }),
+  deleteRoleAccess: (roleId: string, accessId: string, reason: string) =>
+    api<ChangeResult>(`/iam/roles/${seg(roleId)}/access/${seg(accessId)}`, { method: 'DELETE', auth: true, body: { reason } }),
 
   userAction: (id: string, action: 'disable' | 'enable' | 'sessions/revoke', reason: string) =>
     api<ChangeResult>(`/iam/users/${seg(id)}/${action}`, { method: 'POST', auth: true, body: { reason } }),

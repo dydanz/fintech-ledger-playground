@@ -14,6 +14,10 @@ import { NotFound } from './pages/NotFound';
 import { RequireAuth } from './auth/RequireAuth';
 import { RequirePage } from './auth/RequirePage';
 import { IAMPlaceholder } from './iam/Placeholder';
+import { Group } from './iam/Group';
+import { Groups } from './iam/Groups';
+import { Role } from './iam/Role';
+import { Roles } from './iam/Roles';
 import { User } from './iam/User';
 import { Users } from './iam/Users';
 import { setUnauthorizedHandler } from './api/client';
@@ -45,22 +49,10 @@ export function App() {
         <Route path="accounts/:id" element={page('page.account', <Account />)} />
         <Route path="iam/users" element={page('page.iam.users', <Users />)} />
         <Route path="iam/users/:id" element={page('page.iam.user', <User />)} />
-        <Route
-          path="iam/groups"
-          element={page('page.iam.groups', <IAMPlaceholder title="Groups" what="Groups, their members and roles." />)}
-        />
-        <Route
-          path="iam/groups/:id"
-          element={page('page.iam.group', <IAMPlaceholder title="Group" what="One group's members and roles." />)}
-        />
-        <Route
-          path="iam/roles"
-          element={page('page.iam.roles', <IAMPlaceholder title="Roles" what="Roles and the access each one grants." />)}
-        />
-        <Route
-          path="iam/roles/:id"
-          element={page('page.iam.role', <IAMPlaceholder title="Role" what="One role's access entries and groups." />)}
-        />
+        <Route path="iam/groups" element={page('page.iam.groups', <Groups />)} />
+        <Route path="iam/groups/:id" element={page('page.iam.group', <Group />)} />
+        <Route path="iam/roles" element={page('page.iam.roles', <Roles />)} />
+        <Route path="iam/roles/:id" element={page('page.iam.role', <Role />)} />
         <Route
           path="iam/audit"
           element={page(
