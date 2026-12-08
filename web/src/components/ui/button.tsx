@@ -11,6 +11,7 @@ export const buttonVariants = cva(
       variant: {
         default: 'bg-primary text-primary-foreground hover:bg-primary/90',
         outline: 'border bg-background hover:bg-accent hover:text-accent-foreground',
+        destructive: 'border border-bad-line bg-bad-bg text-bad hover:bg-bad hover:text-white',
         ghost: 'hover:bg-accent hover:text-accent-foreground',
         link: 'h-auto px-0 text-foreground underline-offset-4 hover:underline',
       },
