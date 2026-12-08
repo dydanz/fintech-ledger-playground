@@ -1,16 +1,18 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ErrorLine } from '../auth/Notice';
 import { canAPI, useMe } from '../auth/useMe';
 import { when } from '../ops/format';
 import { iam, type Membership, type UserDetail } from './api';
-import { Actor, UserStatusChip, checkExpiry, expiry, localInput, maxExpiryInput } from './format';
+import { Actor, UserStatusChip, checkExpiry, expiry } from './format';
+import { ExpiryField } from './ExpiryField';
+import { privilegedWarning, usePrivileged } from './shared';
 import { ReasonDialog } from './ReasonDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input, NativeSelect } from '@/components/ui/input';
-import { Hint, Label } from '@/components/ui/label';
+import { NativeSelect } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Facts, Muted, PageHeader, TwoColumns, link, mono } from '@/components/page';
 import { cn } from '@/lib/utils';
@@ -263,39 +265,21 @@ function Dialogs({ u, open, close }: { u: UserDetail; open: Open; close: () => v
   }
 }
 
-// ExpiryField is an optional expiry, in the user's local time, at most 90
-// days away (the server's rule, checked again before sending).
-function ExpiryField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const hintId = useId();
-  return (
-    <div className="grid gap-1.5">
-      <Label>
-        Expires
-        <Input
-          type="datetime-local"
-          value={value}
-          min={localInput(Date.now())}
-          max={maxExpiryInput()}
-          aria-describedby={hintId}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </Label>
-      <Hint id={hintId}>Optional, at most 90 days away. Leave it empty for a permanent membership.</Hint>
-    </div>
-  );
-}
-
 function AddToGroup({ u, close }: { u: UserDetail; close: () => void }) {
   const groups = useQuery({ queryKey: ['iam', 'groups'], queryFn: iam.groups });
   const current = new Set((u.memberships ?? []).filter((m) => !m.expired).map((m) => m.group_id));
   const choices = (groups.data ?? []).filter((g) => !current.has(g.id));
   const [groupId, setGroupId] = useState('');
   const [exp, setExp] = useState('');
+  const privileged = usePrivileged();
+  const chosen = choices.find((g) => g.id === groupId);
+  const held = privileged.group(chosen?.roles);
   return (
     <ReasonDialog
       title="Add to group"
       summary={`${u.email} gets the group's access on their next request.`}
       action="Add to group"
+      warning={chosen && held.length > 0 ? privilegedWarning(`${chosen.name || chosen.code} holds the privileged role ${held.join(', ')}.`) : undefined}
       check={() => (!groupId ? 'Choose a group.' : (checkExpiry(exp).error ?? null))}
       submit={(r) => iam.putMember(groupId, u.id, r, checkExpiry(exp).iso)}
       onClose={close}

@@ -28,6 +28,9 @@ export function ReasonDialog({
   check,
   submit,
   onClose,
+  onDone,
+  fieldError,
+  warning,
 }: {
   title: string;
   summary: ReactNode;
@@ -35,8 +38,14 @@ export function ReasonDialog({
   destructive?: boolean;
   children?: ReactNode;
   check?: () => string | null;
-  submit: (reason: string) => Promise<ChangeResult>;
+  submit: (reason: string) => Promise<unknown>;
   onClose: () => void;
+  // onDone runs after a change succeeds, with its answer (e.g. to open a
+  // new group). fieldError lets a caller show an error on its own field
+  // (a code that exists); it returns true when it did.
+  onDone?: (result: unknown) => void;
+  fieldError?: (err: unknown) => boolean;
+  warning?: ReactNode;
 }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
@@ -60,10 +69,11 @@ export function ReasonDialog({
     try {
       const res = await submit(reason.trim());
       await qc.invalidateQueries({ queryKey: ['iam'] });
-      if (res?.cache === 'stale') setStale(true);
+      if ((res as ChangeResult)?.cache === 'stale') setStale(true);
       else onClose();
+      onDone?.(res);
     } catch (err) {
-      setError(errorSentence(err));
+      if (!fieldError?.(err)) setError(errorSentence(err));
     } finally {
       setPending(false);
     }
@@ -83,6 +93,11 @@ export function ReasonDialog({
       ) : (
         <form className="space-y-4" onSubmit={onSubmit} noValidate>
           {children}
+          {warning && (
+            <Alert tone="warn" data-testid="privileged-warning">
+              {warning}
+            </Alert>
+          )}
           <div className="grid gap-1.5">
             <Label>
               Reason
