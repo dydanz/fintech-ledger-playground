@@ -13,7 +13,7 @@ Every route except register, login and the health checks needs `Authorization: B
 | Method | Path | Access | Body | Success |
 | :--- | :--- | :--- | :--- | :--- |
 | POST | `/api/v1/auth/register` | public | `{"email","password"}` | `201` user, who also joins the `customers` group |
-| POST | `/api/v1/auth/login` | public | `{"email","password"}` | `200 {"access_token","token_type":"Bearer","expires_in":21600,"expires_at"}`. A wrong password, an unknown email, a locked account and a disabled account all get the same `401 invalid_credentials`. `503 session_store_unavailable` when the failure count can't be read or written |
+| POST | `/api/v1/auth/login` | public | `{"email","password"}` | `200 {"access_token","token_type":"Bearer","expires_in":21600,"expires_at"}`. A wrong password, an unknown email, a locked account and a disabled account all get the same `401 invalid_credentials`. `429 too_many_attempts` with `Retry-After` (seconds) when the client address has `IAM_LOGIN_IP_FAILURES` failed logins (default 20) within `IAM_LOGIN_IP_WINDOW` (default 10 min), whatever the credentials. `503 session_store_unavailable` when a failure count can't be read or written |
 | POST | `/api/v1/auth/logout` | `iam.session.logout` | – | `204` |
 | GET | `/api/v1/users/profile` | `iam.profile.read` | – | `200` user |
 | PUT | `/api/v1/users/profile` | `iam.profile.update` | `{"full_name"?, "bio"?}` | `200` user |

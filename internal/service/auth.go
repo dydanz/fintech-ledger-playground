@@ -36,7 +36,17 @@ var (
 	ErrWrongPassword = errors.New("current password is incorrect")
 	// ErrSessionStore wraps a session store failure the caller can retry.
 	ErrSessionStore = errors.New("session store unavailable")
+	// ErrTooManyAttempts: the client address has too many failed logins in
+	// the window (IAM phase H). Returned as a *TooManyAttemptsError.
+	ErrTooManyAttempts = errors.New("too many failed logins from this address")
 )
+
+// TooManyAttemptsError is ErrTooManyAttempts with the time left in the
+// address's window, for Retry-After.
+type TooManyAttemptsError struct{ RetryAfter time.Duration }
+
+func (e *TooManyAttemptsError) Error() string        { return ErrTooManyAttempts.Error() }
+func (e *TooManyAttemptsError) Is(target error) bool { return target == ErrTooManyAttempts }
 
 // ValidationError is returned for bad client input.
 type ValidationError struct{ Msg string }
@@ -77,6 +87,13 @@ type Lockout interface {
 	Locked(ctx context.Context, userID string) (bool, error)
 	Fail(ctx context.Context, userID string) (count int, err error)
 	Reset(ctx context.Context, userID string) error
+}
+
+// IPLimiter counts failed logins per client address (session.IPLimit).
+// An address that doesn't parse is neither limited nor counted.
+type IPLimiter interface {
+	Limited(ctx context.Context, addr string) (limited bool, failures int, retryAfter time.Duration, err error)
+	Fail(ctx context.Context, addr string) (count int, err error)
 }
 
 // LockoutFailures and lockoutWindow mirror session.LockoutFailures and
@@ -132,6 +149,7 @@ type AuthService struct {
 	history    TokenHistory
 	sessions   SessionStore
 	lockout    Lockout
+	ipLimit    IPLimiter // nil: no per-address limit
 	rec        Recorder
 	access     AccessBuilder
 	bcryptCost int
@@ -217,7 +235,18 @@ type LoginResult struct {
 	ExpiresIn time.Duration
 }
 
+// SetIPLimiter turns on the per-address limit on failed logins (IAM phase
+// H); nil turns it off. Call it before serving.
+func (s *AuthService) SetIPLimiter(l IPLimiter) { s.ipLimit = l }
+
 // Login verifies credentials and issues a token (TRD §5.3).
+//
+// First, before the user lookup and bcrypt, the client address's failed
+// logins are checked (SetIPLimiter): an address at the limit gets a
+// *TooManyAttemptsError, whatever the credentials. Every failure below
+// (unknown email, wrong password, locked, disabled) counts against the
+// address; a success doesn't. A Redis error on either fails the login closed
+// (ErrSessionStore), as the lockout does.
 //
 // A locked or disabled account gets the same ErrInvalidCredentials as a
 // wrong password, and the bcrypt compare runs in every case (against a
@@ -241,10 +270,38 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 		log.WarnContext(ctx, "login failed", append([]any{"event", ev, "outcome", "denied", "reason", reason}, attrs...)...)
 	}
 
+	addr := requestMeta(ctx).ClientIP
+	if s.ipLimit != nil {
+		limited, n, retry, err := s.ipLimit.Limited(ctx, addr)
+		if err != nil {
+			failed("session_store_error", err)
+			return LoginResult{}, errors.Join(ErrSessionStore, err)
+		}
+		if limited {
+			denied("ip_limited", "failures", n)
+			return LoginResult{}, &TooManyAttemptsError{RetryAfter: retry}
+		}
+	}
+	// ipFailed counts a failed login against the address; on a Redis error
+	// it logs the failure in place of the denial the caller would log.
+	ipFailed := func(attrs ...any) error {
+		if s.ipLimit == nil {
+			return nil
+		}
+		if _, err := s.ipLimit.Fail(ctx, addr); err != nil {
+			failed("session_store_error", err, attrs...)
+			return errors.Join(ErrSessionStore, err)
+		}
+		return nil
+	}
+
 	u, err := s.users.GetByEmail(ctx, normalizeEmail(in.Email))
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		_ = s.compare(s.dummyHash, []byte(in.Password))
+		if err := ipFailed(); err != nil {
+			return LoginResult{}, err
+		}
 		denied("unknown_email")
 		return LoginResult{}, ErrInvalidCredentials
 	case err != nil:
@@ -259,15 +316,24 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginResult, er
 	pwErr := s.compare([]byte(u.PasswordHash), []byte(in.Password))
 	switch {
 	case locked:
+		if err := ipFailed("user_id", u.ID); err != nil {
+			return LoginResult{}, err
+		}
 		denied("locked", "user_id", u.ID)
 		return LoginResult{}, ErrInvalidCredentials
 	case pwErr != nil:
+		if err := ipFailed("user_id", u.ID); err != nil {
+			return LoginResult{}, err
+		}
 		return LoginResult{}, s.badPassword(ctx, u.ID)
 	case u.Status != "active":
 		e := auditEvent(ctx, "auth.login_failed", u.ID, nil)
 		e.After = map[string]any{"reason": "disabled"}
 		if err := s.rec.Append(ctx, e); err != nil {
 			failed("pg_error", err, "user_id", u.ID)
+			return LoginResult{}, err
+		}
+		if err := ipFailed("user_id", u.ID); err != nil {
 			return LoginResult{}, err
 		}
 		denied("disabled", "user_id", u.ID)

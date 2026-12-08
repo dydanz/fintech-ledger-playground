@@ -213,6 +213,9 @@ func run(cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if cfg.LoginIPFailures > 0 {
+		authSvc.SetIPLimiter(session.NewIPLimit(rdb, cfg.LoginIPFailures, cfg.LoginIPWindow))
+	}
 
 	adminSvc := admin.New(admin.PG(iamStore), accessCache, sessions)
 

@@ -137,4 +137,4 @@ examples/            example passing load and chaos runs
 - A Redis outage adds about 190 ms to every ledger write (Chaos Runbook §6.2).
 - A hung (not dead) ledger-worker leader keeps its jobs (§6.3).
 - NFR-1 and NFR-2 (throughput and latency) aren't confirmed on server-class storage yet (Load Test Results §4.2).
-- Not built: login rate limiting, metrics and trace export (trace ids are logged but not exported), and logout of all sessions.
+- Not built: metrics and trace export (trace ids are logged but not exported), and logout of all sessions.

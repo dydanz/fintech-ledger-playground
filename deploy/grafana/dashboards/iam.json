@@ -76,7 +76,7 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "Lockouts (auth.login locked)",
+      "title": "Lockouts and limited addresses (auth.login locked, ip_limited)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -100,6 +100,15 @@
           },
           "expr": "sum(count_over_time({service=\"iam-api\"} | json | event=\"auth.login\" | reason=\"locked\" [5m]))",
           "legendFormat": "locked"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({service=\"iam-api\"} | json | event=\"auth.login\" | reason=\"ip_limited\" [5m]))",
+          "legendFormat": "ip_limited"
         }
       ]
     },

@@ -14,7 +14,7 @@ AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
 DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam-api.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
   money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight app-panic
-  iam-audit-chain-broken iam-login-brute-force iam-privileged-grant iam-denied-spike)
+  iam-audit-chain-broken iam-login-brute-force iam-login-ip-limited iam-privileged-grant iam-denied-spike)
 
 fail() { echo "FAIL $*"; exit 1; }
 
@@ -134,6 +134,9 @@ iam = [line(level="error", service="iam-api", message="audit chain broken", even
 for i in range(51):  # > 50 bad-credential logins in 5 min
     iam.append(line(level="warn", service="iam-api", message="login failed", event="auth.login", outcome="denied",
                     reason="bad_password" if i % 2 else "unknown_email"))
+for i in range(21):  # > 20 logins refused by the per-address limit in 5 min
+    iam.append(line(level="warn", service="iam-api", message="login failed", event="auth.login", outcome="denied",
+                    reason="ip_limited", failures=20))
 guard = [line(level="warn", service="ledger-api", message="request refused", event="iam.authz", outcome="denied",
               reason="not_granted", access="ledger.account.read") for _ in range(101)]  # > 100 denials in 5 min
 streams = []

@@ -70,9 +70,18 @@ iam-api decides who can do what on every service ([IAM API Reference](<2026-12-0
 | `make superadmin EMAIL=you@example.com` | The first super admin (`BY=`, `REASON=` optional). Registers the email if new, with the password typed at the prompt (never a flag, env var or file). Refused once `super-admins` has an active member: more admins come from the admin API |
 | `docker compose run --rm iam-api verify-audit [--from N]` | Recomputes `iam.audit_log`'s hash chain and prints the last intact id, or names the first bad row and exits 1 |
 | `docker compose run --rm iam-api sync-catalog --check` | Prints how `iam.access` differs from the catalog in code, and exits 1 if it does. iam-api syncs at every start; `sync-catalog` without `--check` syncs now |
-| `make smoke-iam` | The admin API end to end on a running stack: a group with a role, a member who gains and loses access, the audit rows. The admin: `IAM_ADMIN_EMAIL` and `IAM_ADMIN_PASSWORD`, or a throwaway super admin bootstrapped on a fresh stack, shared with `make smoke-console` through `.smoke/admin-<project>` (git-ignored; delete it any time) |
+| `make smoke-iam` | The admin API end to end on a running stack: a group with a role, a member who gains and loses access, the audit rows; then the per-address login limit, from made-up addresses vouched for with `CONSOLE_PROXY_TOKEN`, so your own address is never limited. The admin: `IAM_ADMIN_EMAIL` and `IAM_ADMIN_PASSWORD`, or a throwaway super admin bootstrapped on a fresh stack, shared with `make smoke-console` through `.smoke/admin-<project>` (git-ignored; delete it any time) |
 
 **In the console:** the **Access** screens (§6.2) do all of the admin API for `iam-admins`, and show it read only to `auditors`: find a user, add them to a group with a reason and an optional expiry, end their sessions or disable them; create groups and roles and grant access; read the audit log and the catalog. Every change asks for a reason, which goes into the audit row.
+
+**Login limits** (Redis, both fail closed with `503` when Redis is down):
+
+| Limit | Counted | Effect | Settings |
+| :--- | :--- | :--- | :--- |
+| Per user | 5 wrong passwords in 15 min | The account's logins answer `401` (reason `locked`) for 15 min, the right password too | fixed (TRD Q9) |
+| Per address | `IAM_LOGIN_IP_FAILURES` failed logins of any kind (default 20) within `IAM_LOGIN_IP_WINDOW` (default `10m`, 1m–24h) from one client address; IPv6 per /64 | That address's logins answer `429 too_many_attempts` with `Retry-After` until the window ends, before any lookup or bcrypt (reason `ip_limited`). Successful logins don't count | `0` turns it off |
+
+The address is the console's `X-Console-Client-IP` for logins through ledger-console (with `CONSOLE_PROXY_TOKEN`), else the peer or `X-Forwarded-For` from `TRUSTED_PROXIES`. To clear an address early (an office behind one NAT), delete its key as iam-api's Redis user: `DEL iam:login_ip:<address>` (an IPv6 address by its /64, e.g. `iam:login_ip:2001:db8:1:2::/64`).
 
 **Jobs** (in iam-api, one leader per job across replicas):
 
@@ -81,12 +90,13 @@ iam-api decides who can do what on every service ([IAM API Reference](<2026-12-0
 | `iam_membership_expiry` | 1 min | Removes memberships past their `expires_at` from Postgres and from the logged-in users' access sets in Redis, each audited as `group.member_expired` by actor `system` (`iam.expiry`, `iam.change`) |
 | `iam_audit_verify` | 10 min | Re-checks the audit chain from the last verified row (from the start after each restart) and logs `iam.audit_verify` |
 
-**Observability:** dashboard **IAM overview** (`iam.json`: logins, failures and lockouts, denials by access code, admin changes, privileged grants, cache errors, the jobs), next to **iam-api overview** (`iam-api.json`: requests, latency, every iam-api event). Alert rules in folder **iam**:
+**Observability:** dashboard **IAM overview** (`iam.json`: logins, failures, lockouts and limited addresses, denials by access code, admin changes, privileged grants, cache errors, the jobs), next to **iam-api overview** (`iam-api.json`: requests, latency, every iam-api event). Alert rules in folder **iam**:
 
 | Rule | Severity | Fires on |
 | :--- | :--- | :--- |
 | `iam-audit-chain-broken` | page | any `iam.audit_verify` `chain_broken` in 15 min: a row was changed outside iam-api. Confirm with `verify-audit` and treat it as a security incident |
 | `iam-login-brute-force` | ticket | over 50 `auth.login` denials for `unknown_email` or `bad_password` in 5 min |
+| `iam-login-ip-limited` | ticket | over 20 logins refused by the per-address limit (`auth.login` `ip_limited`) in 5 min |
 | `iam-privileged-grant` | ticket | any `iam.change` with `privileged: true` in 5 min: a group with `iam-admin` or `super-admin` got a member, or such a role was granted. Check the reason in `GET /api/v1/iam/audit` |
 | `iam-denied-spike` | ticket | over 100 `iam.authz` denials in 5 min across iam-api, ledger-api and ledger-console |
 

@@ -471,7 +471,42 @@ groups:
             More than 50 logins refused for an unknown email or a wrong password in 5 minutes: someone may be guessing
             passwords. Accounts lock after 5 failures in 15 min (reason locked), which this rule doesn't count. Look at
             the access log's client_ip for POST /api/v1/auth/login, and at user_id on bad_password lines
-            ({service="iam-api"} | json | event="auth.login" | outcome="denied"). There is no per-IP limit yet.
+            ({service="iam-api"} | json | event="auth.login" | outcome="denied"). Past IAM_LOGIN_IP_FAILURES failures
+            from one address, that address is refused (reason ip_limited, alert iam-login-ip-limited).
+
+      - uid: iam-login-ip-limited
+        title: IAM logins refused by the per-address limit
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              expr: >-
+                sum(count_over_time({service="iam-api", level="warn"} | json | event="auth.login" | outcome="denied"
+                | reason="ip_limited" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [20]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: {severity: ticket, service: iam-api}
+        annotations:
+          summary: '{{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}Over 20{{ end }} logins refused by the per-address limit in 5 minutes.'
+          description: >-
+            More than 20 logins refused in 5 minutes because their address had IAM_LOGIN_IP_FAILURES (default 20) failed
+            logins within IAM_LOGIN_IP_WINDOW (default 10m): an address keeps trying after it was limited, or many
+            addresses are. The access log's client_ip on POST /api/v1/auth/login answered 429 says which
+            ({service="iam-api"} | json | message="http_request" | status=429). Many users behind one address (an office
+            NAT) can hit the limit together: see the Operations Guide for clearing an address (DEL iam:login_ip:<address>).
 
       - uid: iam-privileged-grant
         title: IAM privileged access granted
