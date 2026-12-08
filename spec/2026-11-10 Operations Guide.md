@@ -70,7 +70,9 @@ iam-api decides who can do what on every service ([IAM API Reference](<2026-12-0
 | `make superadmin EMAIL=you@example.com` | The first super admin (`BY=`, `REASON=` optional). Registers the email if new, with the password typed at the prompt (never a flag, env var or file). Refused once `super-admins` has an active member: more admins come from the admin API |
 | `docker compose run --rm iam-api verify-audit [--from N]` | Recomputes `iam.audit_log`'s hash chain and prints the last intact id, or names the first bad row and exits 1 |
 | `docker compose run --rm iam-api sync-catalog --check` | Prints how `iam.access` differs from the catalog in code, and exits 1 if it does. iam-api syncs at every start; `sync-catalog` without `--check` syncs now |
-| `make smoke-iam` | The admin API end to end on a running stack: a group with a role, a member who gains and loses access, the audit rows |
+| `make smoke-iam` | The admin API end to end on a running stack: a group with a role, a member who gains and loses access, the audit rows. The admin: `IAM_ADMIN_EMAIL` and `IAM_ADMIN_PASSWORD`, or a throwaway super admin bootstrapped on a fresh stack, shared with `make smoke-console` through `.smoke/admin-<project>` (git-ignored; delete it any time) |
+
+**In the console:** the **Access** screens (§6.2) do all of the admin API for `iam-admins`, and show it read only to `auditors`: find a user, add them to a group with a reason and an optional expiry, end their sessions or disable them; create groups and roles and grant access; read the audit log and the catalog. Every change asks for a reason, which goes into the audit row.
 
 **Jobs** (in iam-api, one leader per job across replicas):
 
@@ -163,7 +165,7 @@ sum by (route) (rate({service="iam-api"} | json | message="http_request" [1m]))
 | `make smoke` | register → login → profile → logout → token rejected | `make up` |
 | `make smoke-ledger` | open account → credit → debit → insufficient funds → replay → freeze → auth checks | `make up` |
 | `make smoke-fraud` | 4 top-ups freeze an account within 2 s | `make up`, with the default fraud thresholds |
-| `make smoke-console` | Through the console: register → login → open → top up → balance → refusals → four top-ups freeze the account → a frozen spend is refused | `make up`, with the default fraud thresholds |
+| `make smoke-console` | Through the console: register → login → open → top up → balance → refusals → four top-ups freeze the account → a frozen spend is refused → the ops screens refused → a super admin creates a group and adds the user to `operations` through `/console/api/iam/*` → the ops screens pass on the same token → removed (reason in the `DELETE` body), refused again → both changes in the audit log. The admin as for `make smoke-iam` | `make up`, with the default fraud thresholds; on your own stack, `IAM_ADMIN_EMAIL` and `IAM_ADMIN_PASSWORD` |
 | `make check-alerts` | alert rules load, dashboard queries run, alerts trip | `make up` |
 | `make load` | the TRD §13.4 load test (below) | `make load-up` |
 | `make chaos FAULT=…` | a TRD §13.5 fault drill (below) | `make load-up`, in a throwaway project |
@@ -222,12 +224,12 @@ The console is `ledger-console`, at http://localhost:8090. It's bound to 127.0.0
    ```
    It registers the email if it's new, asking for the password twice (no echo; never a flag, env var or file), then adds the user to `super-admins`, which holds every access entry. Two `iam.audit_log` rows record it (`user.registered` if new, `group.member_added`), actor `cli`. It's refused once `super-admins` has an active member: there's one bootstrapped super admin, and more come from the admin API.
 
-   To make another user an ops viewer, add them to `operations` with the admin API, as a user in `iam-admins` (or the super admin), with a reason (optionally an `expires_at` up to 90 days away):
+   To make another user an ops viewer, sign in as the super admin (or a member of `iam-admins`), open **Access → Users**, find them, and use **Add to group** → `operations`, with a reason and, if it's temporary, an expiry up to 90 days away. Or with the admin API:
    ```bash
    curl -X PUT http://localhost:8080/api/v1/iam/groups/<operations group id>/members/<user id> \
      -H "Authorization: Bearer $TOKEN" -d '{"reason":"ops access for local testing"}'
    ```
-   `GET /api/v1/iam/groups` and `GET /api/v1/iam/users?q=<email>` give the ids. The change reaches a logged-in user's next request; without the membership the ops screens answer `403`, and the console doesn't show their links (it reads `groups` from the profile).
+   `GET /api/v1/iam/groups` and `GET /api/v1/iam/users?q=<email>` give the ids. The change reaches a logged-in user's next request; without the membership the ops screens answer `403`, and the console doesn't show their links (it reads the page codes from `GET /iam/me`, refreshed every minute or on reload).
 
 ### 6.2 Screens
 
@@ -239,6 +241,13 @@ The console is `ledger-console`, at http://localhost:8090. It's bound to 127.0.0
 | Accounts | `/accounts`, `/accounts/:id` | ops | Balances and status. An account's page adds its freeze history and its transactions, 20 at a time |
 | My account | `/me` | any user | The signed-in user's own account, with the demo actions |
 | Profile | `/profile` | any user | Name and bio, and the password change (which ends every session) |
+| Users, User | `/iam/users`, `/iam/users/:id` | auditors, IAM admins | Find users; one user's groups (with expiry), effective access and, for IAM admins, Disable, Enable, End sessions, Add to group, Change expiry, Remove |
+| Groups, Group | `/iam/groups`, `/iam/groups/:id` | auditors, IAM admins | Groups, their members and roles; IAM admins create and edit them, add and remove members and roles |
+| Roles, Role | `/iam/roles`, `/iam/roles/:id` | auditors, IAM admins | Roles and their access entries by service; IAM admins create them and grant or revoke entries (`super-admin` is read only) |
+| Audit log | `/iam/audit` | auditors, IAM admins | Every sign-in and access change, newest first, filtered by actor, target, action and time; each row expands to before, after and the request id |
+| Access catalog | `/iam/access` | auditors, IAM admins | Every API route and page that needs access, and its code |
+
+Each change on the Access screens asks for a reason (10–500 characters), shows iam-api's refusals as sentences, and warns before a grant that raises the `iam-privileged-grant` ticket.
 
 ### 6.3 Demo actions
 

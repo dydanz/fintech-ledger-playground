@@ -35,20 +35,20 @@ cp .env.example .env      # optional: override the dev passwords
 make up                   # build and start everything (docker compose)
 make smoke                # auth: register -> login -> profile -> logout -> 401
 make smoke-ledger         # ledger: open -> credit -> debit -> NSF -> replay -> freeze
-make smoke-console        # the console's API end to end
+make smoke-console        # the console's API end to end, IAM changes through the console included
 ```
 
 Then open the console:
 
 1. Register at http://localhost:8090/register (any email; nothing is sent).
-2. For the **Monitor**, **Transactions** and **Accounts** screens, make yourself the super admin: `make superadmin EMAIL=you@example.com` (the first one only; it registers the email if it's new, with a password typed at the prompt). Then sign in again. Other ops users: [Operations Guide §6.1](<spec/2026-11-10 Operations Guide.md#61-first-use>).
+2. For the **Monitor**, **Transactions** and **Accounts** screens, make yourself the super admin: `make superadmin EMAIL=you@example.com` (the first one only; it registers the email if it's new, with a password typed at the prompt). Then sign in again. Other ops users: add them to `operations` under **Access → Users** ([Operations Guide §6.1](<spec/2026-11-10 Operations Guide.md#61-first-use>)).
 3. **My account** opens a demo account and moves money. More than 3 top-ups in 5 minutes and the fraud engine freezes it.
 
 | Service | URL |
 | :--- | :--- |
 | iam-api | http://localhost:8080 |
 | ledger-api | http://localhost:8081 (127.0.0.1 only) |
-| Web console | http://localhost:8090 (127.0.0.1 only): Monitor, Transactions, Accounts (`operations` group or super admin), My account. See the [Operations Guide §6](<spec/2026-11-10 Operations Guide.md#6-web-console>) |
+| Web console | http://localhost:8090 (127.0.0.1 only): Monitor, Transactions, Accounts (`operations` group or super admin), My account, and the Access screens (users, groups, roles, audit log, catalog: `auditors` read, `iam-admins` change). See the [Operations Guide §6](<spec/2026-11-10 Operations Guide.md#6-web-console>) |
 | Grafana | http://localhost:3000 (admin / admin): dashboards **iam-api overview**, **IAM overview** and **ledger overview** |
 
 ## Watch the system recover

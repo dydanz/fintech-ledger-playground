@@ -4,11 +4,16 @@
 # refusals -> four top-ups freeze the account (the real fraud rule) ->
 # a spend on a frozen account is refused -> the ops screens (D§9): refused
 # without the operations group; with it, the top-up is on the Monitor, labelled
-# normal, and the freezing top-up's timeline shows the fraud decision.
-# Everything goes through ledger-console, the way the browser does. The ops
-# access comes from the operations group: until the membership API (IAM
-# M3), the script inserts the membership with psql and logs in again,
-# which rebuilds the access set. Run it from the repo, with the stack's
+# normal, and the freezing top-up's timeline shows the fraud decision ->
+# removed from the group, refused again.
+# Everything goes through ledger-console, the way the browser does, the IAM
+# changes included (IAM M4.6): a super admin creates a group, adds the user
+# to operations and removes them again through /console/api/iam/*, with
+# reasons, and the audit log has them. The user's own token works for the
+# ops screens on the very next request; nobody logs in again.
+# The admin comes from scripts/lib/smoke-admin.sh (IAM_ADMIN_EMAIL and
+# IAM_ADMIN_PASSWORD, or a throwaway super admin bootstrapped on a fresh
+# stack and shared with smoke-iam). Run it from the repo, with the stack's
 # COMPOSE_PROJECT_NAME.
 set -euo pipefail
 
@@ -88,16 +93,38 @@ echo "ok   history has $n transactions"
 # The ops screens need the ops access (group operations).
 expect 403 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor without ops access refused"
 [[ "$(field error.code)" == forbidden ]] && echo "ok   refusal is forbidden"
-docker compose exec -T postgres psql -U auth -d auth -q -v ON_ERROR_STOP=1 -v email="$EMAIL" >/dev/null <<'SQL' \
-  || { echo "FAIL joining operations (run from the repo, with the stack's COMPOSE_PROJECT_NAME)"; exit 1; }
-INSERT INTO iam.user_groups (user_id, group_id, granted_by, reason)
-SELECT u.id, g.id, 'smoke-console', 'ops access for the console smoke test'
-FROM users u, iam.groups g WHERE u.email = :'email' AND g.code = 'operations';
-SQL
-echo "ok   joined operations"
-code=$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$CREDS"); expect 200 "$code" "login again (builds the access set)"
-TOKEN=$(field access_token)
-expect 200 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor with ops access"
+
+# A super admin, through the console's IAM relay.
+can_login() { # $1 email, $2 password: does it log in?
+  local creds
+  creds=$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$1" "$2")
+  [[ "$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$creds")" == 200 ]]
+}
+# shellcheck source=lib/smoke-admin.sh
+source "$(dirname "$0")/lib/smoke-admin.sh"
+smoke_admin smoke-console can_login
+can_login "$ADMIN_EMAIL" "$ADMIN_PASS" || { echo "FAIL admin login"; exit 1; }
+ADMIN=$(field access_token)
+iam() { # $1 method, $2 path under /iam, $3 JSON body (optional)
+  if [[ -n "${3:-}" ]]; then
+    req -X "$1" "$BASE/iam$2" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' -d "$3"
+  else
+    req -X "$1" "$BASE/iam$2" -H "Authorization: Bearer $ADMIN"
+  fi
+}
+TS=$(date +%s)
+expect 201 "$(iam POST /groups '{"code":"smoke-console-'"$TS"'","name":"Console smoke '"$TS"'","reason":"smoke-console: a group made through the console"}')" "create a group through the console"
+NEW_GROUP=$(field id)
+expect 200 "$(iam GET /groups)" "list groups through the console"
+OPS_GROUP=$(python3 -c 'import json, sys
+print(next(g["id"] for g in json.load(open(sys.argv[1]))["groups"] if g["code"] == "operations"))' "$BODY")
+expect 200 "$(iam GET "/users?q=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$EMAIL")")" "find the user through the console"
+USER_ID=$(field users.0.id)
+expect 400 "$(iam PUT "/groups/$OPS_GROUP/members/$USER_ID" '{"reason":"too short"}')" "a short reason refused"
+expect reason_required "$(field error.code)" "  ...as reason_required"
+expect 200 "$(iam PUT "/groups/$OPS_GROUP/members/$USER_ID" '{"reason":"smoke-console: ops access for the console smoke test"}')" "add the user to operations"
+expect fresh "$(field cache)" "  ...access set rebuilt"
+expect 200 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor with ops access, same token"
 label=$(python3 -c 'import json, sys
 feed = json.load(open(sys.argv[1]))["feed"]
 print(next((f["label"] for f in feed if f["transaction"]["id"] == sys.argv[2]), "missing"))' "$BODY" "$TOPUP")
@@ -119,4 +146,19 @@ for s in json.load(open(sys.argv[1]))["timeline"]:
 done
 [[ -n "$step" ]] || { echo "FAIL no fraud step on the freezing top-up's timeline within 90 s"; cat "$BODY"; echo; exit 1; }
 echo "ok   the freezing top-up's timeline shows the fraud decision ($step)"
+
+# Removed again, with the reason in the DELETE body (Review Focus 3): the
+# next request is refused, and the audit log has both changes.
+expect 204 "$(iam DELETE "/groups/$OPS_GROUP/members/$USER_ID" '{"reason":"smoke-console: done with the ops screens"}')" "remove the user from operations"
+expect 403 "$(req "$BASE/ops/monitor" -H "Authorization: Bearer $TOKEN")" "Monitor refused again on the next request"
+expect 200 "$(iam GET "/audit?target=$USER_ID")" "read the user's audit rows through the console"
+got=$(python3 -c 'import json, sys
+rows = json.load(open(sys.argv[1]))["rows"]
+print(";".join(r["action"] + "=" + (r["reason"] or "") for r in rows[:2]))' "$BODY")
+want="group.member_removed=smoke-console: done with the ops screens;group.member_added=smoke-console: ops access for the console smoke test"
+[[ "$got" == "$want" ]] || { echo "FAIL audit: want $want"; echo "got  $got"; exit 1; }
+echo "ok   audit shows both membership changes with their reasons"
+expect 200 "$(iam GET "/audit?target=$NEW_GROUP&action=group.created")" "read the group's audit row"
+[[ "$(field rows.0.reason)" == "smoke-console: a group made through the console" ]] || { echo "FAIL group.created row"; cat "$BODY"; exit 1; }
+echo "ok   audit shows the group's creation with its reason"
 echo "all console smoke checks passed"
