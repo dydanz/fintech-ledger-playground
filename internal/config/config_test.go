@@ -61,6 +61,35 @@ func TestLoadIAMDefaults(t *testing.T) {
 	}
 }
 
+// IAM phase H: the per-address login limit's settings.
+func TestLoadIAMLoginIPLimit(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LoginIPFailures != 20 || cfg.LoginIPWindow != 10*time.Minute {
+		t.Fatalf("defaults: %d in %v, want 20 in 10m", cfg.LoginIPFailures, cfg.LoginIPWindow)
+	}
+	t.Setenv("IAM_LOGIN_IP_FAILURES", "0")
+	if cfg, err = config.Load(); err != nil || cfg.LoginIPFailures != 0 {
+		t.Fatalf("0 (off): %d, %v", cfg.LoginIPFailures, err)
+	}
+	for name, env := range map[string][2]string{
+		"negative":       {"-1", "10m"},
+		"not a number":   {"many", "10m"},
+		"window too low": {"20", "30s"},
+		"window too big": {"20", "25h"},
+		"not a duration": {"20", "soon"},
+	} {
+		t.Setenv("IAM_LOGIN_IP_FAILURES", env[0])
+		t.Setenv("IAM_LOGIN_IP_WINDOW", env[1])
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "IAM_LOGIN_IP_") {
+			t.Errorf("%s: err %v, want one naming the setting", name, err)
+		}
+	}
+}
+
 func TestLoadLedgerDefaultsAndErrors(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://x")
 	t.Setenv("LEDGER_CLIENTS", "payments:"+hashA+":credit")

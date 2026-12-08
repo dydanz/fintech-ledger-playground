@@ -4,7 +4,8 @@
 #   an admin -> a new group with the auditor role -> a throwaway user is
 #   refused GET /iam/users -> added to the group, the next request passes ->
 #   removed, the next request is refused -> /iam/audit shows the changes
-#   with their reasons.
+#   with their reasons -> failed logins from one address refuse that
+#   address's logins (429), not another's.
 #
 # The admin comes from scripts/lib/smoke-admin.sh: IAM_ADMIN_EMAIL and
 # IAM_ADMIN_PASSWORD if set, else a throwaway super admin bootstrapped on a
@@ -95,4 +96,41 @@ print(";".join(r["action"] + "=" + (r["reason"] or "") for r in rows[:4]))' "$BO
 want="group.member_removed=smoke-iam: remove the user;group.member_added=smoke-iam: add the user;group.role_added=smoke-iam: the group reads IAM;group.created=smoke-iam: create the test group"
 [[ "$got" == "$want" ]] || { echo "FAIL audit: want $want"; echo "got  $got"; exit 1; }
 echo "ok   audit shows the 4 changes with their reasons"
+
+# The per-address login limit (IAM phase H): failed logins from one address
+# refuse that address's logins, the right password too, and no other's.
+# The addresses are made up (198.18.0.0/15, for tests), vouched for with the
+# console's token as ledger-console does, so this machine's own address is
+# never limited.
+IAM_ENV=$(docker compose config --format json | python3 -c 'import json, sys
+env = json.load(sys.stdin)["services"]["iam-api"].get("environment", {})
+print(env.get("IAM_LOGIN_IP_FAILURES", "20"), env.get("CONSOLE_PROXY_TOKEN") or "")')
+read -r IP_FAILURES PROXY_TOKEN <<<"$IAM_ENV"
+if [[ "$IP_FAILURES" == 0 ]]; then
+  echo "ok   per-address login limit off (IAM_LOGIN_IP_FAILURES=0): skipped"
+elif [[ -z "$PROXY_TOKEN" ]]; then
+  echo "ok   per-address login limit not checked: CONSOLE_PROXY_TOKEN is empty, so the made-up addresses can't be sent"
+else
+  SPRAY_IP="198.18.$(( TS / 250 % 250 )).$(( TS % 250 + 1 ))"
+  OTHER_IP="198.19.$(( TS / 250 % 250 )).$(( TS % 250 + 1 ))"
+  HDRS=$(mktemp)
+  trap 'rm -f "$BODY" "$HDRS"' EXIT
+  login_from() { # $1 address, $2 email, $3 password; prints the status
+    local creds
+    creds=$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$2" "$3")
+    curl -sS -o "$BODY" -D "$HDRS" -w '%{http_code}' -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
+      -H "X-Console-Token: $PROXY_TOKEN" -H "X-Console-Client-IP: $1" -d "$creds"
+  }
+  for i in $(seq 1 "$IP_FAILURES"); do
+    code=$(login_from "$SPRAY_IP" "smoke-ip-$TS-$i@example.com" "not-the-password")
+    [[ "$code" == 401 ]] || { echo "FAIL failed login $i from one address: want 401 got $code"; cat "$BODY"; echo; exit 1; }
+  done
+  echo "ok   $IP_FAILURES failed logins from one address (401 each)"
+  expect 429 "$(login_from "$SPRAY_IP" "$ADMIN_EMAIL" "$ADMIN_PASS")" "that address refused, the right password too"
+  expect too_many_attempts "$(field error.code)" "  ...as too_many_attempts"
+  retry=$(tr -d '\r' <"$HDRS" | awk 'tolower($1) == "retry-after:" {print $2}')
+  [[ "$retry" =~ ^[0-9]+$ && "$retry" -gt 0 ]] || { echo "FAIL Retry-After: got '$retry'"; exit 1; }
+  echo "ok     ...with Retry-After"
+  expect 200 "$(login_from "$OTHER_IP" "$ADMIN_EMAIL" "$ADMIN_PASS")" "another address logs in"
+fi
 echo "smoke-iam passed"

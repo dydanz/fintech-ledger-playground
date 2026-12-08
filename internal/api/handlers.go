@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -147,7 +149,15 @@ func (h *Handlers) ChangePassword(c *gin.Context) {
 // to the Gin context so the access log records them, and are never echoed.
 func (h *Handlers) fail(c *gin.Context, err error) {
 	var ve *service.ValidationError
+	var tooMany *service.TooManyAttemptsError
 	switch {
+	case errors.As(err, &tooMany):
+		secs := int(math.Ceil(tooMany.RetryAfter.Seconds()))
+		if secs < 1 {
+			secs = 1
+		}
+		c.Header("Retry-After", strconv.Itoa(secs))
+		abortError(c, http.StatusTooManyRequests, "too_many_attempts", "too many failed logins from this address; try again later")
 	case errors.As(err, &ve):
 		abortError(c, http.StatusBadRequest, "invalid_request", ve.Msg)
 	case errors.Is(err, service.ErrInvalidCredentials):

@@ -335,7 +335,7 @@ Events follow the catalog format in `.claude/rules/observability-logging.md`, an
 | **Q6** | MFA, SSO, password reset? | **Out of scope** for now. |
 | **Q7** | Move ledger-api's service callers (payments, payout, fraud) into IAM as machine principals? | **Not now**; their config tokens already have per-operation grants. |
 | **Q8** | Self-registration joins `customers` automatically? | **Yes**, as today's default `user` role. |
-| **Q9** | Lockout: 5 failures, 15 min? | **Yes.** Counted per user; per-IP limits are left to the edge. |
+| **Q9** | Lockout: 5 failures, 15 min? | **Yes.** Counted per user; per-IP limits are left to the edge. *Amended 2026-12-08 (phase H):* iam-api also limits failed logins per client address (default 20 in 10 min, `429 too_many_attempts`), in addition to any limit at the edge. |
 
 ## 12. Testing
 

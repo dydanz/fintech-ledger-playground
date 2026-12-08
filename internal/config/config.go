@@ -33,6 +33,12 @@ type Config struct {
 	// is trusted when it carries this token; "" ignores it. Never logged.
 	ConsoleToken    string
 	ShutdownTimeout time.Duration
+	// LoginIPFailures (IAM_LOGIN_IP_FAILURES, default 20) failed logins from
+	// one client address within LoginIPWindow (IAM_LOGIN_IP_WINDOW, default
+	// 10m) refuse that address's logins until the window ends (IAM phase H).
+	// 0 turns the limit off.
+	LoginIPFailures int
+	LoginIPWindow   time.Duration
 }
 
 func Load() (Config, error) {
@@ -69,6 +75,19 @@ func Load() (Config, error) {
 	if v := os.Getenv("SHUTDOWN_TIMEOUT"); v != "" {
 		if cfg.ShutdownTimeout, err = time.ParseDuration(v); err != nil {
 			errs = append(errs, fmt.Errorf("SHUTDOWN_TIMEOUT: %w", err))
+		}
+	}
+	if cfg.LoginIPFailures, err = getInt("IAM_LOGIN_IP_FAILURES", 20); err != nil {
+		errs = append(errs, err)
+	} else if cfg.LoginIPFailures < 0 {
+		errs = append(errs, errors.New("IAM_LOGIN_IP_FAILURES must be 0 (off) or more"))
+	}
+	cfg.LoginIPWindow = 10 * time.Minute
+	if v := os.Getenv("IAM_LOGIN_IP_WINDOW"); v != "" {
+		if cfg.LoginIPWindow, err = time.ParseDuration(v); err != nil {
+			errs = append(errs, fmt.Errorf("IAM_LOGIN_IP_WINDOW: %w", err))
+		} else if cfg.LoginIPWindow < time.Minute || cfg.LoginIPWindow > 24*time.Hour {
+			errs = append(errs, errors.New("IAM_LOGIN_IP_WINDOW must be between 1m and 24h"))
 		}
 	}
 

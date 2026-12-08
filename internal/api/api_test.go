@@ -315,6 +315,7 @@ type harness struct {
 	access  *fakeAccess
 	logs    *bytes.Buffer
 	rdb     *redis.Client // the harness's miniredis, as the guard reads it
+	auth    *service.AuthService
 }
 
 func newHarness(t *testing.T) *harness { return newHarnessWith(t, nil) }
@@ -377,7 +378,7 @@ func newHarnessFull(t *testing.T, adjust func(*api.Deps), wrap func(service.Sess
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, access: acc, logs: logs, rdb: rdb}
+	return &harness{t: t, srv: r, mr: mr, users: users, history: history, audit: rec, access: acc, logs: logs, rdb: rdb, auth: authSvc}
 }
 
 func (h *harness) do(method, path, bearer string, body any) *httptest.ResponseRecorder {
