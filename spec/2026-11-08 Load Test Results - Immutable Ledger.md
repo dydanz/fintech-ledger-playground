@@ -20,6 +20,8 @@ The run did find one real bottleneck in the code: a `NOTIFY` lock that serialize
 
 **To close NFR-1 and NFR-2:** repeat the full run on a Linux host with a local SSD, as in §6.
 
+The IAM load check (logins and the guarded read, 2026-12-07) is in §7.
+
 ## 2. Setup
 
 | Item | Value |
@@ -142,3 +144,69 @@ The run writes these files to `load-results/<run>/`:
 k6 exits 99 when a threshold fails.
 
 To verify NFR-1 and NFR-2, run the full profile on a Linux host with a local NVMe or SSD, and with k6 on another machine if possible. Pass `LEDGER_URL` to the k6 container to point it at the API.
+
+## 7. IAM M3.4: login and the guarded read
+
+**Plan step:** IAM M3.4 (`spec/2026-12-05 Development Plan - IAM.md`), #135 · **Runs:** 2026-12-07 · **Code:** base `b9966d0` (`main` before the IAM program) against head `2a2d91c` (M3.4's branch, with M1–M3.3)
+
+### 7.1 Verdict
+
+| Check | Bar (server-side p99) | Run `1796612276` | Run `1796651253` | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| Login, 50/s | head ≤ base + 10 ms | 14,236.74 → 13,824.23 ms (−412.51) | 15,191.70 → 15,065.73 ms (−125.97) | ✅ Met, with the caveat below |
+| Guarded ledger read, 300/s | head − base < 1 ms | 1.48 → 1.51 ms (+0.03) | 1.91 → 1.41 ms (−0.50) | ✅ Met |
+
+**The guard adds no measurable latency to the ledger read.** The read wasn't saturated: all 36,001 requests in each run were sent, none dropped, none failed.
+
+**The login result shows no regression, but it doesn't isolate the audit-chain lock.** One login alone takes 184–193 ms at `BCRYPT_COST=12` (the calibration lines below), so 50 logins a second needs 9.2–9.7 CPU cores of bcrypt, on a 10-CPU VM that also ran Postgres, Redis and k6. Both sides were saturated:
+- server p50 was 12–13 s;
+- k6 dropped 1,253–1,582 of 6,000 iterations on each side.
+
+The bar therefore compares two full queues. A lower login rate would measure the lock's own cost more precisely.
+
+**In run `1796651253`, k6 counted about 2% of logins as failed, on base and on head alike** (the `Failed` column, k6's `http_req_failed` rate). The reports don't record the status codes. The cause is not yet understood; timeouts in the saturated queue are the likely one. Run `1796612276` had none.
+
+### 7.2 Setup
+
+| Item | Value |
+| :--- | :--- |
+| Machine | Apple M4, 10 cores, 24 GiB, macOS 27.2.1; Docker 29.10.1, VM with 10 CPUs and 12.5 GB; on AC power, Low Power Mode off, `caffeinate -i` |
+| Method | `make load-iam` (`scripts/load/iam-check.sh`): an A/B on one machine in one sitting. base and head each get a throwaway compose project (`iamload-base`, `iamload-head`) with only Postgres, Redis, the auth service and ledger-api, built from its own source, removed afterwards |
+| Load | `iam-login.js`: logins at 50/s for 2 min over 100 registered users. `ledger-guarded.js`: the user's own account read at 300/s for 2 min. Each after a 20 s warmup at the same rate. k6 `grafana/k6:1.3.0` |
+| Measurement | Server-side latency from the access log of the measured requests only (each phase sends its own User-Agent), plus k6's own figures |
+| Why an A/B | The November runs above have no login or user-facing read figures, and ran on another machine |
+
+### 7.3 Runs
+
+Copied from `load-results/iam-<run>/report.md`.
+
+**Run `1796612276`** (2026-12-07 02:57 UTC)
+
+| Check | Code | Measured (server) | Server p50 | Server p99 | Server max | k6 p50 | k6 p99 | Sent (k6) | Dropped | Failed |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Login | base | 4718 | 12255.18 ms | 14236.74 ms | 14976.40 ms | 12625.48 ms | 14620.25 ms | 4718 | 1282 | 0 |
+| Login | head | 4748 | 12548.39 ms | 13824.23 ms | 14214.53 ms | 12568.92 ms | 13843.08 ms | 4748 | 1253 | 0 |
+| Ledger read | base | 36001 | 0.51 ms | 1.48 ms | 22.25 ms | 0.81 ms | 2.20 ms | 36001 | 0 | 0 |
+| Ledger read | head | 36001 | 0.57 ms | 1.51 ms | 40.80 ms | 0.88 ms | 2.13 ms | 36001 | 0 | 0 |
+
+Calibration: one login alone takes 191.0 ms and 191.8 ms (median of 10).
+
+**Run `1796651253`** (2026-12-07 13:47 UTC)
+
+| Check | Code | Measured (server) | Server p50 | Server p99 | Server max | k6 p50 | k6 p99 | Sent (k6) | Dropped | Failed |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Login | base | 4568 | 12783.27 ms | 15191.70 ms | 16351.10 ms | 13156.38 ms | 15583.95 ms | 4568 | 1433 | 0.02 |
+| Login | head | 4418 | 13383.36 ms | 15065.73 ms | 15535.98 ms | 13423.45 ms | 15099.66 ms | 4418 | 1582 | 0.02 |
+| Ledger read | base | 36001 | 0.53 ms | 1.91 ms | 46.79 ms | 0.85 ms | 3.03 ms | 36001 | 0 | 0 |
+| Ledger read | head | 36001 | 0.56 ms | 1.41 ms | 23.81 ms | 0.86 ms | 2.07 ms | 36001 | 0 | 0 |
+
+Calibration: one login alone takes 184.0 ms and 193.0 ms (median of 10).
+
+### 7.4 How to run it
+
+```bash
+make load-iam                              # about 12 minutes; needs the default ports free
+BASE_REF=<sha> LOGIN_RATE=20 make load-iam # another base, or a login rate below saturation
+```
+
+Run it on AC power with nothing else heavy running; on macOS it runs itself under `caffeinate -i`. Results go to `load-results/iam-<run>/` (`env.txt`, `report.md`, `base/`, `head/`). Each bar's verdict is printed in `report.md` (`✅ PASS` / `❌ FAIL`); the script's exit status is k6's.
