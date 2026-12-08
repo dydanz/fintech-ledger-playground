@@ -98,6 +98,61 @@ export type RoleDetail = RoleSummary & {
 export type NewItem = { code: string; name: string; description: string; privileged?: boolean };
 export type Created = { id: string; code: string; name: string; description: string; privileged?: boolean };
 
+export type AuditRow = {
+  id: number;
+  occurred_at: string;
+  actor_user_id: string | null;
+  actor_kind: 'user' | 'system' | 'cli' | 'anonymous' | string;
+  actor_ip: string | null;
+  user_agent: string | null;
+  request_id: string | null;
+  action: string;
+  target_type: 'user' | 'group' | 'role' | 'catalog' | string;
+  target_id: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  reason: string | null;
+};
+
+export type AuditPage = { rows: AuditRow[] | null; next_cursor?: string };
+
+export type AuditFilters = { actor: string; target: string; action: string; from: string; to: string };
+
+export const AUDIT_FILTERS: (keyof AuditFilters)[] = ['actor', 'target', 'action', 'from', 'to'];
+
+export function auditPath(f: AuditFilters, cursor: string): string {
+  const p = new URLSearchParams();
+  for (const k of AUDIT_FILTERS) if (f[k]) p.set(k, f[k]);
+  if (cursor) p.set('cursor', cursor);
+  const qs = p.toString();
+  return `/iam/audit${qs ? `?${qs}` : ''}`;
+}
+
+// The actions iam-api writes (IAM API Reference §4).
+export const AUDIT_ACTIONS = [
+  'auth.login',
+  'auth.login_failed',
+  'auth.locked',
+  'auth.logout',
+  'user.registered',
+  'user.password_changed',
+  'user.disabled',
+  'user.enabled',
+  'session.revoked',
+  'group.created',
+  'group.updated',
+  'group.member_added',
+  'group.member_removed',
+  'group.member_expired',
+  'group.role_added',
+  'group.role_removed',
+  'role.created',
+  'role.updated',
+  'role.access_added',
+  'role.access_removed',
+  'catalog.synced',
+];
+
 // The role the catalog sync grants every entry: its grants aren't changed
 // by hand (iam-api refuses with invalid_request).
 export const SUPER_ADMIN_ROLE = 'super-admin';
@@ -130,6 +185,8 @@ export const iam = {
   roles: () => api<{ roles: RoleSummary[] }>('/iam/roles', { auth: true }).then((r) => r.roles ?? []),
   role: (id: string) => api<RoleDetail>(`/iam/roles/${seg(id)}`, { auth: true }),
   access: () => api<{ access: AccessEntry[] }>('/iam/access', { auth: true }).then((r) => r.access ?? []),
+
+  audit: (f: AuditFilters, cursor: string) => api<AuditPage>(auditPath(f, cursor), { auth: true }),
 
   createGroup: (g: NewItem, reason: string) =>
     api<Created>('/iam/groups', { method: 'POST', auth: true, body: { code: g.code, name: g.name, description: g.description, reason } }),

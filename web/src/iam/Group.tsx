@@ -9,7 +9,7 @@ import { Actor, UserStatusChip, checkExpiry, expiry } from './format';
 import { ExpiryField } from './ExpiryField';
 import { ReasonDialog } from './ReasonDialog';
 import { SEARCH_DEBOUNCE_MS } from './Users';
-import { ItemFields, PrivilegedChip, checkItem, privilegedWarning, usePrivileged } from './shared';
+import { AuditLinks, ItemFields, PrivilegedChip, checkItem, privilegedWarning, usePrivileged } from './shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, NativeSelect } from '@/components/ui/input';
@@ -38,6 +38,7 @@ export function Group() {
   return (
     <section>
       <PageHeader title={g ? g.name || g.code : 'Group'}>{g?.description}</PageHeader>
+      {g && <AuditLinks links={[['Changes to this group', `target=${g.id}`]]} note="Joining and leaving are recorded on each member's user." />}
       <ErrorLine error={q.error} />
       {g && (
         <>

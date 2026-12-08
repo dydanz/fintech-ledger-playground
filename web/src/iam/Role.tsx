@@ -8,7 +8,7 @@ import { SUPER_ADMIN_ROLE, iam, type NewItem, type RoleAccess, type RoleDetail }
 import { AccessPicker } from './AccessPicker';
 import { Actor } from './format';
 import { ReasonDialog } from './ReasonDialog';
-import { ItemFields, PrivilegedChip, checkItem, privilegedWarning } from './shared';
+import { AuditLinks, ItemFields, PrivilegedChip, checkItem, privilegedWarning } from './shared';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -36,6 +36,7 @@ export function Role() {
   return (
     <section>
       <PageHeader title={r ? r.name || r.code : 'Role'}>{r?.description}</PageHeader>
+      {r && <AuditLinks links={[['Changes to this role', `target=${r.id}`]]} />}
       <ErrorLine error={q.error} />
       {r && (
         <>

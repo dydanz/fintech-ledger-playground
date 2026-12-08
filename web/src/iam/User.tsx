@@ -7,7 +7,7 @@ import { when } from '../ops/format';
 import { iam, type Membership, type UserDetail } from './api';
 import { Actor, UserStatusChip, checkExpiry, expiry } from './format';
 import { ExpiryField } from './ExpiryField';
-import { privilegedWarning, usePrivileged } from './shared';
+import { AuditLinks, privilegedWarning, usePrivileged } from './shared';
 import { ReasonDialog } from './ReasonDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,6 +38,14 @@ export function User() {
   return (
     <section>
       <PageHeader title={u ? u.email : 'User'}>{u?.full_name}</PageHeader>
+      {u && (
+        <AuditLinks
+          links={[
+            ['Changes to this user', `target=${u.id}`],
+            ['Changes made by this user', `actor=${u.id}`],
+          ]}
+        />
+      )}
       <ErrorLine error={q.error} />
       {u && (
         <>

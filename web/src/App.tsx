@@ -13,7 +13,8 @@ import { Profile } from './pages/Profile';
 import { NotFound } from './pages/NotFound';
 import { RequireAuth } from './auth/RequireAuth';
 import { RequirePage } from './auth/RequirePage';
-import { IAMPlaceholder } from './iam/Placeholder';
+import { Access } from './iam/Access';
+import { Audit } from './iam/Audit';
 import { Group } from './iam/Group';
 import { Groups } from './iam/Groups';
 import { Role } from './iam/Role';
@@ -53,20 +54,8 @@ export function App() {
         <Route path="iam/groups/:id" element={page('page.iam.group', <Group />)} />
         <Route path="iam/roles" element={page('page.iam.roles', <Roles />)} />
         <Route path="iam/roles/:id" element={page('page.iam.role', <Role />)} />
-        <Route
-          path="iam/audit"
-          element={page(
-            'page.iam.audit',
-            <IAMPlaceholder title="Audit log" what="Every identity and access change, with who, when and why." />,
-          )}
-        />
-        <Route
-          path="iam/access"
-          element={page(
-            'page.iam.access',
-            <IAMPlaceholder title="Access catalog" what="Every API route and console page, and its access code." />,
-          )}
-        />
+        <Route path="iam/audit" element={page('page.iam.audit', <Audit />)} />
+        <Route path="iam/access" element={page('page.iam.access', <Access />)} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
         <Route path="profile" element={page('page.profile', <Profile />)} />
