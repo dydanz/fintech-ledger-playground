@@ -103,7 +103,7 @@ test-web: ## web console: npm ci, tsc --noEmit and Vitest in $(WEB_NODE)
 
 # Money-out OpenAPI files: Redocly's recommended rules (spec/money-out/openapi/redocly.yaml), read-only mount.
 REDOCLY ?= redocly/cli:1.34.5
-lint-openapi: ## lint spec/money-out/openapi/ with $(REDOCLY)
+lint-openapi: ## lint spec/money-out/openapi/ with $(REDOCLY) (CI: .github/workflows/lint-openapi.yml)
 	docker run --rm -v "$(CURDIR)/spec/money-out/openapi":/spec:ro -w /spec $(REDOCLY) \
 		lint bank-middleware.yaml money-out-middleware.yaml payout-adapter.yaml
 

@@ -7,7 +7,7 @@ Every environment variable the money-out services read, with its default in the 
 - **Durations** use Go's form: `500ms`, `5s`, `30m`, `24h`. Each must be positive.
 - **Never logged:** tokens, token files' contents, signing keys, database URLs.
 
-The routes are in [`openapi/`](openapi/) (lint them with `make lint-openapi`), the design in [ARCHITECTURE.md](ARCHITECTURE.md), and operating procedures in [RUNBOOK.md](RUNBOOK.md).
+The routes are in [`openapi/`](openapi/) (lint them with `make lint-openapi`; CI runs the same command on every change to them, `.github/workflows/lint-openapi.yml`), the design in [ARCHITECTURE.md](ARCHITECTURE.md), and operating procedures in [RUNBOOK.md](RUNBOOK.md).
 
 ## money-out-middleware (MOM)
 

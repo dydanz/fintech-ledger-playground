@@ -1,0 +1,35 @@
+# Lints the money-out OpenAPI files (spec/money-out/openapi/) with the same
+# command as a laptop: `make lint-openapi`, Redocly CLI in its pinned image
+# ($(REDOCLY) in the Makefile) with the files' own redocly.yaml. Runs only
+# when those files, the lint target or this workflow change.
+name: OpenAPI lint
+
+on:
+  pull_request:
+    paths:
+      - 'spec/money-out/openapi/**'
+      - 'Makefile'
+      - '.github/workflows/lint-openapi.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'spec/money-out/openapi/**'
+      - 'Makefile'
+      - '.github/workflows/lint-openapi.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-openapi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: make lint-openapi
+        run: make lint-openapi
