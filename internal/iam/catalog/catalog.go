@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 type Kind string
@@ -51,7 +52,9 @@ var (
 	iamAdmin = []string{"iam-admin"}
 )
 
-var all = []Entry{
+var all = withConsoleIAMProxies(base)
+
+var base = []Entry{
 	// iam-api (internal/api/router.go)
 	{Code: "auth.register", Kind: Public, Service: "iam-api", Method: "POST", Path: "/api/v1/auth/register", Description: "Register an account"},
 	{Code: "auth.login", Kind: Public, Service: "iam-api", Method: "POST", Path: "/api/v1/auth/login", Description: "Log in"},
@@ -118,10 +121,53 @@ var all = []Entry{
 		Needs: []string{"ledger.my_account.read", "ledger.my_transactions.list", "console.me.open", "console.me.credit", "console.me.debit"}, Roles: customer},
 	{Code: "page.profile", Kind: Page, Service: Web, Path: "/profile", Description: "Profile",
 		Needs: []string{"iam.profile.read", "iam.profile.update", "iam.password.change"}, Roles: customer},
+	// The IAM screens (IAM M4): auditors read, IAM admins also change.
+	{Code: "page.iam.users", Kind: Page, Service: Web, Path: "/iam/users", Description: "Users", Needs: []string{"iam.users.list"}, Roles: iamRead},
+	{Code: "page.iam.user", Kind: Page, Service: Web, Path: "/iam/users/:id", Description: "User", Needs: []string{"iam.users.get"}, Roles: iamRead},
+	{Code: "page.iam.groups", Kind: Page, Service: Web, Path: "/iam/groups", Description: "Groups", Needs: []string{"iam.groups.list"}, Roles: iamRead},
+	{Code: "page.iam.group", Kind: Page, Service: Web, Path: "/iam/groups/:id", Description: "Group", Needs: []string{"iam.groups.get"}, Roles: iamRead},
+	{Code: "page.iam.roles", Kind: Page, Service: Web, Path: "/iam/roles", Description: "Roles", Needs: []string{"iam.roles.list"}, Roles: iamRead},
+	{Code: "page.iam.role", Kind: Page, Service: Web, Path: "/iam/roles/:id", Description: "Role", Needs: []string{"iam.roles.get", "iam.access.list"}, Roles: iamRead},
+	{Code: "page.iam.audit", Kind: Page, Service: Web, Path: "/iam/audit", Description: "Audit log", Needs: []string{"iam.audit.list"}, Roles: iamRead},
+	{Code: "page.iam.access", Kind: Page, Service: Web, Path: "/iam/access", Description: "Access catalog", Needs: []string{"iam.access.list"}, Roles: iamRead},
 	{Code: "page.login", Kind: Public, Service: Web, Path: "/login", Description: "Log in"},
 	{Code: "page.register", Kind: Public, Service: Web, Path: "/register", Description: "Register"},
 	{Code: "page.not_found", Kind: Public, Service: Web, Path: "*", Description: "Not found"},
 }
+
+// IAMPrefix is where iam-api serves the IAM API; ConsoleIAMPrefix is where
+// the console relays it (IAM M4.2).
+const (
+	IAMPrefix        = "/api/v1/iam"
+	ConsoleIAMPrefix = "/console/api/iam"
+)
+
+// withConsoleIAMProxies adds a Proxied console entry for each iam-api route
+// under IAMPrefix: the console relays it, with the user's own token, to the
+// same path under iam-api, whose guard checks it. Derived, so the two can't
+// drift; the console's TestIAMProxyRoutesMatchCatalog checks its routes
+// against them.
+func withConsoleIAMProxies(entries []Entry) []Entry {
+	out := slices.Clone(entries)
+	for _, e := range entries {
+		if e.Service != "iam-api" || e.Kind != API || !strings.HasPrefix(e.Path, IAMPrefix) {
+			continue
+		}
+		out = append(out, Entry{
+			Code:    "console.proxy." + ProxyOperation(e.Code),
+			Kind:    Proxied,
+			Service: "console",
+			Method:  e.Method,
+			Path:    ConsoleIAMPrefix + strings.TrimPrefix(e.Path, IAMPrefix),
+		})
+	}
+	return out
+}
+
+// ProxyOperation names the console's relay of an IAM API code, as its
+// catalog entry and its dependency.call operation: iam.users.list becomes
+// iam_users_list.
+func ProxyOperation(code string) string { return strings.ReplaceAll(code, ".", "_") }
 
 // All returns a copy of every entry.
 func All() []Entry { return slices.Clone(all) }

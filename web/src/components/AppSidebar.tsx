@@ -1,20 +1,56 @@
 import { Link, NavLink } from 'react-router';
-import { Activity, ArrowLeftRight, BookOpen, LogOut, UserRound, Wallet, type LucideIcon } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeftRight,
+  BookOpen,
+  KeyRound,
+  LogOut,
+  ScrollText,
+  Shield,
+  UserRound,
+  Users,
+  UsersRound,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import type { Profile } from '@/auth/useProfile';
+import { canPage, type Me } from '@/auth/useMe';
 
-type Item = { to: string; label: string; icon: LucideIcon; end?: boolean };
+type Item = { to: string; label: string; icon: LucideIcon; page: string; end?: boolean };
 
-// The menu, in the mockup's groups. The ops screens are linked only for
-// members of operations and super admins (D§7.5, IAM M2.4); M4.2 builds the
-// menu from the user's pages in /api/v1/iam/me instead.
-const operations: Item[] = [
-  { to: '/', label: 'Monitor', icon: Activity, end: true },
-  { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
-  { to: '/accounts', label: 'Accounts', icon: BookOpen },
+// The menu, in the mockup's groups. Each item is shown only to a user
+// holding its page code in GET /iam/me (IAM M4.2); a group with no item
+// left isn't shown. Signed out, only My account is linked (it asks to log
+// in).
+const groups: { title: string; items: Item[] }[] = [
+  {
+    title: 'Operations',
+    items: [
+      { to: '/', label: 'Monitor', icon: Activity, page: 'page.monitor', end: true },
+      { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, page: 'page.transactions' },
+      { to: '/accounts', label: 'Accounts', icon: BookOpen, page: 'page.accounts' },
+    ],
+  },
+  {
+    title: 'Access',
+    items: [
+      { to: '/iam/users', label: 'Users', icon: Users, page: 'page.iam.users' },
+      { to: '/iam/groups', label: 'Groups', icon: UsersRound, page: 'page.iam.groups' },
+      { to: '/iam/roles', label: 'Roles', icon: Shield, page: 'page.iam.roles' },
+      { to: '/iam/audit', label: 'Audit log', icon: ScrollText, page: 'page.iam.audit' },
+      { to: '/iam/access', label: 'Access catalog', icon: KeyRound, page: 'page.iam.access' },
+    ],
+  },
+  { title: 'You', items: [{ to: '/me', label: 'My account', icon: Wallet, page: 'page.my_account' }] },
 ];
-const you: Item[] = [{ to: '/me', label: 'My account', icon: Wallet }];
+
+// menu is the groups and items this user sees.
+export function menu(signedIn: boolean, me: Me | undefined) {
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => (signedIn ? canPage(me, i.page) : i.page === 'page.my_account')) }))
+    .filter((g) => g.items.length > 0);
+}
 
 function Group({ title, items }: { title: string; items: Item[] }) {
   return (
@@ -37,23 +73,27 @@ function Group({ title, items }: { title: string; items: Item[] }) {
   );
 }
 
-function initials(p: Profile | undefined): string {
-  const src = p?.full_name?.trim() || p?.email || '';
+function initials(u: Me['user'] | undefined): string {
+  const src = u?.full_name?.trim() || u?.email || '';
   const parts = src.split(/[\s@._-]+/).filter(Boolean);
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : src.slice(0, 2)).toUpperCase() || '?';
 }
 
-export function AppSidebar({
-  signedIn,
-  ops,
-  profile,
-  onLogout,
-}: {
-  signedIn: boolean;
-  ops: boolean;
-  profile: Profile | undefined;
-  onLogout: () => void;
-}) {
+const hm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+// sessionLine says when the session ends: at its 6 h expiry, or sooner
+// after 30 min without a request (the idle time, in the tooltip).
+function sessionLine(me: Me | undefined): { text: string; title?: string } {
+  const s = me?.session;
+  if (!s?.expires_at) return { text: me?.user.email ?? '' };
+  return {
+    text: `Session ends ${hm(s.expires_at)}`,
+    title: s.idle_expires_at ? `Ends sooner, at ${hm(s.idle_expires_at)}, after 30 minutes without activity` : undefined,
+  };
+}
+
+export function AppSidebar({ signedIn, me, onLogout }: { signedIn: boolean; me: Me | undefined; onLogout: () => void }) {
+  const line = sessionLine(me);
   return (
     // The column carries the colour and the border, so they reach the foot of
     // a long page; the sidebar itself stays in view.
@@ -69,21 +109,25 @@ export function AppSidebar({
           </span>
         </Link>
         <nav aria-label="Main" className="flex flex-col gap-0.5">
-          {ops && <Group title="Operations" items={operations} />}
-          <Group title="You" items={you} />
+          {menu(signedIn, me).map((g) => (
+            <Group key={g.title} title={g.title} items={g.items} />
+          ))}
         </nav>
         <div className="mt-auto flex items-center gap-2.5 border-t px-2 pt-3">
           {signedIn ? (
             <>
               <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold" aria-hidden>
-                {initials(profile)}
+                {initials(me?.user)}
               </span>
               <span className="min-w-0 flex-1 leading-tight">
                 <Link to="/profile" className="block truncate font-medium hover:underline">
                   Profile
                 </Link>
-                <small className="block truncate text-xs text-muted-foreground" title={profile?.email}>
-                  {ops ? 'ops · read only' : (profile?.email ?? '')}
+                <small className="block truncate text-xs text-muted-foreground" title={me?.user.email}>
+                  {me?.groups.map((g) => g.name).join(', ')}
+                </small>
+                <small className="block truncate text-xs text-muted-foreground" data-testid="session" title={line.title}>
+                  {line.text}
                 </small>
               </span>
               <Button variant="ghost" size="icon" aria-label="Log out" title="Log out" onClick={onLogout}>

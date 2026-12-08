@@ -2,7 +2,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { session, useToken } from '../auth/session';
-import { isOps, useProfile } from '../auth/useProfile';
+import { useMe } from '../auth/useMe';
 import { AppSidebar } from './AppSidebar';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -17,6 +17,19 @@ export function crumbs(pathname: string): string[] {
       return second ? ['Operations', 'Transactions', 'Transaction'] : ['Operations', 'Transactions'];
     case 'accounts':
       return second ? ['Operations', 'Accounts', 'Account'] : ['Operations', 'Accounts'];
+    case 'iam': {
+      const [, section, item] = pathname.split('/').filter(Boolean);
+      const names: Record<string, [string, string]> = {
+        users: ['Users', 'User'],
+        groups: ['Groups', 'Group'],
+        roles: ['Roles', 'Role'],
+        audit: ['Audit log', ''],
+        access: ['Access catalog', ''],
+      };
+      const n = names[section ?? ''];
+      if (!n) return ['Not found'];
+      return item && n[1] ? ['Access', n[0], n[1]] : ['Access', n[0]];
+    }
     case 'me':
       return ['You', 'My account'];
     case 'profile':
@@ -36,8 +49,7 @@ export function Layout() {
   const token = useToken();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const profile = useProfile().data;
-  const ops = isOps(profile);
+  const me = useMe().data;
   const trail = crumbs(useLocation().pathname);
 
   // Logging out always ends the session here, even if iam-api can't be
@@ -55,7 +67,7 @@ export function Layout() {
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]">
-      <AppSidebar signedIn={!!token} ops={ops} profile={profile} onLogout={logout} />
+      <AppSidebar signedIn={!!token} me={token ? me : undefined} onLogout={logout} />
       <div className="min-w-0">
         <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/85 px-6 backdrop-blur">
           <nav aria-label="Breadcrumb" className="min-w-0 flex-1 truncate text-sm text-muted-foreground">

@@ -47,7 +47,7 @@ describe('ops access', () => {
     renderApp('/');
     expect(await screen.findByRole('region', { name: 'Totals' })).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/ops/monitor')?.headers.Authorization).toBe('Bearer tok-super');
-    expect(navLinks()).toEqual(['Monitor', 'Transactions', 'Accounts', 'My account']);
+    expect(navLinks()).toEqual(['Monitor', 'Transactions', 'Accounts', 'Users', 'Groups', 'Roles', 'Audit log', 'Access catalog', 'My account']);
   });
 
   it('tells a plain user how ops access is granted now', async () => {

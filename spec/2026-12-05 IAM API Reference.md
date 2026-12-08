@@ -22,6 +22,8 @@ Every route except register, login and the health checks needs `Authorization: B
 
 A **user** is `{"id","email","full_name","bio","groups","created_at","updated_at"}`. `groups` lists the codes of the user's unexpired group memberships, sorted (`["customers"]` after registration).
 
+**Through the console.** ledger-console relays every route of §1.2 and §1.3 at the same path under `/console/api/iam` (e.g. `GET /console/api/iam/users` → `GET /api/v1/iam/users`), with the user's own token: iam-api's guard checks it, and its answer comes back unchanged. The lists keep their query string, and a `DELETE` keeps its body and its `?reason=`. If iam-api can't be reached the console answers `503 upstream_unavailable` (IAM M4.2).
+
 ### 1.2 Self (T§8)
 
 | Method | Path | Access | Success |
