@@ -4,7 +4,7 @@
 
 | | |
 | :--- | :--- |
-| **Status** | Approved 2026-12-05. TRD §11: all recommendations accepted except Q5 (maker-checker), **postponed**. A super admin for manual testing is added (M1.2, M1.3, M2.4). Execution: **native**, with a manual gate after every phase. |
+| **Status** | Approved 2026-12-05. TRD §11: all recommendations accepted except Q5 (maker-checker), **postponed**; phase H (hardening) planned 2026-12-08, awaiting approval. A super admin for manual testing is added (M1.2, M1.3, M2.4). Execution: **native**, with a manual gate after every phase. |
 | **Date** | 2026-12-05 |
 | **Spec** | [TRD: IAM](<2026-12-05 TRD - IAM (AuthN, AuthZ & Accountability).md>), cited `T§n`; [Auth API Reference, now the IAM API Reference](<2026-12-05 IAM API Reference.md>), cited `A§` |
 | **Repo** | `github.com/dydanz/fintech-ledger-playground` |
@@ -77,6 +77,7 @@ These are applied to the TRD in the same docs PR as this plan.
 | **M3** Admin and accountability | T§7.2, T§8, T§9 | M3.1–M3.2 admin service and API; M3.3 jobs, events, alerts, docs; M3.4 load |
 | **M4** Console screens | T§10 M4 | M4.1 the revamp (Tailwind + shadcn); M4.2 menu, page access, IAM proxy; M4.3–M4.5 users, groups and roles, audit; M4.6 smoke and docs |
 | **M5** Maker-checker | Q5 | **Postponed** |
+| **H** Hardening (after M4) | Q9, M3.4, CI | H1 M3.4 results write-up; H2 OpenAPI lint in CI; H3 per-IP login limit |
 
 ## 2. Working conventions
 
@@ -680,6 +681,98 @@ These are applied to the TRD in the same docs PR as this plan.
 ### M5: Maker-checker for privileged grants (postponed)
 
 A pending-changes table, an approval endpoint for a second `iam-admin` (not the requester), and an expiry on pending requests. This would replace the ticket alert `iam-privileged-grant` with an audit pair `change.requested`/`change.approved`. **Postponed (2026-12-05):** not built. Privileged grants, including to `super-admins`, take effect at once and raise the ticket alert.
+
+### H: Hardening after M4
+
+**Planned 2026-12-08.** After M4, Dandi chose hardening over M5, so M5 stays postponed. The phase closes three gaps left open by earlier phases:
+- the M3.4 results were never written up;
+- `make lint-openapi` exists but CI doesn't run it;
+- logins have no per-IP limit, only the per-user lockout (Q9 left that to the edge).
+
+Three PRs, smallest first. Each leaves `main` green.
+
+#### Task H1: M3.4 load results in the Load Test Results doc
+
+**Files:** `spec/2026-11-08 Load Test Results - Immutable Ledger.md`: a new section, "IAM M3.4: login and the guarded read". Docs only.
+
+- **Contents:**
+  - the setup (Mac, VM, `BCRYPT_COST=12`, base `b9966d0` against head `2a2d91c`, `make load-iam`);
+  - both runs' tables (from #135's evidence and the M3 summary on #129);
+  - the verdict per bar;
+  - the caveat: 50 logins a second needs about 9.5 cores of bcrypt, so both sides were saturated and the login bar compares queueing, not IAM's added cost;
+  - how to rerun it.
+- Every number is copied from the run reports, not recomputed.
+
+- [ ] **Step 1:** Write the section and link it from the doc's verdict.
+- [ ] **Step 2:** Commit `docs(load): IAM M3.4 results`.
+
+#### Task H2: OpenAPI lint in CI
+
+**Files:** `.github/workflows/lint-openapi.yml`, the Makefile help line, `spec/money-out/CONFIGURATION.md`.
+
+- **Trigger:** pull requests and pushes to `main` that change `spec/money-out/openapi/**` or the workflow.
+- **What it runs:** `make lint-openapi`, i.e. the same pinned `redocly/cli:1.34.5` image and the files' own `redocly.yaml`, so CI and a laptop give the same answer.
+- **Permissions:** `contents: read`. Actions are pinned by tag, like `money-out-e2e.yml`.
+- **Scope:** only the money-out files. IAM has no OpenAPI file; the IAM API Reference is prose. Writing one is out of scope (listed under "Later").
+
+- [ ] **Step 1:** Add the workflow. Prove it on the PR in both directions:
+  - a commit that breaks a spec (e.g. an operation without `operationId`) and turns the check red;
+  - its revert, which turns it green.
+  Both runs are linked in the evidence.
+- [ ] **Step 2:** Commit `ci: lint the money-out OpenAPI files`.
+
+#### Task H3: Per-IP login limit
+
+**Goal:** many failed logins from one address stop that address's logins for a while, before any user lookup or bcrypt. One address can no longer:
+- try many accounts below each account's lockout (password spraying);
+- or burn the CPU (one login costs about 190 ms of bcrypt).
+
+**Design:**
+- **Counted:** failed logins per client address (`unknown_email`, `bad_password`, `locked`, `disabled`), in Redis key `iam:login_ip:<ip>`. The Lua script is the lockout's (`INCR`, window from the first failure, restarted by the one that reaches the limit). Successful logins don't count, so many users behind one NAT, and `make load-iam` (correct passwords from one container), aren't affected.
+- **Limit:** `IAM_LOGIN_IP_FAILURES` (default 20) failures within `IAM_LOGIN_IP_WINDOW` (default 10 min). `0` turns it off. iam-api refuses to start on a negative value or a window outside 1 min to 24 h (`app.lifecycle` `config_invalid`).
+- **Refusal:**
+  - `429` with error code `too_many_attempts` and `Retry-After` (seconds left in the window);
+  - checked first in `AuthService.Login`, before the user lookup;
+  - the right password is refused too while the address is limited.
+- **The address:** `api.ClientIP`. That is the console's `X-Console-Client-IP` when its token matches (#61), else the peer or `X-Forwarded-For` from `TRUSTED_PROXIES`. IPv6 is counted per /64, since one host usually holds a whole /64.
+- **Redis down:** the login fails closed with `503 session_store_unavailable`, as the per-user lockout already does.
+- **Event:** `auth.login` `outcome=denied` with a new reason, `ip_limited`, with `failures` and no `user_id` (no lookup was made). The address isn't logged in the event; the access log already carries `client_ip`. The counter's Redis errors are `auth.login` `session_store_error`, as today.
+- **Signals:** `ip_limited` gets its own series in the logins-by-outcome panel in `iam.json`. New alert `iam-login-ip-limited` (ticket): over 20 `ip_limited` in 5 min. The brute-force alert stays as it is.
+- **Docs:**
+  - TRD Q9 amended: per-IP limiting is now in iam-api as well as at the edge;
+  - IAM API Reference: `429 too_many_attempts` on login;
+  - Operations Guide: the settings, and how to clear a key (`DEL iam:login_ip:<ip>`);
+  - README "Known gaps": the login rate limiting gap is removed;
+  - the event catalog in `.claude/rules/observability-logging.md`.
+
+**Decisions to confirm** (recommended in bold):
+1. Count **failures only**, or every attempt. Counting every attempt also caps a single address's legitimate logins, and would break `make load-iam` unless it is turned off there.
+2. Defaults: **20 failures in 10 min**. The per-user lockout is 5 in 15 min.
+3. Register: **left as is**, or limited per address too (`POST /auth/register`, e.g. 10 an hour).
+
+**H Review Focus:**
+1. **Spraying from one address:** 20 accounts, one bad password each, then the right password for a 21st. Expected: the 21st is `429`, with no user lookup and no bcrypt. Test: `TestLoginIPLimitStopsSpraying`.
+2. **Behind the console:** two clients through ledger-console, one spraying. Expected: only the spraying client's address is limited, through `X-Console-Client-IP`. A request whose console token doesn't match counts against the peer address, not the claimed one. Test: `TestLoginIPLimitUsesConsoleClientIP`.
+3. **Success doesn't count:** 100 good logins from one address are never limited. Test: `TestLoginIPLimitIgnoresSuccess`.
+4. **Redis down:** `503`, never a login that skips the check. Test: `TestLoginIPLimitFailsClosed`.
+5. **IPv6:** two addresses in one /64 share a counter; two /64s don't. Test: `TestLoginIPKeyPer64`.
+
+**Files:**
+- Modify: `internal/session/lockout.go` (an `IPLimit` next to `Lockout`, same script), `internal/service/auth.go` (`ErrTooManyAttempts`; the check and the count), `internal/api/handlers.go` (`429`, `Retry-After`), `internal/config` (the two settings), `cmd/iam-api/main.go`.
+- Modify: `deploy/grafana/provisioning/alerting/ledger.yaml`, `deploy/grafana/dashboards/iam.json`, `scripts/check-alerts.sh` (a synthetic burst), the docs above.
+
+- [ ] **Step 1: Failing tests:** Review Focus 1–5 (unit, with miniredis; integration through the handlers); the config validation; the event's fields (`h.logs`).
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Rerun. Expected: PASS. Mutation checks:
+  - count successes too (focus 3 fails);
+  - check after bcrypt (focus 1 fails: the test counts calls to the password compare);
+  - fail open on a Redis error (focus 4 fails).
+- [ ] **Step 5:** `make smoke-iam` gains the limit, on a stack with `IAM_LOGIN_IP_FAILURES=3`; `make check-alerts` covers the new rule. Commit `feat(iam): per-IP login limit`.
+
+**End of H:** the full regression on the Mac, a summary on the phase issue, and a stop for your go-ahead.
+
+**Later (not in H):** an OpenAPI file for the IAM API, linted by H2's workflow; M5.
 
 ---
 
