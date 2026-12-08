@@ -33,7 +33,7 @@ paths:
                 beneficiary: {$ref: 'common.yaml#/components/schemas/Beneficiary'}
                 metadata: {type: object, description: "At most 4 KiB; passed to money-out-middleware in the command. core_transaction_id is reserved"}
       responses:
-        "201": {description: "REQUESTED (or later): debited, the command sent", content: {application/json: {schema: {$ref: '#/components/schemas/PayoutBodyMissing'}}}}
+        "201": {description: "REQUESTED (or later): debited, the command sent", content: {application/json: {schema: {$ref: '#/components/schemas/PayoutBody'}}}}
         "202":
           description: DEBITING. The debit isn't decided yet (ledger-api answered 202, 409, 5xx or not at all); the adapter retries with the same key.
           headers: {Location: {schema: {type: string}, description: "/internal/v1/payouts/{transfer_id}"}}
