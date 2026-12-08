@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../api/client';
-import { canAPI, useMe } from '../auth/useMe';
+import { Link } from 'react-router';
+import { canAPI, canPage, useMe } from '../auth/useMe';
 import { iam, type NewItem } from './api';
 import { Input, Textarea } from '@/components/ui/input';
 import { Hint, Label } from '@/components/ui/label';
@@ -100,4 +101,21 @@ export function useCodeConflict(kind: 'group' | 'role') {
     return false;
   };
   return { codeError, fieldError, clear: () => setCodeError(null) };
+}
+
+// AuditLinks open the audit log filtered on this screen's user, group or
+// role (IAM M4.5), for a user who can read it.
+export function AuditLinks({ links, note }: { links: [label: string, query: string][]; note?: string }) {
+  const { data: me } = useMe();
+  if (!canPage(me, 'page.iam.audit')) return null;
+  return (
+    <nav aria-label="Audit log" className="-mt-3 mb-4 flex flex-wrap gap-4 text-sm">
+      {links.map(([label, query]) => (
+        <Link key={query} className="text-muted-foreground underline underline-offset-4 hover:text-foreground" to={`/iam/audit?${query}`}>
+          {label}
+        </Link>
+      ))}
+      {note && <span className="text-muted-foreground">{note}</span>}
+    </nav>
+  );
 }
