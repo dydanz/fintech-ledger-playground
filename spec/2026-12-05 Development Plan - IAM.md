@@ -4,7 +4,7 @@
 
 | | |
 | :--- | :--- |
-| **Status** | Approved 2026-12-05. TRD §11: all recommendations accepted except Q5 (maker-checker), **postponed**. A super admin for manual testing is added (M1.2, M1.3, M2.4). Execution: **native**, with a manual gate after every phase. |
+| **Status** | Approved 2026-12-05. TRD §11: all recommendations accepted except Q5 (maker-checker), **postponed**; M5 planned 2026-12-08, awaiting approval. A super admin for manual testing is added (M1.2, M1.3, M2.4). Execution: **native**, with a manual gate after every phase. |
 | **Date** | 2026-12-05 |
 | **Spec** | [TRD: IAM](<2026-12-05 TRD - IAM (AuthN, AuthZ & Accountability).md>), cited `T§n`; [Auth API Reference, now the IAM API Reference](<2026-12-05 IAM API Reference.md>), cited `A§` |
 | **Repo** | `github.com/dydanz/fintech-ledger-playground` |
@@ -76,7 +76,7 @@ These are applied to the TRD in the same docs PR as this plan.
 | **M2** Guard | T§6 | M2.1–M2.2 access cache and guard; M2.3 switch the services; M2.4 Redis ACLs, drop `users.role` |
 | **M3** Admin and accountability | T§7.2, T§8, T§9 | M3.1–M3.2 admin service and API; M3.3 jobs, events, alerts, docs; M3.4 load |
 | **M4** Console screens | T§10 M4 | M4.1 the revamp (Tailwind + shadcn); M4.2 menu, page access, IAM proxy; M4.3–M4.5 users, groups and roles, audit; M4.6 smoke and docs |
-| **M5** Maker-checker | Q5 | **Postponed** |
+| **M5** Maker-checker | Q5 (postponed 2026-12-05, planned 2026-12-08) | M5.1 schema and catalog; M5.2 the service holds privileged grants; M5.3 API; M5.4 expiry job, break-glass CLI, alerts; M5.5 console; M5.6 smoke and docs |
 
 ## 2. Working conventions
 
@@ -677,9 +677,130 @@ These are applied to the TRD in the same docs PR as this plan.
 
 **End of M4:** the full regression on the Mac, a summary on the M4 issue, and a stop for your go-ahead.
 
-### M5: Maker-checker for privileged grants (postponed)
+### M5: Maker-checker for privileged grants
 
-A pending-changes table, an approval endpoint for a second `iam-admin` (not the requester), and an expiry on pending requests. This would replace the ticket alert `iam-privileged-grant` with an audit pair `change.requested`/`change.approved`. **Postponed (2026-12-05):** not built. Privileged grants, including to `super-admins`, take effect at once and raise the ticket alert.
+**Planned 2026-12-08.** Q5 was postponed on 2026-12-05. After M4, Dandi asked for the next phase, and M5 is the only one left in this plan.
+
+**Goal:** a privileged grant takes effect only when a second admin approves it. A privileged grant is a change that would give someone a privileged role. Today these grants take effect at once and only raise the `iam-privileged-grant` ticket. After M5:
+- the request is stored as a **pending change**;
+- another admin approves or rejects it, and the requester can cancel it;
+- an unapproved request expires;
+- the audit log shows the pair: `change.requested`, then `change.approved` and the grant itself.
+
+**Which changes need approval:** the three that log `privileged: true` today (M3.1):
+- adding a member to a group that holds a privileged role (`group.member_added`, including a new expiry on an existing membership);
+- adding a privileged role to a group (`group.role_added`);
+- granting an access entry to a privileged role (`role.access_added`).
+
+Removals, disables, ending sessions, and creating or editing groups and roles stay immediate. Taking access away is never held up (T§6.4 ordering), and none of these grant anything.
+
+**Architecture:**
+- **Same routes, new answer.** A privileged call to `PUT /groups/:id/members/:user_id`, `PUT /groups/:id/roles/:role_id` or `PUT /roles/:id/access/:access_id`:
+  - runs every check it runs today (reason, `self_change`, `last_admin`, not found, retired entry);
+  - stores the change instead of applying it;
+  - answers `202 Accepted` with `{"change":{"id","status":"pending","expires_at"}}`.
+  A non-privileged call answers as today. Clients that only check for `2xx` keep working, and the console shows "sent for approval".
+- **Table `iam.pending_changes`:**
+  - columns: `id`, `action`, `target_type`, `target_id`, `object_id` (the group, role or entry), `payload` (`expires_at` for a membership), `requested_by`, `requested_at`, `reason`, `request_id`, `expires_at`, `status` (`pending` / `approved` / `rejected` / `cancelled` / `expired`), `decided_by`, `decided_at`, `decision_reason`;
+  - a partial unique index on `(action, target_id, object_id) WHERE status = 'pending'`: the same request twice is `409 conflict`, with the id of the one already pending.
+- **Approval re-runs the change.** `POST /changes/:id/approve {reason}` locks the row (`FOR UPDATE`) and checks it is still pending and not expired. It then runs the original step's `prepare` and `apply` in the same transaction, under the same locks as today, so a change that has become invalid since the request is refused (`409 stale_change`; the row becomes `rejected` with actor `system`).
+  - The grant's own audit row has the approver as actor, the requester's reason, and `change_id` and `requested_by` in `after`. Existing audit queries (target = the user) still find it.
+  - Before it, a `change.approved` row records the approver's reason. Both rows are written in one transaction.
+  - The Redis rebuild follows the adding-access rule: commit, then rebuild, and answer `cache: stale` if the rebuild failed.
+- **Who may approve:** any holder of `iam.changes.approve` (the `iam-admin` and `super-admin` roles), except:
+  - the requester (`403 self_approval`);
+  - the user a membership change would add (`403 self_change`, as today);
+  - a member of the group, or a holder of the role, being granted (`403 self_change`; the side door again).
+- **Reject and cancel:** `POST /changes/:id/reject {reason}` (another admin) and `POST /changes/:id/cancel {reason}` (the requester only). Each writes `change.rejected` / `change.cancelled`.
+- **Expiry:** a request lives `IAM_CHANGE_TTL` (default 24 h, at most 7 days). Leader job `iam_change_expiry` (every minute, on `worker.Runner`, next to `iam_membership_expiry`) marks old requests `expired` and writes `change.expired`, actor `system`.
+- **Reading:** `GET /changes` (cursor-paged; filters `status`, `requested_by`, `target`; newest first) and `GET /changes/:id`.
+- **No second admin yet (break-glass):** on a fresh stack, `bootstrap-superadmin` makes one super admin. Making a second admin is itself a privileged grant, and nobody else can approve it. So `iam-api approve-change --id <id> --by <who> --reason <text>` runs on the host, like `bootstrap-superadmin`:
+  - it approves a pending change with actor `cli`, and logs `iam.approval` `outcome=success`, `actor_kind=cli`;
+  - alert `iam-cli-approval` (page) fires on every use.
+- **Alerts:** `iam-privileged-grant` (ticket) changes meaning. It fires on a privileged grant without a `change_id`, which should be impossible after M5 (a bypass). New alerts:
+  - `iam-cli-approval` (page);
+  - `iam-change-backlog` (ticket: a pending change older than 12 h).
+- **Console:** a **Pending changes** page (`page.iam.changes`) with approve, reject and cancel through `ReasonDialog`. The three grant dialogs show "Sent for approval" on a `202`. The sidebar shows the pending count to holders of `iam.changes.approve`.
+
+**New access entries** (Task M5.1; one per route):
+
+| Code | Route | Roles |
+| :--- | :--- | :--- |
+| `iam.changes.list` | `GET /api/v1/iam/changes` | `auditor`, `iam-admin` |
+| `iam.changes.get` | `GET /api/v1/iam/changes/:id` | `auditor`, `iam-admin` |
+| `iam.changes.approve` | `POST /api/v1/iam/changes/:id/approve` | `iam-admin` |
+| `iam.changes.reject` | `POST /api/v1/iam/changes/:id/reject` | `iam-admin` |
+| `iam.changes.cancel` | `POST /api/v1/iam/changes/:id/cancel` | `iam-admin` |
+| `page.iam.changes` | `/iam/changes` (needs `iam.changes.list`) | `auditor`, `iam-admin` |
+
+**Decisions to confirm** (recommended in bold):
+1. Request lifetime: **24 h default, at most 7 days**, or a fixed 24 h.
+2. Break-glass: **an `approve-change` CLI with a page alert**, or let `bootstrap-superadmin` add a second admin too.
+3. Scope: **grants only; removals stay immediate**, or approval on privileged removals as well.
+4. A super admin's own requests: **need approval like anyone's**, or super admins skip approval. Skipping would leave `super-admins` as a standing bypass.
+
+**M5 Review Focus:**
+1. **Two admins approve the same change at once.** Expected: one approves, the other gets `409 not_pending`; one grant row, one `change.approved`. Test: `TestConcurrentApprovalsApplyOnce` (M5.2).
+2. **The requester approves their own change**, directly or through a second session. Expected: `403 self_approval`, nothing changes. Test: `TestRequesterCannotApprove` (M5.2).
+3. **The approver is in the group being granted a privileged role.** Expected: `403 self_change`. Test: `TestApproverInTargetGroupRefused` (M5.2).
+4. **The change goes stale while it waits**: the group's privileged role is removed, the user is disabled, or the entry is retired. Expected: approval answers `409 stale_change`, the request is `rejected` by `system`, and nothing is granted. Test: `TestApprovalRevalidates` (M5.2).
+5. **An approval at the moment of expiry.** Expected: an expired request can't be approved, even if the job hasn't run yet (the row's `expires_at` is checked). Test: `TestApproveAfterExpiryRefused` (M5.2).
+6. **A privileged grant applied without a request** (a code path that forgets the check). Expected: `iam-privileged-grant` fires. Test: `make check-alerts` with a synthetic line (M5.4).
+
+#### Task M5.1: Schema, catalog entries
+
+**Files:**
+- Create: `migrations/013_iam_pending_changes.up.sql` / `.down.sql` (the table, the partial unique index, an index on `(status, expires_at)` for the job).
+- Modify: `internal/iam/catalog/catalog.go`: the six entries above. `internal/iam/store`: `CreatePendingChange`, `PendingChange` (with `FOR UPDATE`), `DecidePendingChange`, `ListPendingChanges`, `ExpirePendingChanges`.
+
+- [ ] **Step 1: Failing tests:** schema test (the columns, the index refuses a second pending duplicate but allows one after a decision); store integration tests; the catalog walk (`TestPageNeedsGrantedTogether`) for the new page.
+- [ ] **Steps 2–4:** FAIL, implement, PASS. Mutation check: drop the `WHERE status = 'pending'` from the index (the duplicate-after-decision test fails).
+- [ ] **Step 5:** Commit `feat(iam): pending changes table and catalog entries`.
+
+#### Task M5.2: The admin service holds privileged grants
+
+**Files:** `internal/iam/admin/service.go` (a fourth step kind `held`: `prepare` as today, then store the request instead of `apply`); `Approve`, `Reject`, `Cancel`, `Changes`, `Change`; new errors `ErrSelfApproval`, `ErrNotPending`, `ErrStaleChange`. Tests beside them.
+
+- Approval rebuilds the original `step` from the stored row (action, target, object, payload) and runs `prepare` + `apply` under the approver as actor, with the requester's reason on the grant row.
+- Events: `iam.change` for the request (`action` `change.requested`, `privileged: true`, `change_id`), and a new **`iam.approval`** (C1) for approve, reject, cancel and expire, with `outcome`, `reason` from a fixed set (`self_approval`, `self_change`, `not_pending`, `expired`, `stale_change`, `not_found`, `pg_error`, `session_store_error`) and `change_id`. Added to the catalog in `.claude/rules/observability-logging.md`.
+
+- [ ] **Step 1: Failing tests:** Review Focus 1–5; a non-privileged grant still applies at once; the duplicate request; the audit pair and the grant row's `change_id`; the cache rebuild after approval.
+- [ ] **Steps 2–4:** FAIL, implement, PASS. Mutation checks: skip the requester check; skip re-validation; apply on request (each makes a test fail).
+- [ ] **Step 5:** Commit `feat(iam): hold privileged grants for a second admin`.
+
+#### Task M5.3: The API
+
+**Files:** `internal/api/iam_handlers.go` (`202` answers; the five `/changes` routes), `spec/2026-12-05 IAM API Reference.md` (A§: the routes, the `202` shape, the new errors), `scripts/smoke-iam.sh`.
+
+- [ ] **Step 1: Failing tests:** handler tests for `202`, each error code, paging and filters; the walk tests for the new routes.
+- [ ] **Steps 2–4:** FAIL, implement, PASS.
+- [ ] **Step 5:** `make smoke-iam` gains a held grant: request as the smoke admin, approve with the CLI (M5.4) or a second admin, check access on the next request, and read the audit pair. Commit `feat(iam): pending changes API`.
+
+#### Task M5.4: Expiry job, break-glass CLI, alerts, dashboard
+
+**Files:** `internal/iam/jobs` (`iam_change_expiry`), `cmd/iam-api` (`approve-change.go`, beside `bootstrap.go`), `deploy/grafana/provisioning/alerting/ledger.yaml` (`iam-privileged-grant` re-keyed, `iam-cli-approval`, `iam-change-backlog`), `deploy/grafana/dashboards/iam.json` (pending, approved, rejected, expired; age of the oldest pending), `Makefile` (`make approve-change`), Operations Guide §1.1 (the break-glass runbook).
+
+- [ ] **Step 1: Failing tests:** the job expires only past-due rows and writes one `change.expired` each; the CLI refuses a non-pending id and needs `--by` and a reason; `make check-alerts` covers the three rules (Review Focus 6).
+- [ ] **Steps 2–4:** FAIL, implement, PASS.
+- [ ] **Step 5:** Commit `feat(iam): change expiry, break-glass approval, alerts`.
+
+#### Task M5.5: Console
+
+**Files:** `internal/console/proxy.go` (the five relay routes; `TestIAMProxyRoutesMatchCatalog` forces them), `web/src/iam/Changes.tsx`, the grant dialogs (`202` → "Sent for approval: another administrator has to approve it within 24 hours"), the sidebar count, `api.ts`, `errors.ts` (`self_approval`, `not_pending`, `stale_change`), tests.
+
+- [ ] **Step 1: Failing tests (Vitest):** the pending list and its filters; approve/reject hidden for an auditor and for the requester's own rows; the `202` notice; the error sentences.
+- [ ] **Steps 2–4:** FAIL, implement, PASS. Browser check: 0 CSP violations.
+- [ ] **Step 5:** Commit `feat(console): pending changes screen`.
+
+#### Task M5.6: Smoke, docs, screenshots
+
+**Files:** `scripts/smoke-console.sh` (a held grant approved through the console by a second admin), the TRD (Q5 and §9 amended), Web Console Design §5.5, Operations Guide, README.
+
+- [ ] **Step 1:** Extend the smoke, run it on a fresh `-p iamm5` stack.
+- [ ] **Step 2:** Screenshots of the pending changes screen and the grant dialogs, light and dark, as the requester, the approver and an auditor.
+- [ ] **Step 3:** Commit `docs(iam): maker-checker`.
+
+**End of M5:** the full regression on the Mac, a summary on the M5 issue, and a stop for your go-ahead.
 
 ---
 
