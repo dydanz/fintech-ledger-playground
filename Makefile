@@ -119,13 +119,13 @@ smoke:
 smoke-ledger: ## needs api and ledger-api running (make up)
 	./scripts/smoke-ledger.sh
 
-smoke-console: ## the web console's API end to end, incl. the fraud freeze and the ops screens (needs make up; puts its throwaway user in the operations group)
+smoke-console: ## the web console's API end to end, incl. the fraud freeze, the ops screens and IAM changes through the console (needs make up; bootstraps a super admin on a fresh stack, shared with smoke-iam via .smoke/, or set IAM_ADMIN_EMAIL and IAM_ADMIN_PASSWORD)
 	./scripts/smoke-console.sh
 
 demo-story: ## one user's money, step by step: top-up, purchases, a refund and a chargeback, then the books check. make demo-story EMAIL=you@example.com (registered first; writes real transactions)
 	python3 scripts/demo/account_story.py --email '$(EMAIL)'
 
-smoke-iam: ## iam-api's admin API end to end: a group with a role, a member who gains and loses access, the audit rows (needs make up; bootstraps a super admin on a fresh stack, or set IAM_ADMIN_EMAIL and IAM_ADMIN_PASSWORD)
+smoke-iam: ## iam-api's admin API end to end: a group with a role, a member who gains and loses access, the audit rows (needs make up; bootstraps a super admin on a fresh stack, shared with smoke-console via .smoke/, or set IAM_ADMIN_EMAIL and IAM_ADMIN_PASSWORD)
 	./scripts/smoke-iam.sh
 
 smoke-fraud: ## 4 top-ups freeze an account within 2 s (needs make up)

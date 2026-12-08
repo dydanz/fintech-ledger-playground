@@ -168,6 +168,28 @@ A paged list of accounts showing short id, status (ACTIVE or FROZEN), balance pe
 
   Four top-ups within 5 minutes trigger the real fraud freeze, so the demo shows it end to end.
 
+### 5.5 Access (`/iam/*`, added in IAM M4.3–M4.5)
+
+The **Access** group of the sidebar is for `auditors` (read) and `iam-admins` (read and change); `super-admins` see it too. It's a client of iam-api's admin API, relayed by the console at `/console/api/iam/*` (§7.5, IAM API Reference §1). iam-api's guard decides every call. The screens hide a control the user can't use (its API code isn't in `GET /iam/me`'s `access.api`), but they enforce nothing.
+
+| Screen | Path | Shows | Changes (IAM admins) |
+| :--- | :--- | :--- | :--- |
+| Users | `/iam/users` | Search by email or name, group and status filters; 100 a page, **Load more** | – |
+| User | `/iam/users/:id` | Status and dates; memberships with their expiry ("expires in 12 days", expired greyed out), who granted them and why; the effective access by kind, each code with the group and role it comes from | Disable or Enable, End sessions, Add to group (optional expiry), Change expiry, Remove |
+| Groups | `/iam/groups` | Name, code, members, roles; **Privileged** when a group holds a privileged role | New group |
+| Group | `/iam/groups/:id` | Members and roles | Edit, Add member (found by email or name), Change expiry, Remove, Add role, Remove role |
+| Roles | `/iam/roles` | Name, code, **Privileged**, entries, groups | New role (privileged is fixed at creation) |
+| Role | `/iam/roles/:id` | The access entries, one table per service and kind; the groups holding it | Edit, Grant access (a picker over the live catalog), Revoke. `super-admin` is read only: the catalog sync grants it every entry |
+| Audit log | `/iam/audit` | Newest first, 100 a page; filters actor, target, action, from, to; a row expands to `before`, `after` and the request id | – |
+| Access catalog | `/iam/access` | Every entry: code, kind, service, route or path, description; filters by text, kind, service, live or retired | – |
+
+**Decisions:**
+- **One reason dialog for every change.** It asks for a reason of 10–500 characters after trimming (the server's rule, counted in characters), with a counter, and sends the trimmed text. It shows the admin errors as sentences (e.g. `self_change`: "You can't change your own access. Ask another administrator to make this change."), except a `409 conflict` on create, which shows on the code field. A `{"cache":"stale"}` answer keeps the dialog open to say that logged-in users get the change at their next login. Removals say what they do: "…loses its access on their next request".
+- **Checked before sending:** an expiry must be in the future and at most 90 days away (entered in local time, sent as RFC 3339); a new code must be 2–50 lower-case letters, digits or dashes; a name must be 1–100 characters; an audit `actor` must be a user id, `system`, `cli` or `anonymous`. iam-api checks them all again.
+- **Privileged grants warn first.** Adding a privileged role to a group, adding a member to a group that holds one, or granting an entry to a privileged role raises the `iam-privileged-grant` ticket. The dialog says so before the change is sent. It doesn't block: maker-checker is postponed (IAM plan M5).
+- **Filters live in the address** (Users, Audit log, Access catalog), so a filtered view can be linked to and survives a reload. The user, group and role screens link to the audit log filtered on their target, and the user screen also to the rows the user made. Membership changes target the user, so a group's joins and leaves are on each member's rows.
+- **Dialogs are the native `<dialog>`**, styled as shadcn's Dialog: Radix Dialog's scroll lock injects a `<style>` element, which the CSP refuses (§4).
+
 ## 6. How transactions are labelled
 
 ### 6.1 Sources

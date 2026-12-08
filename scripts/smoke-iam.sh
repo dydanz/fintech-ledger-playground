@@ -6,12 +6,10 @@
 #   removed, the next request is refused -> /iam/audit shows the changes
 #   with their reasons.
 #
-# The admin: IAM_ADMIN_EMAIL and IAM_ADMIN_PASSWORD, if set (an existing
-# super admin or IAM admin). Otherwise the script bootstraps a super admin
-# with iam-api bootstrap-superadmin and a random password piped on stdin
-# (never printed, never a flag or env var of the container). That only
-# works while super-admins is empty, i.e. on a fresh stack. Run it from the
-# repo, with the stack's COMPOSE_PROJECT_NAME.
+# The admin comes from scripts/lib/smoke-admin.sh: IAM_ADMIN_EMAIL and
+# IAM_ADMIN_PASSWORD if set, else a throwaway super admin bootstrapped on a
+# fresh stack and shared with smoke-console through .smoke/. Run it from
+# the repo, with the stack's COMPOSE_PROJECT_NAME.
 set -euo pipefail
 
 BASE="${IAM_URL:-http://localhost:8080}/api/v1"
@@ -47,17 +45,14 @@ as() { # $1 token, then curl args
   req -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' "$@"
 }
 
-if [[ -n "${IAM_ADMIN_EMAIL:-}" && -n "${IAM_ADMIN_PASSWORD:-}" ]]; then
-  ADMIN_EMAIL=$IAM_ADMIN_EMAIL ADMIN_PASS=$IAM_ADMIN_PASSWORD
-  echo "ok   admin from IAM_ADMIN_EMAIL"
-else
-  ADMIN_EMAIL="iam-smoke+$TS@example.com"
-  ADMIN_PASS=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
-  printf '%s\n' "$ADMIN_PASS" | docker compose run --rm -T iam-api bootstrap-superadmin \
-      --email "$ADMIN_EMAIL" --by smoke-iam --reason "make smoke-iam: a super admin for the smoke test" >/dev/null \
-    || { echo "FAIL bootstrap-superadmin (super-admins already has a member? set IAM_ADMIN_EMAIL and IAM_ADMIN_PASSWORD)"; exit 1; }
-  echo "ok   super admin bootstrapped"
-fi
+can_login() { # $1 email, $2 password: does it log in?
+  local creds
+  creds=$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$1" "$2")
+  [[ "$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$creds")" == 200 ]]
+}
+# shellcheck source=lib/smoke-admin.sh
+source "$(dirname "$0")/lib/smoke-admin.sh"
+smoke_admin smoke-iam can_login
 ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASS")
 expect 200 "$(as "$ADMIN" "$BASE/iam/me")" "admin's /iam/me"
 ADMIN_ID=$(field user.id)
