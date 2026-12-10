@@ -220,7 +220,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		return out
 	}
 	router, err := moapi.NewRouter(moapi.Deps{Logger: log, Transfers: store, TrustedProxies: cfg.TrustedProxies, Clients: cfg.Clients,
-		Breakers: breakers, Pairs: pairs, Recon: store,
+		Breakers: breakers, Pairs: pairs, Recon: store, Health: routeHealth, SLA: store,
 		Ready: func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
 	if err != nil {
 		return err

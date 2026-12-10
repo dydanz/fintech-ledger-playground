@@ -18,6 +18,13 @@ type change struct {
 	from, to   transfer.State
 	version    int64
 	attemptNo  int
+	// SLI fields of a terminal change (O1.4): the age since the command was
+	// received, the class, and whether the class's target was met (nil
+	// without a target).
+	terminal bool
+	ageMs    int64
+	class    string
+	slaMet   *bool
 }
 
 func logChanges(ctx context.Context, cs []change) {
@@ -27,6 +34,12 @@ func logChanges(ctx context.Context, cs []change) {
 			"from_state", string(c.from), "to_state", string(c.to), "version", c.version}
 		if c.attemptNo > 0 {
 			attrs = append(attrs, "attempt_no", c.attemptNo)
+		}
+		if c.terminal {
+			attrs = append(attrs, "age_ms", c.ageMs, "service_class", c.class)
+			if c.slaMet != nil {
+				attrs = append(attrs, "sla_met", *c.slaMet)
+			}
 		}
 		log.InfoContext(ctx, "transfer state changed", attrs...)
 	}
@@ -41,11 +54,25 @@ func transition(ctx context.Context, tx *repository.Tx, t *repository.Transfer, 
 	if err != nil {
 		return change{}, err
 	}
-	v, err := tx.Transition(ctx, t.ID, t.State, t.Version, to, ev)
+	var v int64
+	if to.Terminal() {
+		v, err = tx.Finish(ctx, t.ID, t.State, t.Version, to, ev, at)
+	} else {
+		v, err = tx.Transition(ctx, t.ID, t.State, t.Version, to, ev)
+	}
 	if err != nil {
 		return change{}, err
 	}
 	c := change{transferID: t.ID, from: t.State, to: to, version: v, attemptNo: p.AttemptNo}
+	if to.Terminal() {
+		age := at.Sub(t.CreatedAt)
+		c.terminal, c.ageMs, c.class = true, age.Milliseconds(), t.ServiceClass
+		if t.SLATargetMs != nil {
+			met := age.Milliseconds() <= *t.SLATargetMs
+			c.slaMet = &met
+		}
+		t.CompletedAt = &at
+	}
 	t.State, t.Version = to, v
 	return c, nil
 }

@@ -90,6 +90,96 @@ paths:
                         opened_at: {type: string, format: date-time}
                         updated_at: {type: string, format: date-time}
         "401": {$ref: '#/components/responses/Error'}
+  /routes/health:
+    get:
+      operationId: getRoutesHealth
+      summary: Every route's measured health (orchestrator O1.4)
+      description: >-
+        From this instance's snapshot of route_stats, refreshed every MOM_HEALTH_INTERVAL: each configured route,
+        and any other with recent traffic, with its state (healthy, degraded or down; shown, not yet acted on by
+        routing), its circuit breaker, and its rates and latencies over MOM_HEALTH_WINDOW and the last 24 hours.
+        A rate or percentile with nothing to measure is null.
+      responses:
+        "200":
+          description: The routes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  window: {type: string, description: "MOM_HEALTH_WINDOW, e.g. 5m0s"}
+                  refreshed_at: {type: [string, "null"], format: date-time, description: "The snapshot's last refresh; null before the first"}
+                  routes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        bank_middleware: {type: string}
+                        rail: {$ref: 'common.yaml#/components/schemas/Rail'}
+                        state: {type: string, enum: [healthy, degraded, down]}
+                        state_since: {type: string, format: date-time}
+                        state_reason: {type: string, enum: [low_success, high_unknown, high_latency, breaker_open, breaker_closed, recovered]}
+                        breaker: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
+                        window: {$ref: '#/components/schemas/RouteStats'}
+                        day: {$ref: '#/components/schemas/RouteStats'}
+        "401": {$ref: '#/components/responses/Error'}
+  /sla:
+    get:
+      operationId: getSLA
+      summary: SLI-1 to SLI-4 per service class (orchestrator O1.4)
+      description: >-
+        Over the transfers received in [from, to), per class: decision latency (received to first dispatch), time
+        to final status and its attainment against the class's target, the success ratio without beneficiary
+        refusals, the share parked for manual review, and the routes the class used. single_bank_middleware is set
+        when all of a class's attempts went to one bank middleware (TRD §3.3).
+      parameters:
+        - {name: class, in: query, schema: {type: string, enum: [instant, standard, high_value]}, description: "One class; all by default"}
+        - {name: from, in: query, schema: {type: string}, description: "RFC 3339 time or a date (UTC midnight); default to minus 24 hours"}
+        - {name: to, in: query, schema: {type: string}, description: "RFC 3339 time or a date; default now. At most 31 days after from"}
+      responses:
+        "200":
+          description: The classes with transfers in the period
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: {type: string, format: date-time}
+                  to: {type: string, format: date-time}
+                  classes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        service_class: {type: string, enum: [instant, standard, high_value]}
+                        transfers: {type: integer}
+                        dispatched: {type: integer}
+                        decision_p50_ms: {type: [number, "null"]}
+                        decision_p99_ms: {type: [number, "null"], description: "SLI-1"}
+                        terminal: {type: integer}
+                        final_p50_ms: {type: [number, "null"]}
+                        final_p95_ms: {type: [number, "null"]}
+                        final_p99_ms: {type: [number, "null"]}
+                        with_target: {type: integer}
+                        met: {type: integer}
+                        attainment: {type: [number, "null"], description: "SLI-2: met ÷ with_target"}
+                        succeeded: {type: integer}
+                        beneficiary_refusals: {type: integer, description: "INVALID_ACCOUNT, ACCOUNT_CLOSED, NAME_MISMATCH"}
+                        success_ratio: {type: [number, "null"], description: "SLI-3: succeeded ÷ (terminal − beneficiary_refusals)"}
+                        reviewed: {type: integer}
+                        ambiguity_ratio: {type: [number, "null"], description: "SLI-4: reviewed ÷ transfers"}
+                        single_bank_middleware: {type: string}
+                        routes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              bank_middleware: {type: string}
+                              rail: {$ref: 'common.yaml#/components/schemas/Rail'}
+                              attempts: {type: integer}
+                              succeeded: {type: integer}
+        "400": {$ref: '#/components/responses/Error'}
+        "401": {$ref: '#/components/responses/Error'}
   /reconciliation/{date}:
     get:
       operationId: getReconciliation
@@ -171,6 +261,23 @@ paths:
   /readyz:
     get: {operationId: getReadiness, summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
 components:
+  schemas:
+    RouteStats:
+      type: object
+      properties:
+        calls: {type: integer, description: "Attempts dispatched"}
+        succeeded: {type: integer}
+        failed_definitive: {type: integer}
+        failed_counted: {type: integer, description: "Failures the breaker counts: never a beneficiary's refusal"}
+        unknown: {type: integer, description: "Attempts that became UNKNOWN"}
+        success_rate: {type: [number, "null"], description: "succeeded ÷ (succeeded + failed_counted)"}
+        unknown_rate: {type: [number, "null"], description: "unknown ÷ calls"}
+        first_answer_p50_ms: {type: [number, "null"]}
+        first_answer_p95_ms: {type: [number, "null"]}
+        final_p50_ms: {type: [number, "null"]}
+        final_p95_ms: {type: [number, "null"]}
+        first_answers: {type: integer}
+        finals: {type: integer}
   responses:
     Error:
       description: The error envelope

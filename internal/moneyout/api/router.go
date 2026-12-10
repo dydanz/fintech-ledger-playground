@@ -18,6 +18,7 @@ import (
 	"fintech-ledger-playground/internal/ledger"
 	"fintech-ledger-playground/internal/moneyout/breaker"
 	"fintech-ledger-playground/internal/moneyout/contract"
+	"fintech-ledger-playground/internal/moneyout/health"
 	"fintech-ledger-playground/internal/moneyout/repository"
 )
 
@@ -35,6 +36,20 @@ type Deps struct {
 	Breakers       BreakerLister           // nil: no breakers yet, all CLOSED
 	Pairs          func() [][2]string      // every (bank_middleware, rail) the routing knows
 	Recon          ReconReader             // nil: no reconciliation route
+	Health         HealthReader            // nil: no GET /routes/health (O1.4)
+	SLA            SLAReader               // nil: no GET /sla (O1.4)
+}
+
+// HealthReader is the route health snapshot (health.Snapshot).
+type HealthReader interface {
+	All() []health.RouteHealth
+	LoadedAt() time.Time
+	Thresholds() health.Thresholds
+}
+
+// SLAReader computes the SLA indicators (repository.Store).
+type SLAReader interface {
+	SLA(ctx context.Context, class string, from, to time.Time) ([]repository.SLAClass, error)
 }
 
 // ReconReader reads a business date's reconciliation (repository.Store).
@@ -55,21 +70,29 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &handlers{transfers: d.Transfers, breakers: d.Breakers, pairs: d.Pairs, recon: d.Recon}
+	h := &handlers{transfers: d.Transfers, breakers: d.Breakers, pairs: d.Pairs, recon: d.Recon, routeHealth: d.Health, sla: d.SLA}
 	ops := r.Group("/", requireClient(d.Clients))
 	ops.GET("/transfers/:transfer_id", h.getTransfer)
 	ops.GET("/bank-middlewares/health", h.health)
 	if d.Recon != nil {
 		ops.GET("/reconciliation/:date", h.reconciliation)
 	}
+	if d.Health != nil {
+		ops.GET("/routes/health", h.routesHealth)
+	}
+	if d.SLA != nil {
+		ops.GET("/sla", h.slaReport)
+	}
 	return r, nil
 }
 
 type handlers struct {
-	recon     ReconReader
-	transfers TransferReader
-	breakers  BreakerLister
-	pairs     func() [][2]string
+	routeHealth HealthReader
+	sla         SLAReader
+	recon       ReconReader
+	transfers   TransferReader
+	breakers    BreakerLister
+	pairs       func() [][2]string
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
