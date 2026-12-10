@@ -977,6 +977,213 @@
         }
       ],
       "description": "The oldest open payout's age (left axis), and the open amount in minor units (right axis)."
+    },
+    {
+      "id": 200,
+      "type": "row",
+      "title": "Orchestrator (O1: measured, not acted on)",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 128
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Orchestrator: time to final p50 / p95 / p99 per class (transfer.state_change age_ms)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 129
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | unwrap age_ms | __error__=\"\" [15m]) by (service_class)",
+          "legendFormat": "p50 {{service_class}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | unwrap age_ms | __error__=\"\" [15m]) by (service_class)",
+          "legendFormat": "p95 {{service_class}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.99, {service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | unwrap age_ms | __error__=\"\" [15m]) by (service_class)",
+          "legendFormat": "p99 {{service_class}}"
+        }
+      ],
+      "description": "SLI-1: time from the command received to SUCCEEDED or FAILED, per service class, over 15 minutes. GET /sla gives the same from the tables."
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Orchestrator: SLI-2, share final within the class target (transfer.state_change sla_met)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 129
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | sla_met=\"true\" [1h])) / sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | sla_met=~\"true|false\" [1h]))",
+          "legendFormat": "{{service_class}}"
+        }
+      ],
+      "description": "Terminal transfers over the last hour that were final within their class's target_p95 as it was when received. Transfers of a class without a target are left out."
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Orchestrator: SLI-3, success ratio per class without beneficiary refusals (transfer.state_change)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 137
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | to_state=\"SUCCEEDED\" [1h])) / sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | result_reason!~\"INVALID_ACCOUNT|ACCOUNT_CLOSED|NAME_MISMATCH\" [1h]))",
+          "legendFormat": "{{service_class}}"
+        }
+      ],
+      "description": "SUCCEEDED over terminal transfers in the last hour, leaving out FAILED with INVALID_ACCOUNT, ACCOUNT_CLOSED or NAME_MISMATCH: a correct answer, not a failure of the service (T§3.1)."
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Orchestrator: share of bank middleware calls per route (transfer.dispatch)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 137
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "percent",
+              "group": "A"
+            },
+            "fillOpacity": 40
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware, rail) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.dispatch\" | reason!=\"connection_refused\" [5m]))",
+          "legendFormat": "{{bank_middleware}} {{rail}}"
+        }
+      ],
+      "description": "Calls sent to each bank middleware and rail, stacked to 100 %. Calls never sent (connection_refused) are left out."
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "Orchestrator: first answer p95 per route (transfer.dispatch duration_ms, answered calls)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 145
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.95, {service=\"money-out-middleware\"} | json | event=\"transfer.dispatch\" | outcome=\"success\" | unwrap duration_ms | __error__=\"\" [5m]) by (bank_middleware, rail)",
+          "legendFormat": "{{bank_middleware}} {{rail}}"
+        }
+      ],
+      "description": "How long a bank middleware takes to answer MOM's transfer call, per route. GET /routes/health shows the route's state and its window stats from route_stats."
     }
   ]
 }
