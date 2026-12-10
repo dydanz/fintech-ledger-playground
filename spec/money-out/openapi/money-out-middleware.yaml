@@ -38,6 +38,9 @@ paths:
                       core_acked_at: {type: string, format: date-time}
                       current_attempt: {type: integer}
                       review_reason: {type: string, enum: [inquiry_deadline, late_event, recon], description: "Why NEEDS_MANUAL_REVIEW"}
+                      client_id: {type: string, description: "The caller, from the command's origin; absent when the command had none"}
+                      service_class: {type: string, enum: [instant, standard, high_value], description: "Asked for in the command's origin, or derived from the amount by routing.yaml's service_classes"}
+                      sla_deadline: {type: string, format: date-time, description: "When the transfer should be final (receipt + the class's deadline); absent for a transfer from before it was recorded"}
                       routing: {type: object, description: "Every candidate kept or dropped, by which rule and why, and the config version"}
                       requested_at: {type: string, format: date-time}
                       created_at: {type: string, format: date-time}

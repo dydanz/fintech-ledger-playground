@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -60,6 +61,58 @@ type TransferRequested struct {
 	Beneficiary Beneficiary     `json:"beneficiary"`
 	RequestedAt time.Time       `json:"requested_at"`
 	Metadata    json.RawMessage `json:"metadata,omitempty"` // passed through untouched
+	// Origin says who the transfer is for and what class of service it
+	// asked for (orchestrator T§7.4). Optional: a command from before it has
+	// none, and MOM derives the class from the amount.
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// Service classes a caller may ask for (orchestrator T§3.1). Which amounts
+// and rails each covers is MOM's routing.yaml, not the contract's.
+const (
+	ServiceClassInstant   = "instant"
+	ServiceClassStandard  = "standard"
+	ServiceClassHighValue = "high_value"
+)
+
+// ServiceClasses are the classes the contract names.
+var ServiceClasses = []string{ServiceClassInstant, ServiceClassStandard, ServiceClassHighValue}
+
+// Origin is the do_transfer command's optional origin (T§7.4), filled in by
+// payout-adapter. Every field is optional.
+type Origin struct {
+	ClientID     string       `json:"client_id,omitempty"`     // the caller, from PAYOUT_CLIENTS
+	ServiceClass string       `json:"service_class,omitempty"` // only when the caller asked for one
+	RoutingHint  *RoutingHint `json:"routing_hint,omitempty"`  // soft; acted on from O4
+}
+
+// RoutingHint is a caller's soft route preference for one transfer (T§7.3).
+type RoutingHint struct {
+	PreferBankMiddleware string `json:"prefer_bank_middleware"`
+}
+
+// Empty reports an origin that says nothing: it's treated as absent.
+func (o *Origin) Empty() bool {
+	return o == nil || (o.ClientID == "" && o.ServiceClass == "" && o.RoutingHint == nil)
+}
+
+var (
+	clientIDPattern = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+	bmwNamePattern  = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+)
+
+// Validate checks origin's fields: a class the contract names, a plain
+// client id of at most 64 characters, a hint naming a bank middleware.
+func (o Origin) Validate() error {
+	switch {
+	case o.ServiceClass != "" && !slices.Contains(ServiceClasses, o.ServiceClass):
+		return fmt.Errorf("%w: origin.service_class %q is not a known class", ErrInvalidCommand, o.ServiceClass)
+	case o.ClientID != "" && !clientIDPattern.MatchString(o.ClientID):
+		return fmt.Errorf("%w: origin.client_id must be 1-64 of [a-z0-9_-]", ErrInvalidCommand)
+	case o.RoutingHint != nil && !bmwNamePattern.MatchString(o.RoutingHint.PreferBankMiddleware):
+		return fmt.Errorf("%w: origin.routing_hint.prefer_bank_middleware must name a bank middleware", ErrInvalidCommand)
+	}
+	return nil
 }
 
 var (
@@ -92,6 +145,9 @@ func (p TransferRequested) Validate() error {
 		if json.Unmarshal(p.Metadata, &obj) != nil || obj == nil {
 			return fmt.Errorf("%w: metadata must be a JSON object", ErrInvalidCommand)
 		}
+	}
+	if p.Origin != nil {
+		return p.Origin.Validate()
 	}
 	return nil
 }

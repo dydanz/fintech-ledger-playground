@@ -39,6 +39,17 @@ windows:
   RTGS:  {open: "06:30", close: "15:00", weekdays_only: true}   # (A): BI-RTGS cut-off, T§6.4's example
   SKNBI: {open: "08:00", close: "15:00", weekdays_only: true}   # (A)
 
+# Service classes (orchestrator T§3.1, O1.1). A transfer gets the class its
+# caller asked for (origin.service_class on do_transfer), or the one whose
+# amount band (match, inclusive, IDR) holds its amount; the bands must cover
+# every amount exactly once. deadline sets the transfer's sla_deadline
+# (from receipt); target_p95 is the class's SLI-2 target. In O1 nothing in
+# routing reads a class: it is recorded and measured. Values are (A), the
+# TRD's starting numbers (Q3), to be fixed from O1's baseline.
+service_classes:
+  instant:    {match: {max: 250000000}, deadline: 15m, target_p95: 60s}
+  high_value: {match: {min: 250000001}, deadline: 30m, target_p95: 30m}   # (A): v2 replaces the deadline with the RTGS window close
+
 # In order. Each is a registered rule class (internal/moneyout/routing).
 rules:
   - bmw_enabled            # the kill switch: add `enabled: false` to a bank middleware

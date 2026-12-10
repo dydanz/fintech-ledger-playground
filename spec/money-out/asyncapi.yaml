@@ -70,6 +70,23 @@ components:
                   beneficiary: {$ref: 'openapi/common.yaml#/components/schemas/Beneficiary'}
                   requested_at: {type: string, format: date-time}
                   metadata: {type: object, description: "Passed through untouched; core_transaction_id is the core's debit"}
+                  origin:
+                    type: object
+                    additionalProperties: false
+                    description: >-
+                      Optional (orchestrator T§7.4): who the transfer is for. Part of the idempotency hash only when it
+                      has a field set. Without service_class, MOM derives the class from the amount (routing.yaml
+                      service_classes).
+                    properties:
+                      client_id: {type: string, pattern: '^[a-z0-9_-]{1,64}$', description: "The caller, from PAYOUT_CLIENTS"}
+                      service_class: {type: string, enum: [instant, standard, high_value], description: "Only when the caller asked for one"}
+                      routing_hint:
+                        type: object
+                        additionalProperties: false
+                        required: [prefer_bank_middleware]
+                        description: "Soft preference for one transfer; accepted from O1, acted on from O4"
+                        properties:
+                          prefer_bank_middleware: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
     TransferSucceeded:
       name: TransferSucceeded
       headers: {$ref: '#/components/schemas/Headers'}

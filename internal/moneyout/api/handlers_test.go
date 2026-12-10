@@ -34,9 +34,10 @@ func (fakeReader) GetTransfer(_ context.Context, tid string) (repository.Transfe
 		return repository.Transfer{}, nil, repository.ErrNotFound
 	}
 	at := time.Date(2026, 11, 25, 2, 15, 0, 0, time.UTC)
+	deadline := at.Add(15 * time.Minute)
 	return repository.Transfer{ID: id, Amount: 2500000, Currency: "IDR", BankCode: "014", AccountNo: "0201245681",
 			State: transfer.Dispatching, Version: 3, CoreAck: "none", CoreTransactionID: "c0de", RequestedAt: at, CreatedAt: at, UpdatedAt: at,
-			Routing: json.RawMessage(`{"candidates":[]}`)},
+			Routing: json.RawMessage(`{"candidates":[]}`), ClientID: "payments", ServiceClass: "instant", SLADeadline: &deadline},
 		[]repository.Attempt{{TransferID: id, AttemptNo: 1, RequestID: "r1", BankMiddleware: "bank-middleware-a", Rail: "BIFAST", Status: "DISPATCHING", CreatedAt: at, UpdatedAt: at}}, nil
 }
 
@@ -93,6 +94,9 @@ func TestGetTransfer(t *testing.T) {
 	}
 	if tr["routing"] == nil {
 		t.Fatal("no routing decision")
+	}
+	if tr["client_id"] != "payments" || tr["service_class"] != "instant" || tr["sla_deadline"] != "2026-11-25T02:30:00Z" {
+		t.Fatalf("origin fields = %v %v %v", tr["client_id"], tr["service_class"], tr["sla_deadline"])
 	}
 	atts := m["attempts"].([]any)
 	if len(atts) != 1 || atts[0].(map[string]any)["bank_middleware"] != "bank-middleware-a" || atts[0].(map[string]any)["rail"] != "BIFAST" {

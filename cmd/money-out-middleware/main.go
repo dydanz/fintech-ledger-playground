@@ -194,7 +194,8 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	}
 	go func() {
 		defer wg.Done()
-		_ = service.NewConsumer(consumer, service.NewIntake(store), 100*time.Millisecond, 5*time.Second).Run(ctx)
+		_ = service.NewConsumer(consumer, service.NewIntake(store).
+			WithClasses(func() *routing.Config { return routes.Chain().Config() }, cfg.InquiryFor), 100*time.Millisecond, 5*time.Second).Run(ctx)
 	}()
 	log.InfoContext(ctx, "money-out-middleware consuming", "event", "app.lifecycle", "outcome", "success",
 		"topic", contract.TopicCommands, "group", cfg.Group)

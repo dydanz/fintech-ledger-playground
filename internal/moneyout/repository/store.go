@@ -55,6 +55,16 @@ type Transfer struct {
 	SameNodeRetries      int        // retries of that candidate so far (P§3.3)
 	NextDispatchAt       *time.Time // not before: a same-node retry's backoff
 	ReviewReason         string     // why NEEDS_MANUAL_REVIEW: inquiry_deadline or late_event
+	// From the command's origin (orchestrator O1.1): the caller ("" when
+	// unknown), the service class (asked for, or derived from the amount)
+	// and when the transfer should be final. SLADeadline is nil for a
+	// transfer from before migration 007.
+	ClientID     string
+	ServiceClass string
+	SLADeadline  *time.Time
+	// SLADeadlineIn is how long after created_at InsertTransfer sets
+	// SLADeadline; it is only read by InsertTransfer.
+	SLADeadlineIn time.Duration
 }
 
 // Attempt is a row of attempts.
@@ -133,7 +143,8 @@ func (s *Store) InTx(ctx context.Context, fn func(*Tx) error) error {
 const transferColumns = `transfer_id, payload_hash, amount, currency, bank_code, account_no, metadata,
 	coalesce(core_transaction_id, ''), state, version, routing, current_attempt, core_ack, trace_id,
 	requested_at, created_at, updated_at, candidate_index, same_node_retries, next_dispatch_at, coalesce(review_reason, ''),
-	coalesce(core_ack_entry, ''), coalesce(core_ack_transaction_id, ''), core_acked_at`
+	coalesce(core_ack_entry, ''), coalesce(core_ack_transaction_id, ''), core_acked_at,
+	client_id, service_class, sla_deadline`
 
 func scanTransfer(row pgx.Row) (Transfer, error) {
 	var t Transfer
@@ -141,7 +152,8 @@ func scanTransfer(row pgx.Row) (Transfer, error) {
 	err := row.Scan(&t.ID, &t.PayloadHash, &t.Amount, &t.Currency, &t.BankCode, &t.AccountNo, &t.Metadata,
 		&t.CoreTransactionID, &state, &t.Version, &t.Routing, &t.CurrentAttempt, &t.CoreAck, &t.TraceID,
 		&t.RequestedAt, &t.CreatedAt, &t.UpdatedAt, &t.CandidateIndex, &t.SameNodeRetries, &t.NextDispatchAt, &t.ReviewReason,
-		&t.CoreAckEntry, &t.CoreAckTransactionID, &t.CoreAckedAt)
+		&t.CoreAckEntry, &t.CoreAckTransactionID, &t.CoreAckedAt,
+		&t.ClientID, &t.ServiceClass, &t.SLADeadline)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, ErrNotFound
 	}
@@ -203,10 +215,12 @@ func (x *Tx) InsertTransfer(ctx context.Context, t Transfer, received contract.E
 		return false, ErrStreamVersion
 	}
 	tag, err := x.tx.Exec(ctx, `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no,
-		metadata, core_transaction_id, state, trace_id, requested_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, ''), $9, $10, $11) ON CONFLICT (transfer_id) DO NOTHING`,
+		metadata, core_transaction_id, state, trace_id, requested_at, client_id, service_class, sla_deadline)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, ''), $9, $10, $11, $12, coalesce(nullif($13, ''), 'instant'),
+			CASE WHEN $14::bigint > 0 THEN now() + make_interval(secs => $14::bigint / 1000.0) END)
+		ON CONFLICT (transfer_id) DO NOTHING`,
 		t.ID, t.PayloadHash, t.Amount, t.Currency, t.BankCode, t.AccountNo, nullJSON(t.Metadata), t.CoreTransactionID,
-		string(t.State), t.TraceID, t.RequestedAt)
+		string(t.State), t.TraceID, t.RequestedAt, t.ClientID, t.ServiceClass, t.SLADeadlineIn.Milliseconds())
 	if err != nil {
 		return false, fmt.Errorf("insert transfer: %w", err)
 	}
