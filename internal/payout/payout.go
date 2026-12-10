@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,7 +59,10 @@ type Request struct {
 	Currency    string
 	Beneficiary contract.Beneficiary
 	Metadata    json.RawMessage // optional JSON object, passed to MOM in the command
-	TraceID     string
+	// ServiceClass is the class of service the caller asked for, "" for
+	// none (orchestrator O1.2): MOM derives it from the amount.
+	ServiceClass string
+	TraceID      string
 }
 
 // Validate refuses anything MOM would refuse, before money moves: a debit
@@ -73,6 +78,9 @@ func (r Request) Validate() error {
 	case len(r.Metadata) > MaxMetadata:
 		return fmt.Errorf("%w: metadata must be at most %d bytes", ErrInvalid, MaxMetadata)
 	}
+	if r.ServiceClass != "" && !slices.Contains(contract.ServiceClasses, r.ServiceClass) {
+		return fmt.Errorf("%w: service_class must be one of %s", ErrInvalid, strings.Join(contract.ServiceClasses, ", "))
+	}
 	if _, ok := contract.DefaultMoneyRules.Exponents[r.Currency]; !ok {
 		return fmt.Errorf("%w: currency %q is not supported", ErrInvalid, r.Currency)
 	}
@@ -86,8 +94,9 @@ func (r Request) Validate() error {
 		}
 	}
 	// The command MOM will get, with a stand-in for the debit's id.
-	cmd, err := command(Payout{TransferID: r.TransferID, Amount: r.Amount, Currency: r.Currency, Beneficiary: r.Beneficiary,
-		Metadata: r.Metadata, DebitTransactionID: r.TransferID, CreatedAt: time.Now()})
+	cmd, err := command(Payout{TransferID: r.TransferID, ClientID: r.ClientID, Amount: r.Amount, Currency: r.Currency,
+		Beneficiary: r.Beneficiary, Metadata: r.Metadata, DebitTransactionID: r.TransferID, CreatedAt: time.Now(),
+		ServiceClass: r.ServiceClass})
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -100,7 +109,8 @@ func (r Request) Validate() error {
 // Hash is the SHA-256 of the request's canonical form: a retry with the same
 // transfer_id must match it, or it's refused with ErrConflict. Metadata is
 // compared by value (key order and spacing don't count; numbers keep every
-// digit).
+// digit). service_class counts only when asked for, so a payout from before
+// it hashes as it did (O1.2).
 func (r Request) Hash() string {
 	var meta any
 	if len(r.Metadata) > 0 {
@@ -118,7 +128,8 @@ func (r Request) Hash() string {
 		Currency    string               `json:"currency"`
 		Beneficiary contract.Beneficiary `json:"beneficiary"`
 		Metadata    any                  `json:"metadata"`
-	}{r.ClientID, r.AccountID, r.Amount, r.Currency, r.Beneficiary, meta})
+		Class       string               `json:"service_class,omitempty"`
+	}{r.ClientID, r.AccountID, r.Amount, r.Currency, r.Beneficiary, meta, r.ServiceClass})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -146,6 +157,7 @@ type Payout struct {
 	Currency           string
 	Beneficiary        contract.Beneficiary
 	Metadata           json.RawMessage
+	ServiceClass       string // asked for by the caller; "" for none (O1.2)
 	Stage              Stage
 	DebitTransactionID string
 	RefusalStatus      int
@@ -187,9 +199,13 @@ func command(p Payout) (contract.TransferRequested, error) {
 	if err != nil {
 		return contract.TransferRequested{}, err
 	}
+	var origin *contract.Origin
+	if o := (contract.Origin{ClientID: p.ClientID, ServiceClass: p.ServiceClass}); !o.Empty() {
+		origin = &o
+	}
 	return contract.TransferRequested{Command: contract.CommandDoTransfer, TransferID: p.TransferID,
 		Amount:      contract.AmountOf(ledger.Money{Amount: p.Amount, Currency: p.Currency}),
-		Beneficiary: p.Beneficiary, RequestedAt: p.CreatedAt.UTC().Truncate(time.Millisecond), Metadata: b}, nil
+		Beneficiary: p.Beneficiary, RequestedAt: p.CreatedAt.UTC().Truncate(time.Millisecond), Metadata: b, Origin: origin}, nil
 }
 
 // ackNamespace derives an ack's event id from its result's: a redelivered

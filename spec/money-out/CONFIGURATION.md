@@ -76,7 +76,7 @@ An operator can force one open or closed: `money-out-middleware breaker` (RUNBOO
 | :--- | :--- | :--- | :--- |
 | `PAYOUT_HTTP_ADDR` | `:8087` | | Listen address of `/internal/v1/payouts`, `/healthz` and `/readyz`. |
 | `PAYOUT_DATABASE_URL` | *required* | the core database | The core's database (schema `payout`). |
-| `PAYOUT_CLIENTS` | *required* | `payments` (token `dev-payments-token`) | Who may request payouts, in `MOM_CLIENTS`' form. |
+| `PAYOUT_CLIENTS` | *required* | `payments` (token `dev-payments-token`) | Who may request payouts, in `MOM_CLIENTS`' form. The client id also goes to money-out-middleware in each `do_transfer`'s `origin.client_id`, with the `service_class` the caller asked for, if any (orchestrator O1.2). |
 | `PAYOUT_LEDGER_URL` | *required* | `http://ledger-api:8081` | ledger-api's internal API: the debit into `payout_clearing`, and the void when a transfer fails. |
 | `PAYOUT_LEDGER_TOKEN` / `PAYOUT_LEDGER_TOKEN_FILE` | *required* | `dev-payout-token` | ledger-api client `payout` (debit, void, read). The variable wins over the file. |
 | `PAYOUT_LEDGER_TIMEOUT` | `5s` | | One call to ledger-api. |

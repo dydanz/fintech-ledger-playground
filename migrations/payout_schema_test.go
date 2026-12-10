@@ -55,6 +55,20 @@ func TestPayoutMigrations(t *testing.T) {
 		t.Fatalf("a DEBITING payout: %v", err)
 	}
 
+	// 012 (orchestrator O1.2): the asked class, NULL when none, one of the
+	// contract's classes.
+	if _, err := pool.Exec(ctx, insert+`, service_class) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'DEBITING', 'express')`); err == nil ||
+		!strings.Contains(err.Error(), "violates check constraint") {
+		t.Errorf("an unknown class: err = %v, want a check violation", err)
+	}
+	if n := count(`SELECT count(*) FROM payout.payouts WHERE service_class IS NULL`); n != 1 {
+		t.Fatalf("payouts without a class = %d, want the DEBITING one", n)
+	}
+	pgtest.ExecMigration(t, pool, "payout/012_payout_origin.down.sql")
+	if n := count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'payout' AND column_name = 'service_class'`); n != 0 {
+		t.Fatal("012 down left service_class")
+	}
+
 	// 011: the money-in-flight check (S4) reads the open payouts through a partial index.
 	inFlightIdx := `SELECT count(*) FROM pg_indexes WHERE schemaname = 'payout' AND indexname = 'payouts_in_flight_idx'`
 	if n := count(inFlightIdx); n != 1 {

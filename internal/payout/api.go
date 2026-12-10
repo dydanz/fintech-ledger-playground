@@ -53,6 +53,8 @@ type createBody struct {
 	Currency    string               `json:"currency"`
 	Beneficiary contract.Beneficiary `json:"beneficiary"`
 	Metadata    json.RawMessage      `json:"metadata,omitempty"`
+	// ServiceClass is optional (O1.2): instant, standard or high_value.
+	ServiceClass string `json:"service_class,omitempty"`
 }
 
 // View is a payout as the API shows it. It has no beneficiary account
@@ -89,7 +91,7 @@ func (h *handlers) create(c *gin.Context) {
 	}
 	p, _, err := h.svc.Request(c.Request.Context(), Request{ClientID: c.GetString(coreapi.ClientIDKey), TransferID: b.TransferID,
 		AccountID: b.AccountID, Amount: b.Amount, Currency: b.Currency, Beneficiary: b.Beneficiary, Metadata: b.Metadata,
-		TraceID: c.GetString("trace_id")})
+		ServiceClass: b.ServiceClass, TraceID: c.GetString("trace_id")})
 	switch {
 	case errors.Is(err, ErrInvalid):
 		coreapi.AbortError(c, http.StatusBadRequest, "invalid_input", err.Error())
