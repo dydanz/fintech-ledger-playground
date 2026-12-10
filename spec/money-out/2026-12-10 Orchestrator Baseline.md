@@ -103,9 +103,9 @@ The measured floor is far under the TRD's starting numbers, but it is a floor wi
 | SLI-3 success | ≥ 99.5 % | 100 % in every scenario | **Keep ≥ 99.5 %.** |
 | SLI-4 ambiguity | < 0.1 % | 0 % (no ambiguous scenario) | **Keep < 0.1 %**, and measure it with the `timeout` fault in O6.2 before committing. |
 
-And two changes to the plan that follow from §5:
-- **Move bulkheads earlier.** O5.3 is what makes any SLI-2 target hold while one bank is slow. Doing it at the start of O5, before the health gate and the time budget, gives those tasks a dispatcher that doesn't stall.
-- **Rerun this baseline after O2 and after O5.3**, with the same command, so each phase shows its effect on these tables.
+**Decided (2026-12-10):** the targets above are accepted as proposed, and the plan keeps its order: O5.3 (bulkheads) stays third in O5, after the health gate and the time budget. Until O5.3 is live, a slow bank still delays every class (§5 point 2), so SLI-2 isn't committed before then.
+
+**Rerun this baseline after O2 and after O5.3**, with the same command, so each phase shows its effect on these tables.
 
 ## 7. Rerunning it
 
