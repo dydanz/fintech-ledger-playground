@@ -2,7 +2,7 @@
 
 | | |
 | :--- | :--- |
-| **Status** | **Proposal, draft for review.** Nothing is built. The decisions marked **Recommended** need your approval; the questions are in §13. |
+| **Status** | **Approved 2026-12-10** (#149): the §13 recommendations are taken as accepted. Amended while planning (marked *Amended*); plan: [Development Plan - MOM Orchestrator](<2026-12-10 Development Plan - MOM Orchestrator.md>). Nothing is built yet. |
 | **Date** | 2026-12-10 |
 | **Builds on** | [TRD: Money-Out](<2026-11-25 TRD - Money-Out Bank Transfer.md>) (`T§`), [ARCHITECTURE.md](ARCHITECTURE.md) (`A§`), [CONFIGURATION.md](CONFIGURATION.md), the code on `main` at `4649439` |
 | **Logging rules** | `.claude/rules/observability-logging.md` |
@@ -154,7 +154,7 @@ The breakers stay exactly as they are, as the hard stop. Health is the soft sign
 
 MOM measures from its **own database**, never from Loki: routing must not depend on the observability stack being up. Every attempt already has `bank_middleware`, `rail`, `status`, `reason`, `reached_bank` and timestamps. O1 adds `first_answer_at` and `final_at` to `attempts`; SLI-2 starts from the transfer's `created_at`.
 
-A leader job `route_health` (every 10 s, on `worker.Runner`) folds new attempt outcomes into `route_stats`, one row per route per minute:
+A leader job `route_stats` (*Amended:* named after its table; every 10 s, on `worker.Runner`) folds new attempt outcomes into `route_stats`, one row per route per minute:
 
 | Column | Meaning |
 | :--- | :--- |
@@ -262,7 +262,7 @@ The command needs to say who the transfer is for. **Recommended:** an additive `
 ```
 
 - MOM refuses unknown fields today, so **MOM ships first** accepting `origin` as optional; payout-adapter starts sending it in the next release. A command without it gets `client_id = ""` (no policy applies) and a class derived from the amount (§3.1).
-- `service_class` is derived by payout-adapter from the amount unless the caller asks for one (Q4). `origin` is part of the idempotency hash, so a retry with a different class is a conflict, as a different amount is today.
+- *Amended:* `service_class` is sent only when the caller asked for one (Q4). Otherwise **MOM** derives it from the amount bands in `routing.yaml`'s `service_classes`, so rail knowledge stays in MOM. `origin` is part of the idempotency hash, so a retry with a different class is a conflict, as a different amount is today.
 
 ## 8. The routing engine v2
 
@@ -347,7 +347,7 @@ Each transfer gets `sla_deadline` = received + its class deadline. The dispatche
 
 ### 9.4 Deferral instead of failure
 
-Today a transfer with no candidate fails at once (`CUTOFF` or `RAIL_UNAVAILABLE`). **Recommended (Q7):** a class marked `deferrable` (`standard`, and `instant` under a hard pin with `on_unavailable: defer`) waits instead, in `ROUTED` with `dispatch_after`, and is routed again when a window opens, a breaker closes or a drained route returns, until its deadline. No new state is needed: `ROUTED → DISPATCHING` and `ROUTED → FAILED` already exist. A deferral is journaled (`TransferDeferred`) and logged.
+Today a transfer with no candidate fails at once (`CUTOFF` or `RAIL_UNAVAILABLE`). **Recommended (Q7):** a class marked `deferrable` (`standard`, and `instant` under a hard pin with `on_unavailable: defer`) waits instead, in `ROUTED` with `next_dispatch_at` (*Amended:* the column the same-node backoff already uses), and is routed again when a window opens, a breaker closes or a drained route returns, until its deadline. No new state is needed: `ROUTED → DISPATCHING` and `ROUTED → FAILED` already exist. A deferral is journaled (`TransferDeferred`) and logged.
 
 ### 9.5 Bulkheads
 
@@ -361,7 +361,7 @@ Each bank middleware gets its own `concurrency` (calls in flight) and `rate_per_
 
 ### 9.7 Quotas and liquidity
 
-A route can have `daily_amount` and `daily_count` caps (`route_quota`), counted in `route_usage_daily` when an attempt is dispatched. Their main use is prefunded liquidity: a source account at a bank holds a known amount, and D's `INSUFFICIENT_SOURCE_FUNDS` today is learned one failed transfer at a time. The cap is configuration; reading balances from the banks needs contracts they don't have (Q10).
+A route can have `daily_amount` and `daily_count` caps (`route_quota`), counted in `route_usage_daily` in the transaction that claims an attempt, and given back when the attempt fails without reaching the bank (*Amended*). Their main use is prefunded liquidity: a source account at a bank holds a known amount, and D's `INSUFFICIENT_SOURCE_FUNDS` today is learned one failed transfer at a time. The cap is configuration; reading balances from the banks needs contracts they don't have (Q10).
 
 ## 10. Data model, contracts and configuration
 
@@ -369,7 +369,7 @@ A route can have `daily_amount` and `daily_count` caps (`route_quota`), counted 
 
 | Change | Columns | Notes |
 | :--- | :--- | :--- |
-| `transfers` + | `client_id`, `service_class`, `sla_deadline`, `dispatch_after`, `routing_mode` | `routing` keeps the decision, now v2 |
+| `transfers` + | `client_id`, `service_class`, `sla_deadline`, `routing_mode`, `routing_shadow` | `routing` keeps the decision that acted, now v2; `routing_shadow` the v2 decision in shadow mode (*Amended*). Deferral uses the existing `next_dispatch_at`. |
 | `attempts` + | `first_answer_at`, `final_at`, `score`, `risk`, `expected_cost`, `actual_fee`, `fee_currency` | Filled from O1 (timing) and O3 (cost) |
 | `route_stats` new | `(bank_middleware, rail, minute)` PK, `calls`, `succeeded`, `failed_definitive`, `failed_counted`, `unknown`, `first_answer_hist`, `final_hist` (int arrays) | Written by the health job only; kept 30 days |
 | `route_health` new | `(bank_middleware, rail)` PK, `state`, `since`, `drained_by`, `drain_reason`, `version` | Changed by compare-and-set, each change journaled, like `breakers` |
@@ -461,7 +461,7 @@ All in the `transfer` domain (money-out-middleware), following the convention. E
 | :--- | :--- | :--- | :--- | :--- |
 | `transfer.route` (extended) | C2 | as today | as today, plus denied `policy_unsatisfiable` (a hard pin with `on_unavailable: fail` and no pinned route up) | Adds `service_class`, `client_id`, `score`, `risk`, `expected_cost`, `policies`, `shadow_diff`. No rename. |
 | `transfer.reroute` | C2 | success=info | `failover`, `deferral_ended` | `transfer_id`, `attempt_no`, `from`, `to` routes, `score` |
-| `transfer.defer` | C2 | success=info, failure=warn (deadline reached: `FAILED`) | `no_route`, `pin_unavailable`, `quota_exhausted`; failure: `deadline` | `dispatch_after`, `sla_deadline` |
+| `transfer.defer` | C2 | success=info, failure=warn (deadline reached: `FAILED`) | `no_route`, `pin_unavailable`, `quota_exhausted`; failure: `deadline` | `next_dispatch_at`, `sla_deadline` |
 | `transfer.route_health` | C4 | success=info (back to `healthy`), failure=warn (`degraded`), failure=error (`down` by breaker, or quarantined) | `low_success`, `high_unknown`, `high_latency`, `late_event`, `drained`, `maintenance`, `breaker_open` | `bank_middleware`, `rail`, `from_state`, `to_state`, `success_rate`, `unknown_rate`, `p95_ms` |
 | `transfer.policy_change` | C1 | success=info, denied=warn, failure=error | denied: `invalid_input`, `reason_required`, `conflict`, `not_found`; failure: `pg_error` | `policy_id`, `client_id`, `kind`, `actor`; never the reason text |
 | `transfer.sla` | C3 | failure=warn | `deadline_passed_open` (an attempt still open at the deadline), `deadline_failed` (failed at the deadline, voided) | `service_class`, `age_ms`, `bank_middleware` |
@@ -486,8 +486,8 @@ Each milestone is one or more PRs with test evidence, and the full regression ru
 | **O1** Measure | `origin` on the command (MOM first, then payout-adapter); `client_id`, `service_class`, `sla_deadline` on transfers; attempt timing; `route_stats` and the health job; `GET /routes/health`, `GET /sla`; the terminal `age_ms` fields; the Orchestrator dashboard row. **Routing unchanged.** | A load run (k6 through payout-adapter) and a fault run (simulator `delay` on one bank) show per-route SLIs on the dashboard; the 16 money-out e2e scenarios still pass |
 | **O2** Engine v2 | Filters and scorers; `routing.yaml` v2 (v1 still loads); decision v2; re-scoring at failover; `maintenance_window`, `route_drained`; shadow mode; `routing simulate` | Shadow run: every difference from v1 explained; v1 config gives v1 decisions; e2e green with `active` |
 | **O3** Cost | `pricing`; expected cost on attempts; `fee` on `BankResult` (bank C first); the cost scorer; SLI-5 | With two equally healthy routes, the cheaper one gets the traffic; with the cheaper one degraded, it doesn't |
-| **O4** Client policies | `client_policies`, the CLI, `PolicyChanged`, `client_policy` filter and preference; payout `routing_hint` for granted clients; IAM codes reserved for a later console screen | Hard pin never violated (property test); exclude beats pin; expiry ends a policy within one reload |
-| **O5** Resiliency | `health_gate` with hysteresis; per-BMW bulkheads and timeouts; time budget and `sla_feasible`; inquiry schedule; deferral; `max_share`, exploration, recovery ramp; quotas; late-event quarantine | The chaos scenarios in §14 pass |
+| **O4** Client policies | `client_policies`, the CLI, `PolicyChanged`, `client_policy` filter and preference; deferral (*Amended:* moved from O5, a hard pin needs it); payout `routing_hint` for granted clients; IAM codes reserved for a later console screen | Hard pin never violated (property test); exclude beats pin; expiry ends a policy within one reload |
+| **O5** Resiliency | `health_gate` with hysteresis; per-BMW bulkheads and timeouts; time budget and `sla_feasible`; inquiry schedule; deferral on cut-off for deferrable classes; `max_share`, exploration, recovery ramp; quotas; late-event quarantine | The chaos scenarios in §14 pass |
 | **O6** SLA proof | Burn-rate and route alerts; RUNBOOK; a report like the November load test: SLIs with all banks healthy, with each bank in turn degraded and down, and the cost of each | SLI-2 holds for `instant` with any one of A, C, D down or slow; the report states the single-bank classes (§3.3) |
 
 ## 13. Open questions
@@ -516,7 +516,7 @@ Follows the repo's rules: TDD, isolated compose projects, real output in each PR
 | **Health** | Roll-up from attempts; Beta prior with 0, few and many calls; hysteresis (no flapping on a route oscillating around the threshold); staleness bound |
 | **Policies** | Precedence; conflicts refused; expiry; a hard pin is never violated over 10,000 random transfers and route states (property test) |
 | **Invariants** | Never two open attempts (the index refuses a hedge); never a failover from `UNKNOWN`; deadline never fails a transfer with an open attempt |
-| **e2e** (`make test-money-out-e2e`, new scenarios) | 17 a degraded bank (simulator `delay`) stops getting new transfers before its breaker opens; 18 failover goes to the best route at the time, not the stored second; 19 hard pin with its bank down defers, then fails at the deadline and the debit is voided; 20 soft pin falls back; 21 cheaper of two healthy routes wins; 22 quota exhausted moves traffic; 23 `standard` received after cutoff waits for the window; 24 bulkhead: one hung bank doesn't delay transfers to the others |
+| **e2e** (`make test-money-out-e2e`, new scenarios; *Amended:* named `TestOrch_NN_*` in the plan) | 17 a degraded bank (simulator `delay`) stops getting new transfers before its breaker opens; 18 failover goes to the best route at the time, not the stored second; 19 hard pin with its bank down defers, then fails at the deadline and the debit is voided; 20 soft pin falls back; 21 cheaper of two healthy routes wins; 22 quota exhausted moves traffic; 23 `standard` received after cutoff waits for the window; 24 bulkhead: one hung bank doesn't delay transfers to the others |
 | **Chaos and load** | k6 through payout-adapter with the simulators' faults (`delay`, `timeout`, `5xx`, `pending-then-success`) applied to one bank at a time; SLI-2 per class from the dashboard; the O6 report |
 | **Mutation checks** | Remove `health_gate` → scenario 17 fails; freeze the candidate list again → 18 fails; let a hard pin fall back → the property test fails; let the deadline fail an open transfer → the invariant test fails |
 
