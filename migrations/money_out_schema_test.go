@@ -108,3 +108,51 @@ func TestTransferOriginMigration(t *testing.T) {
 	pgtest.ExecMigration(t, pool, "money_out/007_transfer_origin.down.sql")
 	pgtest.ExecMigration(t, pool, "money_out/007_transfer_origin.up.sql")
 }
+
+// 008 (orchestrator O1.3): attempts from before it are already folded (no
+// timings to count); new ones start unfolded; route_stats refuses a
+// histogram of the wrong size or a minute that isn't one; down and up again
+// round-trip.
+func TestRouteStatsMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	pgtest.ExecMigration(t, pool, "money_out/008_route_stats.down.sql")
+	insert := func() string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at)
+			VALUES ($1, 'h', 100, 'IDR', '014', '0201245681', 'DISPATCHING', now())`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO attempts (transfer_id, attempt_no, request_id, bank_middleware, rail, status)
+			VALUES ($1, 1, gen_random_uuid(), 'bank-middleware-a', 'BIFAST', 'SUCCEEDED')`, id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	old := insert()
+	pgtest.ExecMigration(t, pool, "money_out/008_route_stats.up.sql")
+	fresh := insert()
+	folded := func(id string) int {
+		var f int
+		if err := pool.QueryRow(ctx, `SELECT stats_folded FROM attempts WHERE transfer_id = $1`, id).Scan(&f); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if folded(old) != 15 || folded(fresh) != 0 {
+		t.Fatalf("stats_folded: pre-008 %d (want 15), new %d (want 0)", folded(old), folded(fresh))
+	}
+	for name, sql := range map[string]string{
+		"short histogram": `INSERT INTO route_stats (bank_middleware, rail, minute, first_answer_hist, final_hist)
+			VALUES ('a', 'BIFAST', date_trunc('minute', now()), '{1,2}', '{0,0,0,0,0,0,0,0,0,0,0,0}')`,
+		"not a minute": `INSERT INTO route_stats (bank_middleware, rail, minute, first_answer_hist, final_hist)
+			VALUES ('a', 'BIFAST', date_trunc('minute', now()) + interval '1 s', '{0,0,0,0,0,0,0,0,0,0,0,0}', '{0,0,0,0,0,0,0,0,0,0,0,0}')`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err == nil || !strings.Contains(err.Error(), "check constraint") {
+			t.Errorf("%s: %v, want a check violation", name, err)
+		}
+	}
+	pgtest.ExecMigration(t, pool, "money_out/008_route_stats.down.sql")
+	pgtest.ExecMigration(t, pool, "money_out/008_route_stats.up.sql")
+}

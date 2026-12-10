@@ -199,8 +199,7 @@ func breakerKind(out bmwclient.Outcome) breaker.Kind {
 	case contract.StatusUnknown: // the bank didn't answer in time
 		return breaker.Failure
 	case contract.StatusFailed:
-		switch out.Result.Reason {
-		case contract.ReasonRailUnavailable, contract.ReasonBankRejected, contract.ReasonAuthError:
+		if out.Result.Reason.CountsAgainstRoute() {
 			return breaker.Failure
 		}
 	}

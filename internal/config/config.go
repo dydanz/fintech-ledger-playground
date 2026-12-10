@@ -666,6 +666,8 @@ type MoneyOutConfig struct {
 	OutboxPublish   time.Duration // OUTBOX_PUBLISH_TIMEOUT
 	RoutingFile     string        // MOM_ROUTING_FILE: config/money-out/routing.yaml (P§3.1)
 	RoutingReload   time.Duration // MOM_ROUTING_RELOAD: how often the file is checked for a change
+	HealthInterval  time.Duration // MOM_HEALTH_INTERVAL: the route_stats job, and every instance's health snapshot refresh (O1.3)
+	HealthWindow    time.Duration // MOM_HEALTH_WINDOW: the recent period route health is judged over (at least 1m: route_stats is per minute)
 
 	// Dispatch (M4.2): on when BankMiddlewares is set.
 	BankMiddlewares map[string]string // MOM_BANK_MIDDLEWARES: name=base URL, comma separated
@@ -769,6 +771,8 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		{&cfg.OutboxPublish, "OUTBOX_PUBLISH_TIMEOUT", 10 * time.Second},
 		{&cfg.ShutdownTimeout, "SHUTDOWN_TIMEOUT", 15 * time.Second},
 		{&cfg.RoutingReload, "MOM_ROUTING_RELOAD", 5 * time.Second},
+		{&cfg.HealthInterval, "MOM_HEALTH_INTERVAL", 10 * time.Second},
+		{&cfg.HealthWindow, "MOM_HEALTH_WINDOW", 5 * time.Minute},
 		{&cfg.BMWTimeout, "MOM_BMW_TIMEOUT", 25 * time.Second},
 		{&cfg.InquiryInterval, "MOM_INQUIRY_INTERVAL", 5 * time.Second},
 		{&cfg.InquiryFor, "MOM_INQUIRY_FOR", 30 * time.Minute},
@@ -781,6 +785,9 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		} else if *d.dst <= 0 {
 			errs = append(errs, fmt.Errorf("%s must be positive", d.key))
 		}
+	}
+	if cfg.HealthWindow > 0 && cfg.HealthWindow < time.Minute {
+		errs = append(errs, errors.New("MOM_HEALTH_WINDOW must be at least 1m: route_stats rows are per minute"))
 	}
 	cfg.Breaker = breaker.Config{Window: time.Minute, Cooldown: 30 * time.Second, ProbeTimeout: cfg.StaleDispatch}
 	for _, n := range []struct {

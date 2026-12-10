@@ -85,6 +85,13 @@ type Attempt struct {
 	UpdatedAt       time.Time
 	NextInquiryAt   *time.Time
 	InquiryDeadline *time.Time
+	// Timing (orchestrator O1.3): when MOM first heard from the route (a
+	// synchronous answer, a bank event or an inquiry's answer; never a
+	// timeout), when the attempt first became UNKNOWN, and when it became
+	// SUCCEEDED or FAILED. Each is set once: UpdateAttempt never moves one.
+	FirstAnswerAt *time.Time
+	UnknownAt     *time.Time
+	FinalAt       *time.Time
 }
 
 // Inquiry is the status inquiry for the attempt, naming it as it was sent.
@@ -188,13 +195,13 @@ func (s *Store) GetTransfer(ctx context.Context, id string) (Transfer, []Attempt
 
 const attemptColumns = `transfer_id::text, attempt_no, request_id::text, bank_middleware, rail, status, coalesce(reason, ''),
 	retry_elsewhere, reached_bank, coalesce(bank_reference, ''), coalesce(bank_raw_code, ''), created_at, updated_at,
-	next_inquiry_at, inquiry_deadline, coalesce(attempt_seq, 0)`
+	next_inquiry_at, inquiry_deadline, coalesce(attempt_seq, 0), first_answer_at, unknown_at, final_at`
 
 func scanAttempt(row pgx.Row) (Attempt, error) {
 	var a Attempt
 	err := row.Scan(&a.TransferID, &a.AttemptNo, &a.RequestID, &a.BankMiddleware, &a.Rail, &a.Status, &a.Reason,
 		&a.RetryElsewhere, &a.ReachedBank, &a.BankReference, &a.BankRawCode, &a.CreatedAt, &a.UpdatedAt,
-		&a.NextInquiryAt, &a.InquiryDeadline, &a.AttemptSeq)
+		&a.NextInquiryAt, &a.InquiryDeadline, &a.AttemptSeq, &a.FirstAnswerAt, &a.UnknownAt, &a.FinalAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Attempt{}, ErrNotFound
 	}
@@ -464,9 +471,11 @@ func (x *Tx) GetAttempt(ctx context.Context, transferID string, attemptNo int) (
 // UpdateAttempt writes an attempt's status, result and inquiry schedule.
 func (x *Tx) UpdateAttempt(ctx context.Context, a Attempt) error {
 	_, err := x.tx.Exec(ctx, `UPDATE attempts SET status = $3, reason = nullif($4, ''), retry_elsewhere = $5, reached_bank = $6,
-		bank_reference = nullif($7, ''), bank_raw_code = nullif($8, ''), next_inquiry_at = $9, inquiry_deadline = $10, updated_at = now()
+		bank_reference = nullif($7, ''), bank_raw_code = nullif($8, ''), next_inquiry_at = $9, inquiry_deadline = $10, updated_at = now(),
+		first_answer_at = coalesce(first_answer_at, $11), final_at = coalesce(final_at, $12),
+		unknown_at = coalesce(unknown_at, CASE WHEN $3 = 'UNKNOWN' THEN coalesce($13, now()) END)
 		WHERE transfer_id = $1 AND attempt_no = $2`, a.TransferID, a.AttemptNo, a.Status, a.Reason, a.RetryElsewhere, a.ReachedBank,
-		a.BankReference, a.BankRawCode, a.NextInquiryAt, a.InquiryDeadline)
+		a.BankReference, a.BankRawCode, a.NextInquiryAt, a.InquiryDeadline, a.FirstAnswerAt, a.FinalAt, a.UnknownAt)
 	if err != nil {
 		return fmt.Errorf("update attempt: %w", err)
 	}

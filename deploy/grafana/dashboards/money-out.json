@@ -143,7 +143,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Kafka and Postgres trouble (dependency.call, outbox.publish)",
+      "title": "Kafka and Postgres trouble (dependency.call, outbox.publish; transfer.route_stats failures should be 0)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -167,7 +167,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (event, operation, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=~\"dependency.call|outbox.publish\" [5m]))",
+          "expr": "sum by (event, operation, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=~\"dependency.call|outbox.publish\" or (event=\"transfer.route_stats\" and outcome=\"failure\") [5m]))",
           "legendFormat": "{{event}} {{operation}} {{reason}}"
         }
       ]

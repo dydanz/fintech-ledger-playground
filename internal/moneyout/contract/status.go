@@ -96,3 +96,15 @@ func (r BankResult) Validate() error {
 	}
 	return nil
 }
+
+// CountsAgainstRoute reports a failure that is the route's fault (our side
+// or the bank's), never the beneficiary's or a business limit: the failures
+// the circuit breakers count (P§3.3) and route health counts as
+// failed_counted (orchestrator T§5.1).
+func (r Reason) CountsAgainstRoute() bool {
+	switch r {
+	case ReasonRailUnavailable, ReasonBankRejected, ReasonAuthError:
+		return true
+	}
+	return false
+}

@@ -70,6 +70,7 @@ func Resolve(ctx context.Context, store *repository.Store, r Resolution) (reposi
 			}
 			if a.Open() {
 				a.Status, a.Reason, a.NextInquiryAt = string(r.Status), string(r.Reason), nil
+				a.FinalAt = &now // O1.3: final by an operator's hand
 			}
 			if err := tx.UpdateAttempt(ctx, a); err != nil {
 				return err

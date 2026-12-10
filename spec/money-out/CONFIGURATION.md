@@ -23,6 +23,8 @@ The routes are in [`openapi/`](openapi/) (lint them with `make lint-openapi`; CI
 | `MOM_CORE_ACKS_GROUP` | `money-out-middleware-core-acks` | | Consumer group on `money-out.core-acks.v1` (the core's acknowledgements). |
 | `MOM_ROUTING_FILE` | `config/money-out/routing.yaml` | `/etc/money-out/routing.yaml` | The routing rules (P§3.1). A bad file at startup stops the process; a bad change while running is logged as `transfer.routing_config` `invalid_config` and the last good rules stay. |
 | `MOM_ROUTING_RELOAD` | `5s` | | How often the routing file is checked for a change. |
+| `MOM_HEALTH_INTERVAL` | `10s` | | How often the leader job `route_stats` folds new attempt outcomes into `route_stats`, and every instance reloads its route health snapshot (orchestrator O1.3). Health is up to about two intervals old. |
+| `MOM_HEALTH_WINDOW` | `5m` | | The recent period each route's success and `UNKNOWN` rates, latency percentiles and state are judged over; at least `1m` (rows are per minute). In O1 the state is shown, not acted on. |
 
 ### Dispatch to the bank middlewares
 
