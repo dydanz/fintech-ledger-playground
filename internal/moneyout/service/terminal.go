@@ -25,6 +25,9 @@ type change struct {
 	ageMs    int64
 	class    string
 	slaMet   *bool
+	// reason is a FAILED transfer's result reason (P§2.4), so SLI-3 can
+	// leave beneficiary refusals out from the logs alone.
+	reason contract.Reason
 }
 
 func logChanges(ctx context.Context, cs []change) {
@@ -39,6 +42,9 @@ func logChanges(ctx context.Context, cs []change) {
 			attrs = append(attrs, "age_ms", c.ageMs, "service_class", c.class)
 			if c.slaMet != nil {
 				attrs = append(attrs, "sla_met", *c.slaMet)
+			}
+			if c.reason != "" {
+				attrs = append(attrs, "result_reason", string(c.reason))
 			}
 		}
 		log.InfoContext(ctx, "transfer state changed", attrs...)
@@ -93,6 +99,9 @@ func finish(ctx context.Context, tx *repository.Tx, t *repository.Transfer, at t
 	c, err := transition(ctx, tx, t, to, eventType, at, contract.JournalPayload{AttemptNo: r.Attempts, Detail: detail})
 	if err != nil {
 		return change{}, err
+	}
+	if to == transfer.Failed {
+		c.reason = r.Reason
 	}
 	result, err := contract.NewEvent(eventType, contract.StreamTransfer, t.ID, t.Version, at, t.TraceID, r)
 	if err != nil {

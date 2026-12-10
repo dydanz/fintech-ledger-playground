@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"fintech-ledger-playground/internal/moneyout/contract"
 	"fintech-ledger-playground/internal/moneyout/repository"
 	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/moneyout/service"
@@ -43,6 +44,22 @@ service_classes:
 	age, _ := final["age_ms"].(float64)
 	if final == nil || final["service_class"] != "instant" || final["sla_met"] != true || age < 0 || age > 30_000 {
 		t.Fatalf("terminal state change = %v", final)
+	}
+	if final["result_reason"] != nil {
+		t.Fatalf("a SUCCEEDED change carries result_reason: %v", final)
+	}
+	// A FAILED change names its reason (SLI-3 leaves beneficiary refusals out).
+	e.banks["bmw-a"].answers = []contract.BankResult{invalidAcct}
+	id = e.receiveAt("022", "750966.00")
+	e.drive(id, transfer.Failed)
+	var failed map[string]any
+	for _, r := range e.events("transfer.state_change") {
+		if r["to_state"] == "FAILED" {
+			failed = r
+		}
+	}
+	if failed == nil || failed["result_reason"] != "INVALID_ACCOUNT" || failed["sla_met"] != true {
+		t.Fatalf("FAILED state change = %v", failed)
 	}
 	// A transfer older than its class's target missed it.
 	slow := newDispatchEnv(t, dopts{})
