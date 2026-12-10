@@ -32,6 +32,12 @@ paths:
                 currency: {type: string, enum: [IDR]}
                 beneficiary: {$ref: 'common.yaml#/components/schemas/Beneficiary'}
                 metadata: {type: object, description: "At most 4 KiB; passed to money-out-middleware in the command. core_transaction_id is reserved"}
+                service_class:
+                  type: string
+                  enum: [instant, standard, high_value]
+                  description: >-
+                    Optional class of service. Without it money-out-middleware derives the class from the amount. Part
+                    of the idempotency check only when sent: a retry with another class, or without it, is 409.
       responses:
         "201": {description: "REQUESTED (or later): debited, the command sent", content: {application/json: {schema: {$ref: '#/components/schemas/PayoutBody'}}}}
         "202":

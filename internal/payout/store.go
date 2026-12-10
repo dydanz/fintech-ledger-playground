@@ -31,7 +31,8 @@ func (s *Store) WithNotifier(n Notifier) *Store { s.notifier = n; return s }
 const payoutColumns = `transfer_id::text, request_hash, client_id, account_id::text, amount, currency, bank_code, account_no,
 	metadata, stage, coalesce(debit_transaction_id::text, ''), coalesce(refusal_status, 0), coalesce(refusal_code, ''),
 	debit_attempts, next_attempt_at, trace_id, created_at, updated_at, coalesce(result_event_id::text, ''),
-	coalesce(result_status, ''), coalesce(void_transaction_id::text, ''), release_attempts, next_release_at`
+	coalesce(result_status, ''), coalesce(void_transaction_id::text, ''), release_attempts, next_release_at,
+	coalesce(service_class, '')`
 
 func scanPayout(row pgx.Row) (Payout, error) {
 	var p Payout
@@ -40,7 +41,7 @@ func scanPayout(row pgx.Row) (Payout, error) {
 	err := row.Scan(&p.TransferID, &p.RequestHash, &p.ClientID, &p.AccountID, &p.Amount, &p.Currency, &p.Beneficiary.BankCode,
 		&p.Beneficiary.AccountNo, &meta, &stage, &p.DebitTransactionID, &p.RefusalStatus, &p.RefusalCode, &p.DebitAttempts,
 		&p.NextAttemptAt, &p.TraceID, &p.CreatedAt, &p.UpdatedAt, &p.ResultEventID, &p.ResultStatus, &p.VoidTransactionID,
-		&p.ReleaseAttempts, &p.NextReleaseAt)
+		&p.ReleaseAttempts, &p.NextReleaseAt, &p.ServiceClass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Payout{}, ErrNotFound
 	}
@@ -57,11 +58,11 @@ func (s *Store) Create(ctx context.Context, r Request, firstRetry time.Duration)
 		meta = string(r.Metadata)
 	}
 	p, err := scanPayout(s.db.QueryRow(ctx, `INSERT INTO payout.payouts (transfer_id, request_hash, client_id, account_id, amount,
-		currency, bank_code, account_no, metadata, stage, next_attempt_at, trace_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'DEBITING', now() + make_interval(secs => $10), $11)
+		currency, bank_code, account_no, metadata, stage, next_attempt_at, trace_id, service_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'DEBITING', now() + make_interval(secs => $10), $11, nullif($12, ''))
 		ON CONFLICT (transfer_id) DO NOTHING RETURNING `+payoutColumns,
 		r.TransferID, r.Hash(), r.ClientID, r.AccountID, r.Amount, r.Currency, r.Beneficiary.BankCode, r.Beneficiary.AccountNo,
-		meta, firstRetry.Seconds(), r.TraceID))
+		meta, firstRetry.Seconds(), r.TraceID, r.ServiceClass))
 	if err == nil {
 		return p, true, nil
 	}
