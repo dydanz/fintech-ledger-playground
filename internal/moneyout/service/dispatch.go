@@ -77,6 +77,10 @@ type report struct {
 	noSameNode bool
 	src        source
 	eventID    string // for bank events: deduplicated, and journaled
+	// answered: the middleware answered (a canonical result, not a timeout
+	// or a refused connection): the attempt's first answer, if it has none
+	// (O1.3).
+	answered bool
 }
 
 // note is a log line decided inside a transaction, written after it commits.
@@ -211,7 +215,8 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 	if d.brk != nil {
 		_ = d.brk.Record(ctx, a.BankMiddleware, a.Rail, breakerKind(out), probe) // logged; the dispatch goes on
 	}
-	return d.applyReport(ctx, t.ID, a.AttemptNo, report{res: out.Result, noSameNode: out.NoSameNode, src: fromDispatch})
+	return d.applyReport(ctx, t.ID, a.AttemptNo, report{res: out.Result, noSameNode: out.NoSameNode, src: fromDispatch,
+		answered: out.Reason == "ok"})
 }
 
 func logCall(ctx context.Context, event string, a repository.Attempt, out bmwclient.Outcome) {
@@ -293,7 +298,7 @@ func (d *Dispatch) inquireOne(ctx context.Context, ref repository.AttemptRef) er
 	if out.Reason != "ok" { // the middleware didn't answer: that says nothing about the bank
 		res = bankmwUnknown
 	}
-	return d.applyReport(ctx, a.TransferID, a.AttemptNo, report{res: res, src: fromInquiry})
+	return d.applyReport(ctx, a.TransferID, a.AttemptNo, report{res: res, src: fromInquiry, answered: out.Reason == "ok"})
 }
 
 var bankmwUnknown = contract.BankResult{Status: contract.StatusUnknown, ReachedBank: true}
@@ -411,6 +416,15 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 		return nil, nil, nil // a bank event got here first; the synchronous answer is older
 	}
 	a.Reason, a.RetryElsewhere, a.ReachedBank, a.BankRawCode = string(res.Reason), res.RetryElsewhere, res.ReachedBank, res.BankRawCode
+	if rep.answered && a.FirstAnswerAt == nil {
+		a.FirstAnswerAt = &now
+	}
+	if res.Status == contract.StatusUnknown && a.UnknownAt == nil {
+		a.UnknownAt = &now
+	}
+	if terminal(res.Status) {
+		a.FinalAt = &now
+	}
 	if res.BankReference != "" {
 		a.BankReference = res.BankReference
 	}
@@ -521,7 +535,7 @@ func (d *Dispatch) ReceiveBankEvent(ctx context.Context, e contract.Envelope) er
 	case a.TransferID != p.TransferID:
 		return deny("unknown_attempt", "transfer_id", p.TransferID, "request_id", p.RequestID)
 	}
-	if err := d.applyReport(ctx, a.TransferID, a.AttemptNo, report{res: p.Result, src: fromEvent, eventID: e.EventID}); err != nil {
+	if err := d.applyReport(ctx, a.TransferID, a.AttemptNo, report{res: p.Result, src: fromEvent, eventID: e.EventID, answered: true}); err != nil {
 		return err
 	}
 	log.InfoContext(ctx, "bank event received", "event", "transfer.bank_event", "outcome", "success", "event_id", e.EventID,

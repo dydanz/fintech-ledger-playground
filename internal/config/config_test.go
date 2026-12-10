@@ -416,6 +416,26 @@ func TestLoadMoneyOutRouting(t *testing.T) {
 	}
 }
 
+// Route health (orchestrator O1.3): the route_stats job's interval and the
+// snapshot's window.
+func TestLoadMoneyOutHealth(t *testing.T) {
+	t.Setenv("MOM_DATABASE_URL", "postgres://x/money_out")
+	t.Setenv("MOM_CLIENTS", "ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21")
+	cfg, err := config.LoadMoneyOut()
+	if err != nil || cfg.HealthInterval != 10*time.Second || cfg.HealthWindow != 5*time.Minute {
+		t.Fatalf("defaults = %s %s, %v", cfg.HealthInterval, cfg.HealthWindow, err)
+	}
+	t.Setenv("MOM_HEALTH_INTERVAL", "2s")
+	t.Setenv("MOM_HEALTH_WINDOW", "1m")
+	if cfg, err = config.LoadMoneyOut(); err != nil || cfg.HealthInterval != 2*time.Second || cfg.HealthWindow != time.Minute {
+		t.Fatalf("overrides = %s %s, %v", cfg.HealthInterval, cfg.HealthWindow, err)
+	}
+	t.Setenv("MOM_HEALTH_WINDOW", "30s")
+	if _, err := config.LoadMoneyOut(); err == nil || !strings.Contains(err.Error(), "MOM_HEALTH_WINDOW") {
+		t.Fatalf("a window under a minute: %v", err)
+	}
+}
+
 // Dispatch (M4.2) is on when MOM_BANK_MIDDLEWARES names endpoints; then
 // MOM's signing key is required and the timings must fit together.
 func TestLoadMoneyOutDispatch(t *testing.T) {

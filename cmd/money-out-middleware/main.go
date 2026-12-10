@@ -39,6 +39,7 @@ import (
 	"fintech-ledger-playground/internal/moneyout/bmwclient"
 	"fintech-ledger-playground/internal/moneyout/breaker"
 	"fintech-ledger-playground/internal/moneyout/contract"
+	"fintech-ledger-playground/internal/moneyout/health"
 	"fintech-ledger-playground/internal/moneyout/recon"
 	"fintech-ledger-playground/internal/moneyout/repository"
 	"fintech-ledger-playground/internal/moneyout/routing"
@@ -163,10 +164,18 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		inquirer = bmwInquirer
 	}
 	rec := newReconciler(cfg, store, routes, inquirer)
-	jobs = append(jobs, worker.Job{Name: "recon", Interval: time.Minute, Run: rec.RunDue})
+	jobs = append(jobs, worker.Job{Name: "recon", Interval: time.Minute, Run: rec.RunDue},
+		worker.Job{Name: "route_stats", Interval: cfg.HealthInterval, Run: health.NewJob(store).Run})
+	th := health.DefaultThresholds
+	th.Window = cfg.HealthWindow
+	routeHealth := health.NewSnapshot(store, func() []health.Route { return configuredRoutes(routes.Chain().Config()) }, breakers, th)
 
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(6)
+	go func() { // every instance: the health snapshot (O1.3; read by the ops API, not yet by routing)
+		defer wg.Done()
+		routeHealth.RunRefresh(ctx, cfg.HealthInterval)
+	}()
 	go func() { // every instance consumes: the group spreads the partitions
 		defer wg.Done()
 		_ = service.NewConsumer(coreAcks, service.HandlerFunc(service.NewCoreAcks(store).Receive), 100*time.Millisecond, 5*time.Second).
@@ -222,6 +231,17 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	stop()
 	wg.Wait() // finish the current command; an uncommitted batch is redelivered
 	return err
+}
+
+// configuredRoutes is every (bank middleware, rail) routing.yaml offers.
+func configuredRoutes(c *routing.Config) []health.Route {
+	var out []health.Route
+	for _, b := range c.BankMiddlewares {
+		for _, r := range b.Rails {
+			out = append(out, health.Route{BankMiddleware: b.Name, Rail: r})
+		}
+	}
+	return out
 }
 
 // newReconciler builds the daily reconciliation: check 1 with the bank
