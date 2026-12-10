@@ -30,6 +30,8 @@ type Config struct {
 	Limits          map[string]Limit  `yaml:"limits"`
 	Windows         map[string]Window `yaml:"windows"`
 	Rules           []string          `yaml:"rules"`
+	// ServiceClasses (orchestrator O1.1): optional; see classes.go.
+	ServiceClasses map[string]ServiceClass `yaml:"service_classes"`
 }
 
 type BankMiddleware struct {
@@ -250,6 +252,7 @@ func (c *Config) validate() error {
 	if len(c.Rules) == 0 {
 		bad("no rules")
 	}
+	c.validateClasses(bad)
 	return errors.Join(errs...)
 }
 

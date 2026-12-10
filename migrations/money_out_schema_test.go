@@ -77,3 +77,34 @@ func TestAttemptSeqMigration(t *testing.T) {
 		t.Fatalf("insert past the maximum: %v, want the sequence to refuse", err)
 	}
 }
+
+// 007 (orchestrator O1.1): a transfer from before it reads as no client and
+// instant with no deadline; the columns refuse a class or client id the
+// contract wouldn't send; down and up again round-trip.
+func TestTransferOriginMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	pgtest.ExecMigration(t, pool, "money_out/007_transfer_origin.down.sql")
+	old := uuid.NewString()
+	insert := `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at)
+		VALUES ($1, 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now())`
+	if _, err := pool.Exec(ctx, insert, old); err != nil {
+		t.Fatal(err)
+	}
+	pgtest.ExecMigration(t, pool, "money_out/007_transfer_origin.up.sql")
+	tr, _, err := repository.NewStore(pool).GetTransfer(ctx, old)
+	if err != nil || tr.ClientID != "" || tr.ServiceClass != "instant" || tr.SLADeadline != nil {
+		t.Fatalf("pre-007 transfer = client %q class %q deadline %v, %v", tr.ClientID, tr.ServiceClass, tr.SLADeadline, err)
+	}
+	for name, set := range map[string]string{
+		"unknown class": `service_class = 'express'`,
+		"bad client":    `client_id = 'Payments Team'`,
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE transfers SET `+set+` WHERE transfer_id = $1`, old); err == nil ||
+			!strings.Contains(err.Error(), "check constraint") {
+			t.Errorf("%s: %v, want a check violation", name, err)
+		}
+	}
+	pgtest.ExecMigration(t, pool, "money_out/007_transfer_origin.down.sql")
+	pgtest.ExecMigration(t, pool, "money_out/007_transfer_origin.up.sql")
+}
