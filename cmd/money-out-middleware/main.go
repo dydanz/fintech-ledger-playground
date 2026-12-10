@@ -233,9 +233,6 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	return err
 }
 
-// newReconciler builds the daily reconciliation: check 1 with the bank
-// middlewares when dispatch is on, check 2's core comparison when
-// MOM_LEDGER_URL is set, and the Kafka checks always.
 // configuredRoutes is every (bank middleware, rail) routing.yaml offers.
 func configuredRoutes(c *routing.Config) []health.Route {
 	var out []health.Route
@@ -247,6 +244,9 @@ func configuredRoutes(c *routing.Config) []health.Route {
 	return out
 }
 
+// newReconciler builds the daily reconciliation: check 1 with the bank
+// middlewares when dispatch is on, check 2's core comparison when
+// MOM_LEDGER_URL is set, and the Kafka checks always.
 func newReconciler(cfg config.MoneyOutConfig, store *repository.Store, routes *routing.Watcher, banks service.BankInquirer) *service.Reconciler {
 	rec := service.NewReconciler(store, service.ReconConfig{At: cfg.ReconAt, StaleAfter: cfg.ReconStaleAfter, AckAfter: cfg.ReconAckAfter,
 		JournalSettle: cfg.ReconJournalSettle}).WithTopics(recon.NewKafkaTopics(cfg.KafkaBrokers))
