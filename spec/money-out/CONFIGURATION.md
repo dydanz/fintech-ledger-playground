@@ -24,7 +24,13 @@ The routes are in [`openapi/`](openapi/) (lint them with `make lint-openapi`; CI
 | `MOM_ROUTING_FILE` | `config/money-out/routing.yaml` | `/etc/money-out/routing.yaml` | The routing rules (P§3.1). A bad file at startup stops the process; a bad change while running is logged as `transfer.routing_config` `invalid_config` and the last good rules stay. |
 | `MOM_ROUTING_RELOAD` | `5s` | | How often the routing file is checked for a change. |
 | `MOM_HEALTH_INTERVAL` | `10s` | | How often the leader job `route_stats` folds new attempt outcomes into `route_stats`, and every instance reloads its route health snapshot (orchestrator O1.3). Health is up to about two intervals old. |
-| `MOM_HEALTH_WINDOW` | `5m` | | The recent period each route's success and `UNKNOWN` rates, latency percentiles and state are judged over; at least `1m` (rows are per minute). In O1 the state is shown, not acted on. |
+| `MOM_HEALTH_WINDOW` | `5m` | | The recent period each route's success and `UNKNOWN` rates, latency percentiles and state are judged over; at least `1m` (rows are per minute). A version 2 `routing.yaml`'s `health.window` overrides it. Each route's state is shared through `route_health` (orchestrator O2.2); routing acts on drains now and on `degraded` from O5.1. |
+
+### The routing file (`MOM_ROUTING_FILE`)
+
+**Version 1** (`config/money-out/routing.yaml`, the one MOM reads): `rules` lists filters in order, plus `intrabank_preference` (the `home_bank` scorer, orchestrator O2.1). The filters are `bmw_enabled`, `rail_capability`, `amount_rail_limits`, `rail_window`, `breaker_open`, and from O2.2 `route_drained` (an operator's `route drain`, RUNBOOK §3a) and `maintenance_window`. A bank middleware may also declare `declared_sla: {availability, p95_final}` and `maintenance: [{weekday, open, close}]` (WIB; a close before the open runs past midnight; no weekday is every day). A version 1 file makes the same decisions as before the orchestrator.
+
+**Version 2** (orchestrator T§10.3; `config/money-out/routing-v2.yaml`, not read by any service until shadow mode, O2.3): `filters` and `scorers` replace `rules`. Each service class adds `rails` (the class uses only these), `weights` over the scorers (summing to 1), `max_risk`, `inquiry`, `deferrable`; `health` sets the route state's thresholds (`window`, `min_calls`, `prior_weight`, `degraded.{success_below, unknown_above, latency_above}`, `recover_margin`). Scorers: `risk` (T§5.4's Beta estimate, prior from `declared_sla`), `speed` (p95 to final against the class target), `preference` (the home bank). The whole file is validated before use; every problem is reported.
 
 ### Dispatch to the bank middlewares
 

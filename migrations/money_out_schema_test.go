@@ -178,3 +178,29 @@ func TestSLAMigration(t *testing.T) {
 	pgtest.ExecMigration(t, pool, "money_out/009_sla.down.sql")
 	pgtest.ExecMigration(t, pool, "money_out/009_sla.up.sql")
 }
+
+// 010 (orchestrator O2.2): route_health refuses a half-recorded drain, a
+// drain reason under 10 characters and an unknown state; transfers'
+// routing_mode is v1, shadow or active; down and up round-trip.
+func TestRouteHealthMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	if _, err := pool.Exec(ctx, `INSERT INTO route_health (bank_middleware, rail, state, drained_by, drain_reason, drained_at)
+		VALUES ('a', 'BIFAST', 'down', 'ops', 'a planned upgrade', now())`); err != nil {
+		t.Fatal(err)
+	}
+	for name, sql := range map[string]string{
+		"drained without a reason": `INSERT INTO route_health (bank_middleware, rail, drained_by, drained_at) VALUES ('b', 'BIFAST', 'ops', now())`,
+		"short drain reason":       `INSERT INTO route_health (bank_middleware, rail, drained_by, drain_reason, drained_at) VALUES ('c', 'BIFAST', 'ops', 'maint', now())`,
+		"unknown state":            `INSERT INTO route_health (bank_middleware, rail, state) VALUES ('d', 'BIFAST', 'flaky')`,
+		"unknown rail":             `INSERT INTO route_health (bank_middleware, rail) VALUES ('e', 'SWIFT')`,
+		"unknown routing_mode": `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at, routing_mode)
+			VALUES (gen_random_uuid(), 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now(), 'v3')`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err == nil || !strings.Contains(err.Error(), "check constraint") {
+			t.Errorf("%s: %v, want a check violation", name, err)
+		}
+	}
+	pgtest.ExecMigration(t, pool, "money_out/010_route_health.down.sql")
+	pgtest.ExecMigration(t, pool, "money_out/010_route_health.up.sql")
+}

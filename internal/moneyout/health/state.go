@@ -1,9 +1,14 @@
 package health
 
-import "time"
+import (
+	"time"
 
-// State is a route's health (T§5.3). In O1 it is computed and shown, not
-// acted on: routing still follows the breakers alone.
+	"fintech-ledger-playground/internal/moneyout/routing"
+)
+
+// State is a route's health (T§5.3), shared by every instance through
+// route_health (O2.2). Routing reads drains from it (route_drained); the
+// health gate acting on degraded comes in O5.1.
 type State string
 
 const (
@@ -12,8 +17,8 @@ const (
 	Down     State = "down"
 )
 
-// Thresholds are T§5.3's, with the TRD's starting values (DefaultThresholds)
-// until routing.yaml version 2 makes them configurable (O2.2).
+// Thresholds are T§5.3's: the TRD's starting values (DefaultThresholds),
+// with routing.yaml version 2's health section over them (ThresholdsFrom).
 type Thresholds struct {
 	Window        time.Duration // MOM_HEALTH_WINDOW: the period the stats cover
 	MinCalls      int64         // fewer calls than this in the window: no change of state
@@ -34,19 +39,56 @@ const (
 var DefaultThresholds = Thresholds{Window: 5 * time.Minute, MinCalls: 20, SuccessBelow: 0.97, UnknownAbove: 0.01,
 	LatencyAbove: 8 * time.Second, RecoverMargin: 0.01}
 
+// Inputs are what a route's next state is decided from.
+type Inputs struct {
+	Stats       Stats // over the window
+	BreakerOpen bool
+	Drained     bool // an operator drained it (route drain)
+	Maintenance bool // its bank is in a declared maintenance window
+}
+
 // NextState is a route's state given its previous one (held since since),
 // its stats over the window and its breaker, and why ("" when unchanged).
 func NextState(prev State, since time.Time, s Stats, breakerOpen bool, th Thresholds, now time.Time) (State, string) {
-	if breakerOpen {
-		return Down, "breaker_open"
+	return Next(prev, "", since, Inputs{Stats: s, BreakerOpen: breakerOpen}, th, now)
+}
+
+// Next is NextState with every input (T§5.3): a drained route, one in its
+// bank's maintenance window, or one whose breaker is open is down; else the
+// numbers decide, with hysteresis. prevReason is why it entered prev; it
+// names what ended when a route comes back up (undrained,
+// maintenance_ended, breaker_closed).
+func Next(prev State, prevReason string, since time.Time, in Inputs, th Thresholds, now time.Time) (State, string) {
+	down := ""
+	switch {
+	case in.Drained:
+		down = "drained"
+	case in.Maintenance:
+		down = "maintenance"
+	case in.BreakerOpen:
+		down = "breaker_open"
 	}
+	if down != "" {
+		if prev == Down {
+			return Down, ""
+		}
+		return Down, down
+	}
+	s := in.Stats
 	wasDown := prev == Down
+	up := "breaker_closed"
+	switch prevReason {
+	case "drained":
+		up = "undrained"
+	case "maintenance":
+		up = "maintenance_ended"
+	}
 	if wasDown {
-		prev = Healthy // the breaker closed: judge the numbers afresh
+		prev = Healthy // what kept it down ended: judge the numbers afresh
 	}
 	if s.Calls < th.MinCalls {
 		if wasDown {
-			return Healthy, "breaker_closed"
+			return Healthy, up
 		}
 		return prev, ""
 	}
@@ -66,7 +108,7 @@ func NextState(prev State, since time.Time, s Stats, breakerOpen bool, th Thresh
 			return Degraded, why
 		}
 		if wasDown {
-			return Healthy, "breaker_closed"
+			return Healthy, up
 		}
 		return Healthy, ""
 	}
@@ -78,4 +120,31 @@ func NextState(prev State, since time.Time, s Stats, breakerOpen bool, th Thresh
 		return Degraded, ""
 	}
 	return Healthy, "recovered"
+}
+
+// ThresholdsFrom is base with routing.yaml's health section (version 2)
+// over it; nil keeps base.
+func ThresholdsFrom(base Thresholds, h *routing.HealthConfig) Thresholds {
+	if h == nil {
+		return base
+	}
+	if h.Window > 0 {
+		base.Window = h.Window
+	}
+	if h.MinCalls > 0 {
+		base.MinCalls = h.MinCalls
+	}
+	if h.Degraded.SuccessBelow > 0 {
+		base.SuccessBelow = h.Degraded.SuccessBelow
+	}
+	if h.Degraded.UnknownAbove != nil {
+		base.UnknownAbove = *h.Degraded.UnknownAbove
+	}
+	if h.Degraded.LatencyAbove > 0 {
+		base.LatencyAbove = h.Degraded.LatencyAbove
+	}
+	if h.RecoverMargin != nil {
+		base.RecoverMargin = *h.RecoverMargin
+	}
+	return base
 }

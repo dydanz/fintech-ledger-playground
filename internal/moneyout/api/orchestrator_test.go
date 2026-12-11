@@ -78,6 +78,22 @@ func TestRoutesHealthShowsEveryRoute(t *testing.T) {
 	if d["rail"] != "RTGS" || d["state"] != "healthy" || d["breaker"] != "OPEN" || dw["calls"] != 0.0 || dw["success_rate"] != nil || dw["first_answer_p95_ms"] != nil {
 		t.Fatalf("idle route = %v", d)
 	}
+	if a["drained"] != false || a["drained_by"] != nil {
+		t.Fatalf("an undrained route shows a drain: %v", a)
+	}
+}
+
+// O2.2: a drained route shows who drained it, why and when.
+func TestRoutesHealthShowsDrain(t *testing.T) {
+	at := time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)
+	drained := health.RouteHealth{Route: health.Route{BankMiddleware: "bank-middleware-a", Rail: "BIFAST"}, State: health.Down,
+		StateReason: "drained", Drained: true, DrainedBy: "ops-alice", DrainReason: "bank A planned upgrade", DrainedAt: at}
+	code, m := get(t, orchRouter(t, fakeHealth{[]health.RouteHealth{drained}}, nil), "/routes/health")
+	a := m["routes"].([]any)[0].(map[string]any)
+	if code != 200 || a["state"] != "down" || a["state_reason"] != "drained" || a["drained"] != true || a["drained_by"] != "ops-alice" ||
+		a["drain_reason"] != "bank A planned upgrade" || a["drained_at"] != "2026-12-11T02:00:00Z" {
+		t.Fatalf("drained route = %v", a)
+	}
 	if code, _ := get(t, orchRouter(t, nil, nil), "/routes/health"); code != 404 {
 		t.Fatalf("without a snapshot: %d, want 404 (route not served)", code)
 	}

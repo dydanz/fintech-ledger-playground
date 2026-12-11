@@ -52,14 +52,18 @@ type routeHealthView struct {
 	StateSince     *time.Time `json:"state_since,omitempty"`
 	StateReason    string     `json:"state_reason,omitempty"`
 	Breaker        string     `json:"breaker"`
+	Drained        bool       `json:"drained"`
+	DrainedBy      string     `json:"drained_by,omitempty"`
+	DrainReason    string     `json:"drain_reason,omitempty"`
+	DrainedAt      *time.Time `json:"drained_at,omitempty"`
 	Window         statsView  `json:"window"`
 	Day            statsView  `json:"day"`
 }
 
 // GET /routes/health (orchestrator T§11.1, O1.4): every route's state, its
 // breaker, and its rates and latencies over MOM_HEALTH_WINDOW and 24 hours,
-// from this instance's snapshot. Cost, quota and the declared SLA come in
-// later phases. In O1 the state is shown, not acted on.
+// from this instance's snapshot, and whether an operator drained it (O2.2).
+// Cost, quota and the declared SLA come in later phases.
 func (h *handlers) routesHealth(c *gin.Context) {
 	breakers := map[[2]string]string{}
 	if h.breakers != nil {
@@ -83,6 +87,12 @@ func (h *handlers) routesHealth(c *gin.Context) {
 		}
 		if b, ok := breakers[[2]string{r.BankMiddleware, r.Rail}]; ok {
 			v.Breaker = b
+		}
+		if r.Drained {
+			v.Drained, v.DrainedBy, v.DrainReason = true, r.DrainedBy, r.DrainReason
+			if !r.DrainedAt.IsZero() {
+				v.DrainedAt = &r.DrainedAt
+			}
 		}
 		out = append(out, v)
 	}

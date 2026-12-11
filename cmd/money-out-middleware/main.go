@@ -11,9 +11,10 @@
 // acknowledgement of each result from money-out.core-acks.v1 (M5.2). The
 // leader job recon reconciles each business day at MOM_RECON_AT (WIB); run
 // `money-out-middleware recon --date YYYY-MM-DD` to reconcile any date (M6.1),
-// `money-out-middleware breaker ...` to force a circuit breaker, and
+// `money-out-middleware breaker ...` to force a circuit breaker,
 // `money-out-middleware resolve ...` to resolve a NEEDS_MANUAL_REVIEW
-// transfer (RUNBOOK).
+// transfer, and `money-out-middleware route drain|undrain ...` to take a
+// route out of new routing (RUNBOOK).
 package main
 
 import (
@@ -26,6 +27,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -71,6 +74,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "resolve" {
 		os.Exit(resolveCLI(cfg, log, os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "route" {
+		os.Exit(routeCLI(cfg, log, os.Args[2:]))
+	}
 	if err := run(cfg, log); err != nil {
 		log.Error("money-out-middleware exited with error", "event", "app.lifecycle", "outcome", "failure", "reason", "startup_failed", "error", err)
 		os.Exit(1)
@@ -91,9 +97,13 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	go notifier.Run(ctx)
 	store := repository.NewStore(db).WithNotifier(notifier)
 	breakers := service.NewBreakers(store, cfg.Breaker)
+	th := health.DefaultThresholds
+	th.Window = cfg.HealthWindow
+	var routes *routing.Watcher
+	routeHealth := health.NewSnapshot(store, func() *routing.Config { return routes.Chain().Config() }, breakers, th)
 
 	// No routing, no start: there's no previous chain to fall back on.
-	routes, err := routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers})
+	routes, err = routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers, Health: routeHealth})
 	if err != nil {
 		return err
 	}
@@ -166,13 +176,10 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	rec := newReconciler(cfg, store, routes, inquirer)
 	jobs = append(jobs, worker.Job{Name: "recon", Interval: time.Minute, Run: rec.RunDue},
 		worker.Job{Name: "route_stats", Interval: cfg.HealthInterval, Run: health.NewJob(store).Run})
-	th := health.DefaultThresholds
-	th.Window = cfg.HealthWindow
-	routeHealth := health.NewSnapshot(store, func() []health.Route { return configuredRoutes(routes.Chain().Config()) }, breakers, th)
 
 	var wg sync.WaitGroup
 	wg.Add(6)
-	go func() { // every instance: the health snapshot (O1.3; read by the ops API, not yet by routing)
+	go func() { // every instance: the health snapshot (O1.3; the ops API, and the route_drained filter and the scorers, O2.2)
 		defer wg.Done()
 		routeHealth.RunRefresh(ctx, cfg.HealthInterval)
 	}()
@@ -231,17 +238,6 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	stop()
 	wg.Wait() // finish the current command; an uncommitted batch is redelivered
 	return err
-}
-
-// configuredRoutes is every (bank middleware, rail) routing.yaml offers.
-func configuredRoutes(c *routing.Config) []health.Route {
-	var out []health.Route
-	for _, b := range c.BankMiddlewares {
-		for _, r := range b.Rails {
-			out = append(out, health.Route{BankMiddleware: b.Name, Rail: r})
-		}
-	}
-	return out
 }
 
 // newReconciler builds the daily reconciliation: check 1 with the bank
@@ -381,5 +377,61 @@ func resolveCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int 
 		return 1
 	}
 	fmt.Printf("%s %s (version %d, core_ack %s)\n", t.ID, t.State, t.Version, t.CoreAck)
+	return 0
+}
+
+// routeCLI is `money-out-middleware route drain|undrain BMW/RAIL --by WHO
+// --reason WHY` (RUNBOOK, orchestrator T§11.1): takes a route out of new
+// routing, or puts it back, without forcing its breaker; journaled as
+// RouteHealthChanged with who and why. Every instance's routing skips a
+// drained route from its next health refresh (MOM_HEALTH_INTERVAL);
+// inquiries continue. Exit 0 on success, 1 when it couldn't, 2 for bad
+// arguments.
+func routeCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
+	usage := "route: drain|undrain BANK_MIDDLEWARE/RAIL --by WHO --reason WHY (10-500 characters)"
+	if len(args) < 2 || (args[0] != "drain" && args[0] != "undrain") {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	bmw, rail, ok := strings.Cut(args[1], "/")
+	fs := flag.NewFlagSet("route", flag.ContinueOnError)
+	by := fs.String("by", "", "who drains it (journaled and logged)")
+	reason := fs.String("reason", "", "why, 10-500 characters (journaled, never logged)")
+	if err := fs.Parse(args[2:]); err != nil || !ok {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx = logger.WithContext(ctx, log)
+	routes, err := routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "route:", err)
+		return 1
+	}
+	known := func(b, r string) bool {
+		for _, m := range routes.Chain().Config().BankMiddlewares {
+			if m.Name == b && slices.Contains(m.Rails, r) {
+				return true
+			}
+		}
+		return false
+	}
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return 1
+	}
+	defer db.Close()
+	changed, err := health.Drain(ctx, repository.NewStore(db), health.DrainRequest{BankMiddleware: bmw, Rail: rail, Drain: args[0] == "drain",
+		By: *by, Reason: *reason, Known: known}, time.Now())
+	switch {
+	case errors.Is(err, health.ErrInvalidDrain):
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "route:", err)
+		return 1
+	}
+	fmt.Printf("%s/%s %sed (changed: %v)\n", bmw, rail, args[0], changed)
 	return 0
 }

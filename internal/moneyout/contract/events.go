@@ -31,6 +31,7 @@ const (
 	EventBankStatusReceived   = "BankStatusReceived"
 	EventCoreAcknowledged     = "CoreAcknowledged"
 	EventBreakerChanged       = "BreakerChanged"
+	EventRouteHealthChanged   = "RouteHealthChanged" // a route's state or drain (orchestrator T§5.3), stream route
 	EventReconExceptionRaised = "ReconExceptionRaised"
 )
 

@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/moneyout/repository"
+	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/startup"
 )
 
@@ -28,18 +30,26 @@ type RouteHealth struct {
 	StateSince  time.Time `json:"state_since"`
 	StateReason string    `json:"state_reason,omitempty"` // why it entered its state
 	BreakerOpen bool      `json:"breaker_open"`
+	Drained     bool      `json:"drained"`
+	DrainedBy   string    `json:"drained_by,omitempty"`
+	DrainReason string    `json:"drain_reason,omitempty"`
+	DrainedAt   time.Time `json:"drained_at,omitzero"`
 	Window      Stats     `json:"window"` // over Thresholds.Window
 	Day         Stats     `json:"day"`    // over Period
+	win         Counts    // the window's counts, for the risk's slow successes
+	version     int64     // route_health's version, for compare-and-set
 }
 
 // Snapshot is one instance's view of every route's health, refreshed from
-// route_stats (like the breakers' view, breakers.RunRefresh). Reads never
-// query: they see the last refresh.
+// route_stats and route_health (like the breakers' view, breakers.RunRefresh).
+// Reads never query: they see the last refresh. A refresh that finds a
+// route's state changed writes it to route_health by compare-and-set and
+// journals it; the instance that wins logs it, the others see it next time.
 type Snapshot struct {
 	store    *repository.Store
-	routes   func() []Route
+	cfg      func() *routing.Config
 	breakers BreakerView
-	th       Thresholds
+	th       Thresholds // the base: routing.yaml's health section goes over it
 	now      func() time.Time
 
 	mu       sync.Mutex // serializes refreshes; reads use view
@@ -48,17 +58,23 @@ type Snapshot struct {
 	loadedAt atomic.Pointer[time.Time]
 }
 
-// NewSnapshot builds an empty snapshot. routes lists the configured routes,
-// so a route without traffic is still shown; breakers may be nil.
-func NewSnapshot(store *repository.Store, routes func() []Route, breakers BreakerView, th Thresholds) *Snapshot {
-	s := &Snapshot{store: store, routes: routes, breakers: breakers, th: th, now: time.Now}
+// NewSnapshot builds an empty snapshot. cfg is the live routing.yaml: its
+// routes are listed even without traffic, its maintenance windows and
+// health section apply. breakers may be nil.
+func NewSnapshot(store *repository.Store, cfg func() *routing.Config, breakers BreakerView, th Thresholds) *Snapshot {
+	s := &Snapshot{store: store, cfg: cfg, breakers: breakers, th: th, now: time.Now}
 	empty := map[Route]RouteHealth{}
 	s.view.Store(&empty)
 	return s
 }
 
-// Thresholds are the snapshot's.
-func (s *Snapshot) Thresholds() Thresholds { return s.th }
+// Thresholds are the snapshot's, with the live routing.yaml's health section.
+func (s *Snapshot) Thresholds() Thresholds {
+	if s.cfg == nil {
+		return s.th
+	}
+	return ThresholdsFrom(s.th, s.cfg().Health)
+}
 
 // LoadedAt is when the view was last refreshed; zero before the first.
 func (s *Snapshot) LoadedAt() time.Time {
@@ -68,16 +84,32 @@ func (s *Snapshot) LoadedAt() time.Time {
 	return time.Time{}
 }
 
-// Refresh reloads the window and the period and works out each route's state.
+// Refresh reloads the window, the period and every route's shared state,
+// works out each route's next state, and writes the changes. A failed
+// write keeps the stored state in the view and is returned, after the rest
+// of the view is stored.
 func (s *Snapshot) Refresh(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	sums, err := s.store.SumRouteStats(ctx, now.Add(-Period), now.Add(-s.th.Window), Buckets)
+	th := s.Thresholds()
+	sums, err := s.store.SumRouteStats(ctx, now.Add(-Period), now.Add(-th.Window), Buckets)
 	if err != nil {
 		return err
 	}
-	prev := *s.view.Load()
+	stored, err := s.store.ListRouteHealth(ctx)
+	if err != nil {
+		return err
+	}
+	rows := make(map[Route]repository.RouteHealthRow, len(stored))
+	for _, r := range stored {
+		rows[Route{r.BankMiddleware, r.Rail}] = r
+	}
+	var cfg *routing.Config
+	if s.cfg != nil {
+		cfg = s.cfg()
+	}
+	var firstErr error
 	next := make(map[Route]RouteHealth, len(sums))
 	add := func(r Route) {
 		if _, ok := next[r]; ok {
@@ -87,29 +119,48 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 		if sum := sums[[2]string{r.BankMiddleware, r.Rail}]; sum != nil {
 			w, d = counts(sum.Window), counts(sum.Period)
 		}
-		h := RouteHealth{Route: r, Window: StatsOf(w), Day: StatsOf(d)}
+		row, ok := rows[r]
+		if !ok {
+			row = repository.RouteHealthRow{BankMiddleware: r.BankMiddleware, Rail: r.Rail, State: string(Healthy), Since: now}
+		}
+		h := RouteHealth{Route: r, Window: StatsOf(w), Day: StatsOf(d), win: w}
 		h.BreakerOpen = s.breakers != nil && s.breakers.Open(r.BankMiddleware, r.Rail)
-		old, seen := prev[r]
-		if !seen {
-			old = RouteHealth{State: Healthy, StateSince: now}
+		in := Inputs{Stats: h.Window, BreakerOpen: h.BreakerOpen, Drained: row.Drained(),
+			Maintenance: cfg != nil && cfg.InMaintenance(r.BankMiddleware, now)}
+		if st, why := Next(State(row.State), row.Reason, row.Since, in, th, now); st != State(row.State) {
+			changed := row
+			changed.State, changed.Since, changed.Reason = string(st), now, why
+			switch err := writeChange(ctx, s.store, row, changed, &h.Window, "", now); {
+			case err == nil:
+				row = changed
+				row.Version++
+			case errors.Is(err, repository.ErrVersionConflict): // another instance wrote it: seen next time
+			default:
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
 		}
-		h.State, h.StateSince, h.StateReason = old.State, old.StateSince, old.StateReason
-		if st, why := NextState(old.State, old.StateSince, h.Window, h.BreakerOpen, s.th, now); st != old.State {
-			h.State, h.StateSince, h.StateReason = st, now, why
-		}
+		h.State, h.StateSince, h.StateReason, h.version = State(row.State), row.Since, row.Reason, row.Version
+		h.Drained, h.DrainedBy, h.DrainReason, h.DrainedAt = row.Drained(), row.DrainedBy, row.DrainReason, row.DrainedAt
 		next[r] = h
 	}
-	if s.routes != nil {
-		for _, r := range s.routes() {
-			add(r)
+	if cfg != nil {
+		for _, b := range cfg.BankMiddlewares {
+			for _, rail := range b.Rails {
+				add(Route{BankMiddleware: b.Name, Rail: rail})
+			}
 		}
 	}
 	for k := range sums { // routes with traffic but no longer configured
 		add(Route{BankMiddleware: k[0], Rail: k[1]})
 	}
+	for r := range rows { // drained or down, without traffic or config
+		add(r)
+	}
 	s.view.Store(&next)
 	s.loadedAt.Store(&now)
-	return nil
+	return firstErr
 }
 
 func counts(r repository.RouteStatsRow) Counts {
@@ -145,6 +196,38 @@ func (s *Snapshot) RunRefresh(ctx context.Context, every time.Duration) {
 		case <-t.C:
 		}
 	}
+}
+
+// RouteHealth is routing.HealthView: the route's state, drain and window
+// stats, with the successes slower than target among its bad outcomes.
+func (s *Snapshot) RouteHealth(bankMiddleware, rail string, target time.Duration) routing.RouteHealth {
+	h := s.Route(bankMiddleware, rail)
+	return routing.RouteHealth{State: string(h.State), Drained: h.Drained, Calls: h.Window.Calls,
+		Bad: h.Window.FailedCounted + h.Window.Unknown + slowSuccesses(h.win, target), Finals: h.Window.Finals, FinalP95: h.Window.FinalP95}
+}
+
+// SnapshotAt is routing.HealthView's: when the view was loaded.
+func (s *Snapshot) SnapshotAt() time.Time { return s.LoadedAt() }
+
+// slowSuccesses estimates the successes slower than target: the finals in
+// buckets that start at or above target, times the share of finals that
+// succeeded (the histogram holds both outcomes). Bucket resolution makes it
+// an undercount near the target, never an overcount. 0 without a target.
+func slowSuccesses(c Counts, target time.Duration) int64 {
+	if target <= 0 || c.Succeeded == 0 {
+		return 0
+	}
+	var slow int64
+	for i := 1; i < Buckets; i++ {
+		if Bounds[i-1] >= target {
+			slow += c.Final[i]
+		}
+	}
+	finals := c.Succeeded + c.FailedDefinitive
+	if finals == 0 {
+		return 0
+	}
+	return slow * c.Succeeded / finals
 }
 
 // Route is one route's health; a route never seen is healthy with no data.

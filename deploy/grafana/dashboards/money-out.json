@@ -981,7 +981,7 @@
     {
       "id": 200,
       "type": "row",
-      "title": "Orchestrator (O1: measured, not acted on)",
+      "title": "Orchestrator (O1: measured; O2.2: route state shared, drains acted on)",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1184,6 +1184,95 @@
         }
       ],
       "description": "How long a bank middleware takes to answer MOM's transfer call, per route. GET /routes/health shows the route's state and its window stats from route_stats."
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "Orchestrator: route state changes by target state and reason (transfer.route_health; down by breaker_open is error level)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 153
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "percent",
+              "group": "A"
+            },
+            "fillOpacity": 40
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware, rail, to_state, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route_health\" and outcome!=\"denied\" [5m]))",
+          "legendFormat": "{{bank_middleware}}/{{rail}} → {{to_state}} ({{reason}})"
+        }
+      ],
+      "description": "One line per change of a route's state (orchestrator T§5.3), written once across instances and journaled as RouteHealthChanged. down with reason breaker_open is logged at error level; drained, maintenance and degraded at warn; back to healthy at info."
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "Orchestrator: route drains by operator, and refusals (transfer.route_health actor, outcome denied)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 153
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "percent",
+              "group": "A"
+            },
+            "fillOpacity": 40
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (action, actor, bank_middleware, rail) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route_health\" and actor!=\"\" and outcome!=\"denied\" [5m]))",
+          "legendFormat": "{{actor}}: {{action}} {{bank_middleware}}/{{rail}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (action, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route_health\" and outcome=\"denied\" [5m]))",
+          "legendFormat": "refused {{action}}: {{reason}}"
+        }
+      ],
+      "description": "`money-out-middleware route drain|undrain` (RUNBOOK): who drained or undrained which route. The reason text is journaled, never logged. Refusals: no --by, a --reason not 10-500 characters, or a route routing.yaml doesn't have."
     }
   ]
 }
