@@ -31,6 +31,10 @@ type Request struct {
 	// config weighs the scorers by it; empty or unknown: the class the
 	// config derives from the amount.
 	ServiceClass string
+	// Exclude are routes the chain must not return: at a failover in active
+	// mode, the routes the transfer already tried (orchestrator O2.4). Each
+	// is dropped first, as rule already_tried.
+	Exclude []Candidate
 }
 
 // Candidate is one way to send the transfer.
@@ -184,6 +188,16 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 		for _, b := range c.cfg.BankMiddlewares {
 			cands = append(cands, Candidate{BankMiddleware: b.Name, Rail: rail})
 		}
+	}
+	if len(req.Exclude) > 0 {
+		var ds []Decision
+		cands, ds = filter("already_tried", cands, func(c Candidate) (bool, string) {
+			if slices.Contains(req.Exclude, c) {
+				return false, "attempted"
+			}
+			return true, ""
+		})
+		res.Decisions = append(res.Decisions, ds...)
 	}
 	for _, s := range c.steps {
 		if s.filter != nil {

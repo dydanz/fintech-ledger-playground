@@ -42,8 +42,12 @@ type Transfer struct {
 	Routing           json.RawMessage
 	RoutingShadow     json.RawMessage // the engine that didn't act, in shadow mode (orchestrator O2.3); nil otherwise
 	RoutingMode       string          // v1, shadow or active when routed; "" before O2.3 or before routing
-	CurrentAttempt    int
-	CoreAck           string
+	// Reroutes are the engine v2's re-rankings at failover in active mode
+	// (orchestrator O2.4), a JSON array of {after_attempt, from_index,
+	// routing}; nil when never rerouted.
+	Reroutes       json.RawMessage
+	CurrentAttempt int
+	CoreAck        string
 	// The core's acknowledgement (M5.2): its entry (DEBIT_FINAL or VOID) and
 	// that entry's transaction id, set when CoreAck becomes done.
 	CoreAckEntry         string
@@ -157,7 +161,7 @@ const transferColumns = `transfer_id, payload_hash, amount, currency, bank_code,
 	coalesce(core_transaction_id, ''), state, version, routing, current_attempt, core_ack, trace_id,
 	requested_at, created_at, updated_at, candidate_index, same_node_retries, next_dispatch_at, coalesce(review_reason, ''),
 	coalesce(core_ack_entry, ''), coalesce(core_ack_transaction_id, ''), core_acked_at,
-	client_id, service_class, sla_deadline, sla_target_ms, completed_at, routing_shadow, coalesce(routing_mode, '')`
+	client_id, service_class, sla_deadline, sla_target_ms, completed_at, routing_shadow, coalesce(routing_mode, ''), reroutes`
 
 func scanTransfer(row pgx.Row) (Transfer, error) {
 	var t Transfer
@@ -166,7 +170,7 @@ func scanTransfer(row pgx.Row) (Transfer, error) {
 		&t.CoreTransactionID, &state, &t.Version, &t.Routing, &t.CurrentAttempt, &t.CoreAck, &t.TraceID,
 		&t.RequestedAt, &t.CreatedAt, &t.UpdatedAt, &t.CandidateIndex, &t.SameNodeRetries, &t.NextDispatchAt, &t.ReviewReason,
 		&t.CoreAckEntry, &t.CoreAckTransactionID, &t.CoreAckedAt,
-		&t.ClientID, &t.ServiceClass, &t.SLADeadline, &t.SLATargetMs, &t.CompletedAt, &t.RoutingShadow, &t.RoutingMode)
+		&t.ClientID, &t.ServiceClass, &t.SLADeadline, &t.SLATargetMs, &t.CompletedAt, &t.RoutingShadow, &t.RoutingMode, &t.Reroutes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, ErrNotFound
 	}
@@ -396,6 +400,35 @@ func (x *Tx) SetRouting(ctx context.Context, id string, routing, shadow json.Raw
 		return fmt.Errorf("set routing: %w", err)
 	}
 	return nil
+}
+
+// AppendReroute appends one re-ranking at failover (orchestrator O2.4) to
+// the transfer's reroutes and points the next attempt at its first route:
+// candidate index from, no same-node retry, no wait.
+func (x *Tx) AppendReroute(ctx context.Context, id string, entry json.RawMessage, from int) error {
+	if _, err := x.tx.Exec(ctx, `UPDATE transfers SET reroutes = coalesce(reroutes, '[]'::jsonb) || jsonb_build_array($2::jsonb),
+		candidate_index = $3, same_node_retries = 0, next_dispatch_at = NULL, updated_at = now() WHERE transfer_id = $1`, id, entry, from); err != nil {
+		return fmt.Errorf("append reroute: %w", err)
+	}
+	return nil
+}
+
+// Attempts are the transfer's attempts, in order, inside the transaction.
+func (x *Tx) Attempts(ctx context.Context, transferID string) ([]Attempt, error) {
+	rows, err := x.tx.Query(ctx, `SELECT `+attemptColumns+` FROM attempts WHERE transfer_id = $1 ORDER BY attempt_no`, transferID)
+	if err != nil {
+		return nil, fmt.Errorf("list attempts: %w", err)
+	}
+	defer rows.Close()
+	var out []Attempt
+	for rows.Next() {
+		a, err := scanAttempt(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list attempts: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // SetCoreAckDone records the core's acknowledgement of a pending result.

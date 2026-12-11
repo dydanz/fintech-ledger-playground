@@ -118,6 +118,12 @@ type dopts struct {
 	foreignKey []string // bank middlewares that trust another MOM key
 	retryBase  time.Duration
 	breaker    *breaker.Config // breakers on, with breaker_open in the chain
+	// routes, when set, replaces dispatchRoutes: a version 2 file whose two
+	// chains (v1 and the engine v2) run in mode, with health as the
+	// snapshot (orchestrator O2.4).
+	routes string
+	health routing.HealthView
+	mode   service.RoutingMode
 }
 
 func newDispatchEnv(t *testing.T, o dopts) *denv {
@@ -164,12 +170,28 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var src service.RouteSource = staticRoutes{c}
+	if o.routes != "" {
+		deps := routing.Deps{Health: o.health}
+		v1, err := routing.ParseMode([]byte(o.routes), deps, routing.ModeV1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v2, err := routing.ParseMode([]byte(o.routes), deps, routing.ModeV2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = modeRoutes{v1, v2}
+	}
+	if o.mode == "" {
+		o.mode = service.RoutingV1
+	}
 	client := bmwclient.New(signing.NewSigner("mom-1", priv), e.urls, &http.Client{Timeout: o.timeout})
 	e.client = client
-	e.router = service.NewRouter(e.store, staticRoutes{c}, time.Now)
-	e.dispatch = service.NewDispatch(e.store, staticRoutes{c}, client, service.DispatchConfig{
+	e.router = service.NewRouter(e.store, src, time.Now).WithMode(o.mode)
+	e.dispatch = service.NewDispatch(e.store, src, client, service.DispatchConfig{
 		InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
-		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8})
+		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8}).WithMode(o.mode)
 	if e.breakers != nil {
 		e.dispatch.WithBreakers(e.breakers)
 	}

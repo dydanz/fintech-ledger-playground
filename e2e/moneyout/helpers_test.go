@@ -191,6 +191,7 @@ type view struct {
 		CoreTransactionID string          `json:"core_transaction_id"`
 		ReviewReason      string          `json:"review_reason"`
 		Routing           json.RawMessage `json:"routing"`
+		Reroutes          json.RawMessage `json:"reroutes"`
 	} `json:"transfer"`
 	Attempts []attempt `json:"attempts"`
 }

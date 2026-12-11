@@ -44,6 +44,15 @@ paths:
                       routing: {type: object, description: "Every candidate kept or dropped, by which rule and why, and the config version: the decision that acted"}
                       routing_shadow: {type: object, description: "MOM_ROUTING_MODE=shadow only: the engine v2's decision v2, which didn't act (orchestrator O2.3)"}
                       routing_mode: {type: string, enum: [v1, shadow, active], description: "The routing mode the transfer was routed in; absent before it was routed or for a transfer routed before O2.3"}
+                      reroutes:
+                        type: array
+                        description: "MOM_ROUTING_MODE=active only: at each failover the engine v2 ranks the routes not yet tried again, with the health of that moment (orchestrator O2.4); the next attempts follow the last ranking. Absent when never rerouted"
+                        items:
+                          type: object
+                          properties:
+                            after_attempt: {type: integer, description: "The attempt whose definite failure triggered the failover"}
+                            from_index: {type: integer, description: "The candidate index the ranking starts at (the routes before it were tried or passed over)"}
+                            routing: {type: object, description: "A decision v2 over the routes not yet tried: the tried ones are dropped by rule already_tried"}
                       requested_at: {type: string, format: date-time}
                       created_at: {type: string, format: date-time}
                       updated_at: {type: string, format: date-time}

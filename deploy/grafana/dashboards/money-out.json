@@ -1362,6 +1362,51 @@
         }
       ],
       "description": "transfer.route by routing_mode (v1, shadow, active), and in shadow mode the share whose engine v2 first route differs (Q11: every difference explained before active)."
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "Orchestrator: failovers rerouted by the engine v2 (transfer.reroute, from → to)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 169
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 20
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (from_bank_middleware, from_rail, bank_middleware, rail) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.reroute\" and outcome=\"success\" [5m]))",
+          "legendFormat": "{{from_bank_middleware}}/{{from_rail}} → {{bank_middleware}}/{{rail}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (from_bank_middleware, from_rail) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.reroute\" and reason=\"no_candidate\" [5m]))",
+          "legendFormat": "{{from_bank_middleware}}/{{from_rail}} → no route left (FAILED)"
+        }
+      ],
+      "description": "MOM_ROUTING_MODE=active (orchestrator O2.4, T§8.4): at each failover the engine v2 ranks the routes the transfer hasn't tried again, with the health of that moment. By the failed route and the new first route; no_candidate: nothing left, the transfer failed with the attempt's reason. Empty in v1 and shadow mode."
     }
   ]
 }

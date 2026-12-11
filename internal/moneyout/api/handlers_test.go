@@ -37,7 +37,8 @@ func (fakeReader) GetTransfer(_ context.Context, tid string) (repository.Transfe
 	deadline := at.Add(15 * time.Minute)
 	return repository.Transfer{ID: id, Amount: 2500000, Currency: "IDR", BankCode: "014", AccountNo: "0201245681",
 			State: transfer.Dispatching, Version: 3, CoreAck: "none", CoreTransactionID: "c0de", RequestedAt: at, CreatedAt: at, UpdatedAt: at,
-			Routing: json.RawMessage(`{"candidates":[]}`), RoutingShadow: json.RawMessage(`{"version":2,"candidates":[]}`), RoutingMode: "shadow", ClientID: "payments", ServiceClass: "instant", SLADeadline: &deadline},
+			Routing: json.RawMessage(`{"candidates":[]}`), RoutingShadow: json.RawMessage(`{"version":2,"candidates":[]}`), RoutingMode: "shadow",
+			Reroutes: json.RawMessage(`[{"after_attempt":1,"from_index":1,"routing":{"version":2,"candidates":[]}}]`), ClientID: "payments", ServiceClass: "instant", SLADeadline: &deadline},
 		[]repository.Attempt{{TransferID: id, AttemptNo: 1, RequestID: "r1", BankMiddleware: "bank-middleware-a", Rail: "BIFAST", Status: "DISPATCHING", CreatedAt: at, UpdatedAt: at}}, nil
 }
 
@@ -97,6 +98,9 @@ func TestGetTransfer(t *testing.T) {
 	}
 	if sh, _ := tr["routing_shadow"].(map[string]any); sh["version"] != 2.0 || tr["routing_mode"] != "shadow" {
 		t.Fatalf("shadow mode fields = %v %v", tr["routing_shadow"], tr["routing_mode"])
+	}
+	if rr, _ := tr["reroutes"].([]any); len(rr) != 1 || rr[0].(map[string]any)["after_attempt"] != 1.0 {
+		t.Fatalf("reroutes = %v", tr["reroutes"])
 	}
 	if tr["client_id"] != "payments" || tr["service_class"] != "instant" || tr["sla_deadline"] != "2026-11-25T02:30:00Z" {
 		t.Fatalf("origin fields = %v %v %v", tr["client_id"], tr["service_class"], tr["sla_deadline"])

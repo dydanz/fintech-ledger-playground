@@ -204,3 +204,22 @@ func TestRouteHealthMigration(t *testing.T) {
 	pgtest.ExecMigration(t, pool, "money_out/010_route_health.down.sql")
 	pgtest.ExecMigration(t, pool, "money_out/010_route_health.up.sql")
 }
+
+// 011 (orchestrator O2.4): transfers.reroutes is NULL or a JSON array (the
+// dispatcher appends to it); down and up round-trip.
+func TestReroutesMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	insert := `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at, reroutes)
+		VALUES (gen_random_uuid(), 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now(), $1)`
+	for _, ok := range []any{nil, `[]`, `[{"after_attempt":1,"from_index":1,"routing":{"candidates":[]}}]`} {
+		if _, err := pool.Exec(ctx, insert, ok); err != nil {
+			t.Fatalf("reroutes %v: %v", ok, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, insert, `{"after_attempt":1}`); err == nil || !strings.Contains(err.Error(), "check constraint") {
+		t.Fatalf("an object, not an array: %v, want a check violation", err)
+	}
+	pgtest.ExecMigration(t, pool, "money_out/011_reroutes.down.sql")
+	pgtest.ExecMigration(t, pool, "money_out/011_reroutes.up.sql")
+}

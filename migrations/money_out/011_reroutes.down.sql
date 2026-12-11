@@ -1,0 +1,5 @@
+BEGIN;
+
+ALTER TABLE transfers DROP COLUMN reroutes;
+
+COMMIT;
