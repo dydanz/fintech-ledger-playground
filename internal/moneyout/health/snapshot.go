@@ -211,8 +211,9 @@ func (s *Snapshot) SnapshotAt() time.Time { return s.LoadedAt() }
 
 // slowSuccesses estimates the successes slower than target: the finals in
 // buckets that start at or above target, times the share of finals that
-// succeeded (the histogram holds both outcomes). Bucket resolution makes it
-// an undercount near the target, never an overcount. 0 without a target.
+// succeeded (the histogram holds both outcomes, not successes alone). It is
+// an estimate: bucket resolution undercounts near the target, and it is off
+// when slow finals fail more or less often than fast ones. 0 without a target.
 func slowSuccesses(c Counts, target time.Duration) int64 {
 	if target <= 0 || c.Succeeded == 0 {
 		return 0
