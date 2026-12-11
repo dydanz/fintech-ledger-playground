@@ -41,7 +41,7 @@ func NewWatcher(ctx context.Context, path string, deps ...Deps) (*Watcher, error
 	w.current.Store(c)
 	log := logger.FromContext(ctx)
 	log.InfoContext(ctx, "routing configuration loaded", "event", "transfer.routing_config", "outcome", "success",
-		"reason", "loaded", "config_version", c.Version(), "rules", len(c.rules))
+		"reason", "loaded", "config_version", c.Version(), "rules", len(c.steps))
 	return w, nil
 }
 
@@ -90,5 +90,5 @@ func (w *Watcher) Check(ctx context.Context) {
 	old := w.Chain().Version()
 	w.current.Store(c)
 	log.InfoContext(ctx, "routing configuration reloaded", "event", "transfer.routing_config", "outcome", "success",
-		"reason", "reloaded", "config_version", c.Version(), "previous_version", old, "rules", len(c.rules))
+		"reason", "reloaded", "config_version", c.Version(), "previous_version", old, "rules", len(c.steps))
 }
