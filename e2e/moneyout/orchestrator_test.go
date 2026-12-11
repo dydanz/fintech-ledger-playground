@@ -11,37 +11,52 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"fintech-ledger-playground/internal/moneyout/contract"
 )
 
-// route runs `money-out-middleware route drain|undrain` the way the RUNBOOK
-// does (§3a).
-func route(t *testing.T, verb, reason string) {
+// route runs `money-out-middleware route drain|undrain` on r (e.g.
+// bank-middleware-a/BIFAST) the way the RUNBOOK does (§3a).
+func route(t *testing.T, verb, r, reason string) {
 	t.Helper()
 	out, err := exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", verb,
-		"bank-middleware-a/BIFAST", "--by", "e2e-operator", "--reason", reason).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "bank-middleware-a/BIFAST "+verb+"ed (changed: true)") {
-		t.Fatalf("route %s: %v\n%s", verb, err, out)
+		r, "--by", "e2e-operator", "--reason", reason).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), r+" "+verb+"ed (changed: true)") {
+		t.Fatalf("route %s %s: %v\n%s", verb, r, err, out)
 	}
 }
 
-// waitDrained waits until GET /routes/health shows A/BIFAST drained (or
-// not), then one more health interval, so every instance's snapshot has
-// read the change (MOM_HEALTH_INTERVAL, 10s by default).
-func waitDrained(t *testing.T, drained bool) {
+// undrainOnFailure undrains r when t fails halfway, so the next tests
+// don't run with it drained.
+func undrainOnFailure(t *testing.T, r string) {
+	t.Cleanup(func() {
+		if t.Failed() {
+			_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", "undrain",
+				r, "--by", "e2e-cleanup", "--reason", "e2e cleanup after a failure").Run()
+			waitDrained(t, r, false)
+		}
+	})
+}
+
+// waitDrained waits until GET /routes/health shows r drained (or not),
+// then a little more than one health interval, so every instance's
+// snapshot has read the change (MOM_HEALTH_INTERVAL, 1s in the e2e stack).
+func waitDrained(t *testing.T, r string, drained bool) {
 	t.Helper()
-	for end := time.Now().Add(30 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+	bmw, rail, _ := strings.Cut(r, "/")
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		_, b := call(t, http.MethodGet, momURL+"/routes/health", opsTok, "", nil)
 		list, _ := b["routes"].([]any)
 		for _, e := range list {
 			m := e.(map[string]any)
-			if m["bank_middleware"] == "bank-middleware-a" && m["rail"] == "BIFAST" && m["drained"] == drained {
-				time.Sleep(11 * time.Second)
+			if m["bank_middleware"] == bmw && m["rail"] == rail && m["drained"] == drained {
+				time.Sleep(1500 * time.Millisecond)
 				return
 			}
 		}
 		if time.Now().After(end) {
-			t.Fatalf("A/BIFAST never showed drained=%v: %v", drained, list)
+			t.Fatalf("%s never showed drained=%v: %v", r, drained, list)
 		}
 	}
 }
@@ -54,16 +69,10 @@ func waitDrained(t *testing.T, drained bool) {
 func TestOrch_01_DrainedRouteGetsNoNewTransfers(t *testing.T) {
 	clean(t)
 	start := time.Now()
-	t.Cleanup(func() { // a failure halfway must not leave A drained for the next tests
-		if t.Failed() {
-			_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", "undrain",
-				"bank-middleware-a/BIFAST", "--by", "e2e-cleanup", "--reason", "e2e cleanup after a failure").Run()
-			waitDrained(t, false)
-		}
-	})
+	undrainOnFailure(t, "bank-middleware-a/BIFAST")
 
-	route(t, "drain", "e2e: bank maintenance announced")
-	waitDrained(t, true)
+	route(t, "drain", "bank-middleware-a/BIFAST", "e2e: bank maintenance announced")
+	waitDrained(t, "bank-middleware-a/BIFAST", true)
 	_, v := send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED")
 	if w := who(v); len(w) == 0 || strings.HasPrefix(w[0], "a:") {
 		t.Fatalf("with A drained: %v", w)
@@ -85,8 +94,8 @@ func TestOrch_01_DrainedRouteGetsNoNewTransfers(t *testing.T) {
 		t.Fatalf("no route_drained drop for A/BIFAST in %s", v.Transfer.Routing)
 	}
 
-	route(t, "undrain", "e2e: bank maintenance over")
-	waitDrained(t, false)
+	route(t, "undrain", "bank-middleware-a/BIFAST", "e2e: bank maintenance over")
+	waitDrained(t, "bank-middleware-a/BIFAST", false)
 	_, v = send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED")
 	if !slices.Equal(who(v), []string{"a:SUCCEEDED"}) {
 		t.Fatalf("with A undrained: %v", who(v))
@@ -102,4 +111,77 @@ func TestOrch_01_DrainedRouteGetsNoNewTransfers(t *testing.T) {
 	if changes != 2 {
 		t.Fatalf("RouteHealthChanged events by e2e-operator = %d, want 2", changes)
 	}
+}
+
+// O2.4 (orchestrator T§8.4): A accepts the transfer, stays pending, then
+// rejects it (status 06: BANK_REJECTED, retry elsewhere). While it's
+// pending, an operator drains C, the stored second route. In active mode the
+// failover ranks the routes not yet tried again, with the health of now: C
+// is dropped (drained), so D takes it; the new ranking is on the transfer's
+// reroutes. In v1 and shadow mode the stored list acts, as before O2.4: C,
+// drained after routing, still gets the failover.
+func TestOrch_02_FailoverGoesToBestRouteNow(t *testing.T) {
+	clean(t)
+	undrainOnFailure(t, "bank-middleware-c/BIFAST")
+	// 14 pending status replies at MOM_INQUIRY_INTERVAL (500ms): about 7 s
+	// to drain C, within MOM_INQUIRY_FOR (10 s).
+	fault(t, "a", map[string]any{"match": map[string]any{"step": "transfer"}, "action": "pending_then_fail", "polls": 14, "code": "06"})
+	id := uuid.NewString()
+	produce(t, command(t, id, "1000000.00", "022"))
+	v := wait(t, id, 15, "ACCEPTED", "PROCESSING")
+	if !slices.Equal(who(v), []string{"a:" + v.Attempts[0].Status}) {
+		t.Fatalf("before the drain: %v", who(v))
+	}
+	route(t, "drain", "bank-middleware-c/BIFAST", "e2e: C's maintenance announced mid-transfer")
+	waitDrained(t, "bank-middleware-c/BIFAST", true)
+	if _, v = transferOf(t, id); v.Transfer.State != "ACCEPTED" && v.Transfer.State != "PROCESSING" {
+		t.Fatalf("A answered before C's drain was visible (%s, %v): the scenario needs more pending polls", v.Transfer.State, who(v))
+	}
+
+	v = wait(t, id, 30, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
+	want := []string{"a:FAILED", "c:SUCCEEDED"}
+	if routingMode == "active" {
+		want = []string{"a:FAILED", "d:SUCCEEDED"}
+	}
+	if !slices.Equal(who(v), want) || v.Attempts[0].Reason != "BANK_REJECTED" {
+		t.Fatalf("%s mode: attempts %v (first %s), want %v", routingMode, who(v), v.Attempts[0].Reason, want)
+	}
+	oneResult(t, id, "SUCCEEDED")
+	type decision struct {
+		BankMiddleware string `json:"bank_middleware"`
+		Rail, Rule     string
+		Reason         string
+		Kept           bool
+	}
+	var rr []struct {
+		AfterAttempt int `json:"after_attempt"`
+		Routing      struct {
+			Candidates []struct {
+				BankMiddleware string `json:"bank_middleware"`
+				Rail           string
+			}
+			Decisions []decision
+		}
+	}
+	_ = json.Unmarshal(v.Transfer.Reroutes, &rr)
+	if routingMode != "active" {
+		if len(rr) != 0 {
+			t.Fatalf("%s mode rerouted: %s", routingMode, v.Transfer.Reroutes)
+		}
+	} else {
+		if len(rr) != 1 || rr[0].AfterAttempt != 1 || len(rr[0].Routing.Candidates) == 0 || rr[0].Routing.Candidates[0].BankMiddleware != "bank-middleware-d" {
+			t.Fatalf("reroutes = %s", v.Transfer.Reroutes)
+		}
+		for _, want := range []decision{
+			{BankMiddleware: "bank-middleware-a", Rail: "BIFAST", Rule: "already_tried", Reason: "attempted"},
+			{BankMiddleware: "bank-middleware-c", Rail: "BIFAST", Rule: "route_drained", Reason: "drained"},
+		} {
+			if !slices.Contains(rr[0].Routing.Decisions, want) {
+				t.Fatalf("no %+v in reroutes %s", want, v.Transfer.Reroutes)
+			}
+		}
+	}
+
+	route(t, "undrain", "bank-middleware-c/BIFAST", "e2e: C's maintenance over")
+	waitDrained(t, "bank-middleware-c/BIFAST", false)
 }

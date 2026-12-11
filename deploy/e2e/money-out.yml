@@ -42,6 +42,7 @@ services:
       MOM_STALE_DISPATCH: 6s
       MOM_INQUIRY_INTERVAL: 500ms
       MOM_INQUIRY_FOR: 10s
+      MOM_HEALTH_INTERVAL: 1s   # drains and route health reach every instance's snapshot within 1s (orchestrator O2.4 e2e)
       MOM_RETRY_BASE: 200ms
       MOM_RETRY_MAX: 1s
       MOM_BREAKER_FAILURES: 4
@@ -77,6 +78,7 @@ services:
       MOM_STALE_DISPATCH: 6s
       MOM_INQUIRY_INTERVAL: 500ms
       MOM_INQUIRY_FOR: 10s
+      MOM_HEALTH_INTERVAL: 1s   # drains and route health reach every instance's snapshot within 1s (orchestrator O2.4 e2e)
       MOM_RETRY_BASE: 200ms
       MOM_RETRY_MAX: 1s
       MOM_BREAKER_FAILURES: 4

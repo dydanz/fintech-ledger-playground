@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,7 +48,12 @@ type Dispatch struct {
 	cfg    DispatchConfig
 	now    func() time.Time
 	brk    *Breakers // nil: no breakers (every candidate allowed)
+	mode   RoutingMode
 }
+
+// WithMode sets MOM_ROUTING_MODE (v1 by default). In active mode a failover
+// re-scores the routes not yet tried (orchestrator O2.4).
+func (d *Dispatch) WithMode(m RoutingMode) *Dispatch { d.mode = m; return d }
 
 // WithBreakers makes each new attempt ask the breaker of its candidate, and
 // each answer count for it (M4.3).
@@ -60,7 +66,7 @@ func NewDispatch(store *repository.Store, routes RouteSource, bank BankClient, c
 	if cfg.Batch <= 0 {
 		cfg.Batch = 100
 	}
-	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now}
+	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now, mode: RoutingV1}
 }
 
 type source string
@@ -106,10 +112,30 @@ func (d *Dispatch) pgError(ctx context.Context, event, id string, err error) err
 	return err
 }
 
+// Reroute is one re-ranking at failover in active mode (orchestrator O2.4),
+// appended to the transfer's reroutes: after attempt AfterAttempt failed,
+// the engine v2 ran over the routes not yet tried; the candidates from
+// FromIndex on are Routing's.
+type Reroute struct {
+	AfterAttempt int            `json:"after_attempt"`
+	FromIndex    int            `json:"from_index"`
+	Routing      routing.Result `json:"routing"`
+}
+
+// candidates are the routes the transfer's attempts walk through, by
+// candidate_index: the routing decision's, each reroute replacing those
+// from its FromIndex on.
 func candidates(t repository.Transfer) []routing.Candidate {
 	var r routing.Result
 	_ = json.Unmarshal(t.Routing, &r)
-	return r.Candidates
+	out := r.Candidates
+	var rr []Reroute
+	_ = json.Unmarshal(t.Reroutes, &rr)
+	for _, x := range rr {
+		from := min(x.FromIndex, len(out))
+		out = append(out[:from:from], x.Routing.Candidates...)
+	}
+	return out
 }
 
 // dispatchOne claims a transfer, records the attempt as DISPATCHING, and
@@ -466,6 +492,9 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 		case !res.ReachedBank && !rep.noSameNode && t.SameNodeRetries < retries: // provably not sent: again, here, later
 			at := now.Add(d.backoff(t.SameNodeRetries))
 			return changes, nil, tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex, t.SameNodeRetries+1, &at)
+		case res.RetryElsewhere && d.mode == RoutingActive: // failover, to the best route not yet tried, now (O2.4)
+			ns, err := d.reroute(ctx, tx, t, a, now, result, add)
+			return changes, ns, err
 		case res.RetryElsewhere && t.CandidateIndex+1 < len(candidates(*t)): // definitive, and allowed elsewhere: failover
 			return changes, nil, tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex+1, 0, nil)
 		}
@@ -498,6 +527,63 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 		return changes, nil, add(transition(ctx, tx, t, to, ev, now, jp))
 	}
 	return nil, nil, fmt.Errorf("apply: status %q", res.Status)
+}
+
+// reroute runs the engine v2 again at a failover in active mode
+// (orchestrator O2.4, T§8.4): over the routes the transfer hasn't tried,
+// with the health snapshot of now. The ranking is appended to the transfer
+// and journaled as TransferRerouted, without a state change; the next
+// attempt takes its first route. With nothing left, the transfer fails with
+// the attempt's result, as when the stored list runs out. It's only called
+// for a definite failure of the current attempt, under the transfer's lock:
+// never while an attempt is open (Review Focus 1).
+func (d *Dispatch) reroute(ctx context.Context, tx *repository.Tx, t *repository.Transfer, a *repository.Attempt, now time.Time,
+	result contract.TransferResult, add func(change, error) error) ([]note, error) {
+	tried, err := tx.Attempts(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	var exclude []routing.Candidate
+	for _, x := range tried {
+		if c := (routing.Candidate{BankMiddleware: x.BankMiddleware, Rail: x.Rail}); !slices.Contains(exclude, c) {
+			exclude = append(exclude, c)
+		}
+	}
+	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude})
+	from := t.CandidateIndex + 1
+	entry, err := json.Marshal(Reroute{AfterAttempt: a.AttemptNo, FromIndex: from, Routing: res})
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.AppendReroute(ctx, t.ID, entry, from); err != nil {
+		return nil, err
+	}
+	detail, err := json.Marshal(map[string]any{"after_attempt": a.AttemptNo, "from_index": from, "config_version": res.ConfigVersion,
+		"candidates": res.Candidates})
+	if err != nil {
+		return nil, err
+	}
+	if err := record(ctx, tx, t, contract.EventTransferRerouted, now, contract.JournalPayload{AttemptNo: a.AttemptNo, Detail: detail}); err != nil {
+		return nil, err
+	}
+	attrs := []any{"event", "transfer.reroute", "transfer_id", t.ID, "attempt_no", a.AttemptNo, "from_bank_middleware", a.BankMiddleware,
+		"from_rail", a.Rail, "result_reason", a.Reason, "service_class", t.ServiceClass, "client_id", t.ClientID,
+		"config_version", res.ConfigVersion}
+	if len(res.Candidates) == 0 {
+		if err := add(finish(ctx, tx, t, now, result)); err != nil {
+			return nil, err
+		}
+		return []note{func(ctx context.Context) {
+			logger.FromContext(ctx).WarnContext(ctx, "no route left at failover; failed", append(attrs, "outcome", "denied", "reason", "no_candidate",
+				"amount", t.Amount, "currency", t.Currency)...)
+		}}, nil
+	}
+	firstRoute := res.Candidates[0]
+	return []note{func(ctx context.Context) {
+		logger.FromContext(ctx).InfoContext(ctx, "transfer rerouted at failover", append(append(attrs, "outcome", "success",
+			"candidates", len(res.Candidates), "bank_middleware", firstRoute.BankMiddleware, "rail", firstRoute.Rail), scoreAttrs("", res)...)...)
+	}}, nil
 }
 
 // backoff is base × 2^n, at most RetryMax, ±20 % jitter.

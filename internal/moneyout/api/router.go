@@ -116,6 +116,7 @@ type transferView struct {
 	Routing           json.RawMessage      `json:"routing,omitempty"`
 	RoutingShadow     json.RawMessage      `json:"routing_shadow,omitempty"` // the engine v2's decision in shadow mode (O2.3)
 	RoutingMode       string               `json:"routing_mode,omitempty"`   // v1, shadow or active when routed (O2.3)
+	Reroutes          json.RawMessage      `json:"reroutes,omitempty"`       // failovers' re-rankings in active mode (O2.4)
 	RequestedAt       time.Time            `json:"requested_at"`
 	CreatedAt         time.Time            `json:"created_at"`
 	UpdatedAt         time.Time            `json:"updated_at"`
@@ -159,7 +160,7 @@ func (h *handlers) getTransfer(c *gin.Context) {
 		Beneficiary: contract.Beneficiary{BankCode: t.BankCode, AccountNo: t.AccountNo}, CoreTransactionID: t.CoreTransactionID,
 		CoreAck: t.CoreAck, CoreAckEntry: t.CoreAckEntry, CoreAckTxID: t.CoreAckTransactionID, CoreAckedAt: t.CoreAckedAt,
 		CurrentAttempt: t.CurrentAttempt, ReviewReason: t.ReviewReason, ClientID: t.ClientID, ServiceClass: t.ServiceClass,
-		SLADeadline: t.SLADeadline, Routing: t.Routing, RoutingShadow: t.RoutingShadow, RoutingMode: t.RoutingMode, RequestedAt: t.RequestedAt,
+		SLADeadline: t.SLADeadline, Routing: t.Routing, RoutingShadow: t.RoutingShadow, RoutingMode: t.RoutingMode, Reroutes: t.Reroutes, RequestedAt: t.RequestedAt,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	views := make([]attemptView, 0, len(attempts))
 	for _, a := range attempts {

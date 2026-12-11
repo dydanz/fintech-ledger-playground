@@ -191,3 +191,27 @@ func TestV2EqualScoresFollowRailOrder(t *testing.T) {
 		}
 	}
 }
+
+// O2.4: at a failover the chain runs again without the routes already
+// tried; each is dropped first, as already_tried, and the rest are filtered
+// and scored as at routing time.
+func TestExcludeDropsTriedRoutes(t *testing.T) {
+	c := chainV2(t, v2)
+	req := routing.Request{TransferID: "t-1", Amount: 1_000_000, Currency: "IDR", BankCode: "022", Now: midweek}
+	full := c.Route(context.Background(), req)
+	req.Exclude = []routing.Candidate{full.Candidates[0]}
+	got := c.Route(context.Background(), req)
+	if want := names(full.Candidates[1:]); names(got.Candidates) != want {
+		t.Fatalf("without the first route: %s, want %s", names(got.Candidates), want)
+	}
+	first := full.Candidates[0]
+	if !slices.ContainsFunc(got.Decisions, func(d routing.Decision) bool {
+		return d.BankMiddleware == first.BankMiddleware && d.Rail == first.Rail && d.Rule == "already_tried" && !d.Kept && d.Reason == "attempted"
+	}) {
+		t.Fatalf("no already_tried drop for %v in %+v", first, got.Decisions)
+	}
+	req.Exclude = full.Candidates
+	if got := c.Route(context.Background(), req); len(got.Candidates) != 0 {
+		t.Fatalf("every route tried, still %s", names(got.Candidates))
+	}
+}

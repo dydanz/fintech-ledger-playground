@@ -186,6 +186,8 @@ There are three rules:
 - **Failover** only on `FAILED` with `retry_elsewhere`.
 - **`FAILED`** once the candidates run out.
 
+**Which route the failover takes** (orchestrator O2.4, T§8.4). In `MOM_ROUTING_MODE` `v1` and `shadow`, the next candidate of the stored decision. In `active`, the engine v2 ranks again the routes the transfer hasn't tried, with the health snapshot of that moment (a route that degraded or was drained since routing moves down or drops out), and the next attempt takes the new first route. Each ranking is appended to the transfer's `reroutes` (`GET /transfers/{id}`), journaled as `TransferRerouted` (no state change) and logged as `transfer.reroute`; with nothing left the transfer fails with the attempt's reason, as when the stored list runs out. It happens only after the current attempt's definite failure, under the transfer's row lock, so never while an attempt is open, and the unique index `attempts_one_open` refuses a second open attempt whatever the code does.
+
 An answer for an attempt that's no longer current is a **late event**. If it says money moved, the transfer is parked as a possible double payment (alert `money-out-late-event`), never finished silently.
 
 ### 3.5 The transactional outbox and its relay
