@@ -569,11 +569,14 @@ func (b *Bank) webhook(stage, event string) gin.HandlerFunc {
 				s.ack2 <- a
 			}
 		}
+		// Logged before the session gets it: once delivered, the session can
+		// execute, settle and log bank.session at once, so a line written
+		// after accept() could follow the session's end in the log.
 		s.mu.Lock()
 		dup := (stage == "ack-1" && s.gotAck1) || (stage == "ack-2" && s.gotAck2)
+		log.InfoContext(ctx, "bank C webhook received", append(attrs(), "outcome", "success", "duplicate", dup)...)
 		accept()
 		s.mu.Unlock()
-		log.InfoContext(ctx, "bank C webhook received", append(attrs(), "outcome", "success", "duplicate", dup)...)
 		c.JSON(http.StatusOK, gin.H{"received": true, "pg_trx_ref": w.PgTrxRef, "next_action": next})
 	}
 }
