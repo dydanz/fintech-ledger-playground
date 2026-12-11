@@ -295,7 +295,10 @@ func TestP5_11_AboveBIFASTLimitRoutesToSKNBIOrRTGS(t *testing.T) {
 	_ = json.Unmarshal(v.Transfer.Routing, &routing)
 	droppedBIFAST := false
 	for _, d := range routing.Decisions {
-		if d.Rail == "BIFAST" && d.Rule == "amount_rail_limits" && d.Reason == "above_rail_max" && !d.Kept {
+		// Routing v1 drops it on the limit; the engine v2 (active) already on
+		// the class: high_value's rails are RTGS and SKNBI.
+		if d.Rail == "BIFAST" && !d.Kept && (d.Rule == "amount_rail_limits" && d.Reason == "above_rail_max" ||
+			routingMode == "active" && d.Rule == "service_class" && d.Reason == "rail_not_in_class") {
 			droppedBIFAST = true
 		}
 	}

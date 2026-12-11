@@ -1,6 +1,12 @@
 # TEST ONLY: the money-out e2e suite's routing (make test-money-out-e2e). It is
 # config/money-out/routing.yaml with no rail windows, so the SKNBI and RTGS
-# scenarios (P§5 #1, #11) run at any hour. Keep the rest in step with it.
+# scenarios (P§5 #1, #11) run at any hour; no maintenance window; and
+# a fixed engine v2 order for E2E_ROUTING_MODE=active, so the scenarios can
+# steer by it as they do by routing v1's: declared SLAs that rank BIFAST A, C,
+# D; instant without RTOL (routing v1 tries every bank's BIFAST before A's
+# RTOL, a score can't, and no scenario uses RTOL); and a health prior so
+# heavy that what earlier scenarios did to a route doesn't move it. Keep the
+# rest in step with it.
 #
 # money-out-middleware's routing (P§3.1, spec/money-out TRD §6.4; orchestrator
 # T§10.3). MOM reads this file at start and reloads it when it changes
@@ -35,7 +41,7 @@ rail_order: [INTRABANK, BIFAST, RTOL, SKNBI, RTGS]
 bank_middlewares:
   - name: bank-middleware-a
     rails: [BIFAST, RTOL]          # (A): S:A shows only channel BIFAST
-    declared_sla: {availability: 99.5, p95_final: 10s}              # (A)
+    declared_sla: {availability: 99.5, p95_final: 10s}              # e2e: A first
     # no maintenance: the suite runs at any hour (the shipped file declares one)
   - name: bank-middleware-b
     rails: [INTRABANK]             # S:B's transfer has no beneficiary bank code: only to its own bank (BMW-B README; narrows T§11.4's draft)
@@ -43,10 +49,10 @@ bank_middlewares:
     declared_sla: {availability: 99.5, p95_final: 5s}               # (A)
   - name: bank-middleware-c
     rails: [BIFAST]                # (A): S:C has no rail field
-    declared_sla: {availability: 99.0, p95_final: 45s}              # (A): async, ACK-1, ACK-2, execute
+    declared_sla: {availability: 99.4, p95_final: 12s}              # e2e: C second (shipped: 99.0, 45s)
   - name: bank-middleware-d
     rails: [BIFAST, SKNBI, RTGS]   # explicit in S:D
-    declared_sla: {availability: 99.5, p95_final: 15s}              # (A)
+    declared_sla: {availability: 99.3, p95_final: 15s}              # e2e: D third on BIFAST (shipped: 99.5)
 
 # Per transaction, inclusive (P§3.1).
 limits:
@@ -72,7 +78,7 @@ windows: {}
 service_classes:
   instant:
     match: {max: 250000000}
-    rails: [INTRABANK, BIFAST, RTOL]
+    rails: [INTRABANK, BIFAST]                                      # e2e (shipped: INTRABANK, BIFAST, RTOL)
     target_p95: 60s
     deadline: 15m
     max_risk: 0.05
@@ -98,8 +104,8 @@ service_classes:
 # MOM_HEALTH_WINDOW. These are the built-in defaults.
 health:
   window: 5m
-  min_calls: 20
-  prior_weight: 50
+  min_calls: 1000000                                                # e2e: speed stays the declared p95 (shipped: 20)
+  prior_weight: 1000000                                             # e2e: risk stays the declared prior (shipped: 50)
   degraded: {success_below: 0.97, unknown_above: 0.01, latency_above: 8s}
   recover_margin: 0.01
 

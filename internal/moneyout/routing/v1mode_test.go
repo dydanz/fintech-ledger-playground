@@ -2,6 +2,7 @@ package routing_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -170,5 +171,23 @@ func TestWatcherChainForBothModes(t *testing.T) {
 	}
 	if strings.Contains(names(v2c.Route(context.Background(), req).Candidates), "bmw-c") {
 		t.Fatal("the reloaded v2 chain still routes to the disabled BMW")
+	}
+}
+
+// Q5 in the engine v2: two routes with the same score are ordered by
+// rail_order (BIFAST before RTOL) before the hash, which then only spreads
+// equal routes on the same rail across bank middlewares. bmw-a's BIFAST and
+// RTOL score the same (one bank, one declared SLA, no measurements).
+func TestV2EqualScoresFollowRailOrder(t *testing.T) {
+	y := strings.Replace(v2, "{name: bmw-c, rails: [BIFAST], declared_sla: {availability: 99.0, p95_final: 45s}}",
+		"{name: bmw-c, rails: [BIFAST], enabled: false}", 1)
+	y = strings.Replace(y, "{name: bmw-d, rails: [BIFAST, SKNBI, RTGS]}", "{name: bmw-d, rails: [BIFAST, SKNBI, RTGS], enabled: false}", 1)
+	c := chainV2(t, y)
+	for i := 0; i < 200; i++ {
+		r := c.Route(context.Background(), routing.Request{TransferID: fmt.Sprintf("t-%d", i), Amount: 1_000_000, Currency: "IDR",
+			BankCode: "022", Now: midweek})
+		if got := names(r.Candidates); got != "bmw-a/BIFAST bmw-a/RTOL" {
+			t.Fatalf("transfer %d: %s, want BIFAST before RTOL (rail_order)", i, got)
+		}
 	}
 }
