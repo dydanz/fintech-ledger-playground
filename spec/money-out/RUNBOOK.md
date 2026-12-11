@@ -137,6 +137,26 @@ docker compose run --rm money-out-middleware route undrain bank-middleware-a/BIF
 curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/routes/health | jq '.routes[] | select(.state != "healthy" or .drained)'
 ```
 
+## 3b. Trying a routing.yaml change before applying it
+
+**Before you change `routing.yaml`** (a new bank middleware, other limits, weights or SLAs), see what it would do (orchestrator O2.5). Both checks only read: nothing is routed or written.
+
+**One transfer, now or at a given time,** with the live config or the candidate, against this instance's live route health and breakers. The answer is the engine v2's full decision: every candidate kept or dropped, why, and each score.
+```bash
+jq -n --rawfile y new-routing.yaml '{transfer: {amount: {value: "1000000.00", currency: "IDR"}, bank_code: "022"},
+  at: "2026-12-10T10:00:00+07:00", routing_yaml: $y}' |
+  curl -s -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' -d @- http://127.0.0.1:8085/routing/simulate | jq '.decision.candidates'
+```
+Leave out `routing_yaml` to ask the live config, and `at` for now. A candidate that doesn't validate gets `400 invalid_config` with every problem in `problems`.
+
+**A whole day, replayed:** that day's routed transfers (WIB business date) through the live `MOM_ROUTING_FILE` and the candidate, each at its own routing time, with the route health of that minute rebuilt from `route_stats` (kept 30 days) and the drains its stored decision recorded. It prints how many first routes change, from which route to which, and each route's count under both configs.
+```bash
+docker compose run --rm -v "$PWD/new-routing.yaml:/tmp/new.yaml:ro" money-out-middleware routing simulate --file /tmp/new.yaml --replay 2026-12-10
+```
+- `--engine v1|v2`: the engine to replay with. The default is the one `MOM_ROUTING_MODE` acts with (`v2` in `active`, else `v1`).
+- `--json`: the same report as JSON.
+- Breakers aren't stored per minute: the replay treats them as closed. A route drained and undrained during the day counts as drained only for the transfers whose decision recorded it.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

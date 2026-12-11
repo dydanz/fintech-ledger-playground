@@ -402,6 +402,26 @@ func (x *Tx) SetRouting(ctx context.Context, id string, routing, shadow json.Raw
 	return nil
 }
 
+// ListRoutedBetween are the transfers received in [from, to) that were
+// routed, oldest first (routing simulate --replay, orchestrator O2.5).
+func (s *Store) ListRoutedBetween(ctx context.Context, from, to time.Time) ([]Transfer, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+transferColumns+` FROM transfers
+		WHERE created_at >= $1 AND created_at < $2 AND routing IS NOT NULL ORDER BY created_at, transfer_id`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("list routed transfers: %w", err)
+	}
+	defer rows.Close()
+	var out []Transfer
+	for rows.Next() {
+		t, err := scanTransfer(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list routed transfers: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // AppendReroute appends one re-ranking at failover (orchestrator O2.4) to
 // the transfer's reroutes and points the next attempt at its first route:
 // candidate index from, no same-node retry, no wait.

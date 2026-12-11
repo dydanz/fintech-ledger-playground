@@ -203,3 +203,51 @@ func (s *Store) SumRouteStats(ctx context.Context, periodFrom, windowFrom time.T
 	}
 	return out, nil
 }
+
+// SumRouteStatsBetween sums each route's rows with from <= minute < to: the
+// route health of a past window, for routing simulate --replay (O2.5).
+func (s *Store) SumRouteStatsBetween(ctx context.Context, from, to time.Time, buckets int) (map[[2]string]RouteStatsRow, error) {
+	out := map[[2]string]RouteStatsRow{}
+	rows, err := s.db.Query(ctx, `SELECT bank_middleware, rail, sum(calls), sum(succeeded), sum(failed_definitive), sum(failed_counted),
+			sum(unknown)
+		FROM route_stats WHERE minute >= $1 AND minute < $2 GROUP BY 1, 2`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("sum route stats: %w", err)
+	}
+	for rows.Next() {
+		r := RouteStatsRow{FirstAnswerHist: make([]int64, buckets), FinalHist: make([]int64, buckets)}
+		if err := rows.Scan(&r.BankMiddleware, &r.Rail, &r.Calls, &r.Succeeded, &r.FailedDefinitive, &r.FailedCounted, &r.Unknown); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("sum route stats: %w", err)
+		}
+		out[[2]string{r.BankMiddleware, r.Rail}] = r
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sum route stats: %w", err)
+	}
+	rows, err = s.db.Query(ctx, `SELECT bank_middleware, rail, i::int, sum(f), sum(fin)
+		FROM route_stats, unnest(first_answer_hist, final_hist) WITH ORDINALITY u(f, fin, i)
+		WHERE minute >= $1 AND minute < $2 GROUP BY 1, 2, 3`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("sum route histograms: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bmw, rail string
+		var i int
+		var f, fin int64
+		if err := rows.Scan(&bmw, &rail, &i, &f, &fin); err != nil {
+			return nil, fmt.Errorf("sum route histograms: %w", err)
+		}
+		r, ok := out[[2]string{bmw, rail}]
+		if !ok || i < 1 || i > buckets {
+			continue
+		}
+		r.FirstAnswerHist[i-1], r.FinalHist[i-1] = f, fin
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sum route histograms: %w", err)
+	}
+	return out, nil
+}

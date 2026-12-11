@@ -139,6 +139,57 @@ paths:
                         window: {$ref: '#/components/schemas/RouteStats'}
                         day: {$ref: '#/components/schemas/RouteStats'}
         "401": {$ref: '#/components/responses/Error'}
+  /routing/simulate:
+    post:
+      operationId: simulateRouting
+      summary: What the engine v2 would decide for a transfer (orchestrator O2.5)
+      description: >-
+        Read-only: routes nothing and writes nothing. Runs the engine v2 with the live routing.yaml, or with the
+        candidate given in routing_yaml, against this instance's live route health snapshot and circuit breakers,
+        at the time given (default now). The decision is the one the router would store: every candidate kept or
+        dropped, by which rule and why, and each score (RUNBOOK §3b).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [transfer]
+              properties:
+                transfer:
+                  type: object
+                  additionalProperties: false
+                  required: [amount, bank_code]
+                  properties:
+                    transfer_id: {type: string, description: "Only feeds the tie-break hash between equal routes; empty by default"}
+                    amount: {$ref: 'common.yaml#/components/schemas/Amount'}
+                    bank_code: {type: string, pattern: '^[0-9]{3}$', description: "The beneficiary's bank"}
+                    service_class: {type: string, enum: [instant, standard, high_value], description: "Default: derived from the amount by routing.yaml's service_classes, as at intake"}
+                at: {type: string, format: date-time, description: "The routing time (rail windows, maintenance); default now"}
+                routing_yaml: {type: string, maxLength: 262144, description: "A candidate routing.yaml (version 2) to route with instead of the live one"}
+      responses:
+        "200":
+          description: The decision
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  config: {type: string, enum: [live, candidate]}
+                  at: {type: string, format: date-time}
+                  decision: {type: object, description: "A decision v2: candidates, decisions, scores, config_version, snapshot_at, routed_at"}
+        "400":
+          description: "invalid_input (the body), or invalid_config: routing_yaml doesn't parse or validate, with every problem"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: 'common.yaml#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      problems: {type: array, items: {type: string}, description: "invalid_config only: each problem routing.yaml has"}
+        "401": {$ref: '#/components/responses/Error'}
   /sla:
     get:
       operationId: getSLA

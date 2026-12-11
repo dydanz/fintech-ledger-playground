@@ -77,6 +77,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "route" {
 		os.Exit(routeCLI(cfg, log, os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "routing" {
+		os.Exit(routingCLI(cfg, log, os.Args[2:]))
+	}
 	if err := run(cfg, log); err != nil {
 		log.Error("money-out-middleware exited with error", "event", "app.lifecycle", "outcome", "failure", "reason", "startup_failed", "error", err)
 		os.Exit(1)
@@ -228,7 +231,8 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	}
 	router, err := moapi.NewRouter(moapi.Deps{Logger: log, Transfers: store, TrustedProxies: cfg.TrustedProxies, Clients: cfg.Clients,
 		Breakers: breakers, Pairs: pairs, Recon: store, Health: routeHealth, SLA: store,
-		Ready: func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
+		Simulator: &moapi.Simulator{Routes: routes, Deps: routing.Deps{Breakers: breakers, Health: routeHealth}},
+		Ready:     func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
 	if err != nil {
 		return err
 	}
@@ -433,5 +437,70 @@ func routeCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
 		return 1
 	}
 	fmt.Printf("%s/%s %sed (changed: %v)\n", bmw, rail, args[0], changed)
+	return 0
+}
+
+// routingCLI is `routing simulate --file NEW.yaml --replay YYYY-MM-DD`
+// (orchestrator O2.5, RUNBOOK): that day's routed transfers through the
+// live MOM_ROUTING_FILE and the candidate, each with the route health of its
+// own routing time, and how many first routes would change. Read-only.
+func routingCLI(cfg config.MoneyOutConfig, log *slog.Logger, args []string) int {
+	usage := "routing: simulate --file NEW.yaml --replay YYYY-MM-DD [--engine v1|v2] [--json]"
+	if len(args) < 1 || args[0] != "simulate" {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	fs := flag.NewFlagSet("routing simulate", flag.ContinueOnError)
+	file := fs.String("file", "", "the candidate routing.yaml")
+	replay := fs.String("replay", "", "the WIB business date to replay")
+	engine := fs.String("engine", "", "v1 or v2; default: the engine MOM_ROUTING_MODE acts with")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	if err := fs.Parse(args[1:]); err != nil || *file == "" || *replay == "" {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	day, err := time.ParseInLocation(time.DateOnly, *replay, service.WIB)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "routing simulate: --replay must be YYYY-MM-DD")
+		return 2
+	}
+	mode := routing.ModeV1
+	switch {
+	case *engine == "v2", *engine == "" && cfg.RoutingMode == string(service.RoutingActive):
+		mode = routing.ModeV2
+	case *engine != "" && *engine != "v1":
+		fmt.Fprintln(os.Stderr, "routing simulate: --engine must be v1 or v2")
+		return 2
+	}
+	live, err := os.ReadFile(cfg.RoutingFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "routing simulate: live config:", err)
+		return 1
+	}
+	cand, err := os.ReadFile(*file)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "routing simulate: candidate config:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx = logger.WithContext(ctx, log)
+	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 2)
+	if err != nil {
+		return 1
+	}
+	defer db.Close()
+	rep, err := service.Replay(ctx, repository.NewStore(db), service.ReplayInput{Live: live, Candidate: cand, Mode: mode, Day: day,
+		Window: cfg.HealthWindow})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "routing simulate:", err)
+		return 1
+	}
+	if *asJSON {
+		out, _ := json.MarshalIndent(rep, "", "  ")
+		fmt.Println(string(out))
+		return 0
+	}
+	fmt.Print(rep.Text())
 	return 0
 }
