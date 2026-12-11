@@ -128,7 +128,7 @@ docker compose run --rm money-out-middleware route undrain bank-middleware-a/BIF
 
 **What a drain does:**
 - **The route goes `down`** with reason `drained`, journaled as `RouteHealthChanged` (with `actor` and the reason text) and logged as `transfer.route_health` (with `actor`, never the reason text).
-- **Every MOM instance skips it** in new routing from its next health refresh (`MOM_HEALTH_INTERVAL`, 10 s): the `route_drained` filter drops it, with reason `drained` in the transfer's decision. It needs `route_drained` in `routing.yaml`'s rules (the shipped files have it).
+- **Every MOM instance skips it** in new routing from its next health refresh (`MOM_HEALTH_INTERVAL`, 10 s): the `route_drained` filter drops it, with reason `drained` in the transfer's decision. It needs `route_drained` in `routing.yaml`'s `filters` (the shipped files have it; routing v1 runs it too).
 - **Transfers already on it continue.** Open attempts are inquired there as usual, and a transfer routed before the drain may still fail over to it: the drain only changes new routing decisions.
 - **Undrain** brings it back `healthy` (reason `undrained`), unless its breaker is open; the next refresh judges its numbers again.
 

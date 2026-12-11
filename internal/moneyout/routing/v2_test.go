@@ -3,7 +3,6 @@ package routing_test
 import (
 	"context"
 	"math"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -78,21 +77,18 @@ func TestConfigV2Validation(t *testing.T) {
 	}
 }
 
-// A version 1 file still loads (O2.2), and what version 2 adds is refused
-// in it: a typo must not silently change routing. declared_sla and
-// maintenance are allowed in either version.
+// A version 1 file still loads (O2.2; the shipped files are version 2
+// since 2026-12-11, TestShippedConfigIsV2AndBuildsV1Chain), and what version
+// 2 adds is refused in it: a typo must not silently change routing.
+// declared_sla and maintenance are allowed in either version.
 func TestConfigV1StillLoads(t *testing.T) {
-	for _, p := range []string{"../../../config/money-out/routing.yaml", "../../../deploy/e2e/money-out/routing.yaml"} {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c, err := routing.Parse(b)
+	for _, mode := range []routing.Mode{routing.ModeV1, routing.ModeV2} {
+		c, err := routing.ParseMode([]byte(sample), routing.Deps{}, mode)
 		if err != nil || c.Config().Version != 1 {
-			t.Fatalf("%s: %v", p, err)
+			t.Fatalf("mode %v: %v", mode, err)
 		}
 		if r := c.Route(context.Background(), routing.Request{TransferID: "t", Amount: 1_000_000, Currency: "IDR", BankCode: "022", Now: midweek}); r.Version != 0 || r.Scores != nil {
-			t.Fatalf("%s: a v1 file made a v2 decision: %+v", p, r)
+			t.Fatalf("mode %v: a v1 file made a v2 decision: %+v", mode, r)
 		}
 	}
 	for name, add := range map[string]string{
@@ -111,17 +107,6 @@ func TestConfigV1StillLoads(t *testing.T) {
 	withSLA := strings.Replace(sample, "{name: bmw-c, rails: [BIFAST]}", `{name: bmw-c, rails: [BIFAST], declared_sla: {availability: 99, p95_final: 45s}, maintenance: [{open: "01:00", close: "02:00"}]}`, 1)
 	if _, err := routing.Parse([]byte(withSLA)); err != nil {
 		t.Fatalf("v1 with declared_sla and maintenance: %v", err)
-	}
-}
-
-// The shipped version 2 file validates (it is what shadow mode will run).
-func TestShippedV2ConfigLoads(t *testing.T) {
-	b, err := os.ReadFile("../../../config/money-out/routing-v2.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c, err := routing.Parse(b); err != nil || c.Config().Version != 2 {
-		t.Fatalf("routing-v2.yaml: %v", err)
 	}
 }
 
@@ -155,7 +140,7 @@ func TestMaintenanceOvernightWindow(t *testing.T) {
 	if !every.InMaintenance("bmw-a", sun(25, 0, 15)) || !every.InMaintenance("bmw-a", sun(26, 23, 15)) {
 		t.Fatal("a window without a weekday holds every night")
 	}
-	r := chain(t, v2).Route(context.Background(), routing.Request{TransferID: "t", Amount: 1_000_000, Currency: "IDR", BankCode: "022", Now: sun(29, 23, 30)})
+	r := chainV2(t, v2).Route(context.Background(), routing.Request{TransferID: "t", Amount: 1_000_000, Currency: "IDR", BankCode: "022", Now: sun(29, 23, 30)})
 	if !hasDecision(r, "bmw-a", "BIFAST", "maintenance_window", false, "maintenance") || strings.Contains(names(r.Candidates), "bmw-a") {
 		t.Fatalf("in maintenance: %s %+v", names(r.Candidates), r.Decisions)
 	}
@@ -214,7 +199,7 @@ func TestV2ChainScoresAndDrains(t *testing.T) {
 		"bmw-d/BIFAST": {State: "healthy", Calls: 200, Bad: 0, Finals: 200, FinalP95: 3 * time.Second},
 		"bmw-c/BIFAST": {State: "down", Drained: true},
 	}
-	c, err := routing.ParseWith([]byte(v2), routing.Deps{Health: view})
+	c, err := routing.ParseMode([]byte(v2), routing.Deps{Health: view}, routing.ModeV2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,8 +258,8 @@ func TestSpeedScorer(t *testing.T) {
 		"bmw-c/BIFAST": {Finals: 50, FinalP95: 15 * time.Second},  // measured
 		"bmw-d/BIFAST": {Finals: 50, FinalP95: 120 * time.Second}, // slower than the target: 0
 	}
-	c, err := routing.ParseWith([]byte(strings.Replace(v2, "weights: {risk: 0.5, speed: 0.3, preference: 0.2}", "weights: {speed: 1}", 1)),
-		routing.Deps{Health: view})
+	c, err := routing.ParseMode([]byte(strings.Replace(v2, "weights: {risk: 0.5, speed: 0.3, preference: 0.2}", "weights: {speed: 1}", 1)),
+		routing.Deps{Health: view}, routing.ModeV2)
 	if err != nil {
 		t.Fatal(err)
 	}

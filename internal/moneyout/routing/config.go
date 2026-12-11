@@ -229,12 +229,38 @@ var (
 	currency = regexp.MustCompile(`^[A-Z]{3}$`)
 )
 
-// Parse validates a routing.yaml and builds its chain. Unknown keys, rules
-// and rails are errors: a typo must not silently change routing.
+// Mode is which engine a version 2 routing.yaml builds (orchestrator
+// O2.2, decided 2026-12-11: one file, version 2). A version 1 file builds
+// routing v1 in either mode. O2.3's MOM_ROUTING_MODE picks it.
+type Mode int
+
+const (
+	// ModeV1 builds routing v1's chain from the file (Config.V1Rules): MOM's
+	// only mode until O2.3, so the version 2 file routes as before.
+	ModeV1 Mode = iota
+	// ModeV2 builds the engine v2: the class's rails, the filters, the
+	// weighted scorers, decisions v2.
+	ModeV2
+)
+
+func (m Mode) String() string {
+	if m == ModeV2 {
+		return "v2"
+	}
+	return "v1"
+}
+
+// Parse validates a routing.yaml and builds its routing v1 chain. Unknown
+// keys, rules and rails are errors: a typo must not silently change
+// routing.
 func Parse(b []byte) (*Chain, error) { return ParseWith(b, Deps{}) }
 
 // ParseWith is Parse with the rules' dependencies.
-func ParseWith(b []byte, deps Deps) (*Chain, error) {
+func ParseWith(b []byte, deps Deps) (*Chain, error) { return ParseMode(b, deps, ModeV1) }
+
+// ParseMode is ParseWith for an engine. The whole file is validated in
+// either mode.
+func ParseMode(b []byte, deps Deps, mode Mode) (*Chain, error) {
 	var cfg Config
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
@@ -248,10 +274,10 @@ func ParseWith(b []byte, deps Deps) (*Chain, error) {
 	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	if cfg.Version == 2 {
+	if cfg.Version == 2 && mode == ModeV2 {
 		return c, c.buildV2(deps)
 	}
-	for _, name := range cfg.Rules {
+	for _, name := range cfg.V1Rules() {
 		if f, ok := registry[name]; ok {
 			r, err := f(&cfg, deps)
 			if err != nil {
@@ -294,6 +320,40 @@ func (c *Chain) buildV2(deps Deps) error {
 		c.scorers = append(c.scorers, weighted{scorer: s})
 	}
 	return nil
+}
+
+// v1Filters are the filters routing v1 ran: the shipped version 1 rules
+// list as it stood when the file became version 2 (2026-12-11). Routing v1
+// is frozen: a filter added later is v2 only.
+var v1Filters = map[string]bool{"bmw_enabled": true, "rail_capability": true, "amount_rail_limits": true,
+	RuleWindow: true, RuleDrained: true, "breaker_open": true}
+
+// V1Rules is the routing v1 rules list the file stands for. A version 1
+// file lists it. From a version 2 file it is derived: the filters routing
+// v1 had, in the file's order (maintenance_window and every later v2
+// filter left out), and, when the file scores preference or home_bank, the
+// home-bank sort (intrabank_preference) where routing v1 ran it: after the
+// static filters, before the first of route_drained and breaker_open. With
+// the shipped file this is exactly the version 1 list it replaced.
+func (c *Config) V1Rules() []string {
+	if c.Version < 2 {
+		return slices.Clone(c.Rules)
+	}
+	pref := slices.Contains(c.Scorers, "preference") || slices.Contains(c.Scorers, "home_bank")
+	var out []string
+	for _, f := range c.Filters {
+		if !v1Filters[f] {
+			continue
+		}
+		if pref && (f == RuleDrained || f == "breaker_open") {
+			out, pref = append(out, "intrabank_preference"), false
+		}
+		out = append(out, f)
+	}
+	if pref {
+		out = append(out, "intrabank_preference")
+	}
+	return out
 }
 
 func (c *Config) validate() error {

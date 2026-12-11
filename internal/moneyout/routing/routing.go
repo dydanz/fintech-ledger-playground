@@ -162,6 +162,16 @@ type weighted struct {
 
 func (c *Chain) Version() string { return c.version }
 
+// Rules are the chain's steps by name, in order: routing v1's rules list,
+// or for the engine v2 its filters (service_class first).
+func (c *Chain) Rules() []string {
+	out := make([]string, 0, len(c.steps))
+	for _, s := range c.steps {
+		out = append(out, s.rule)
+	}
+	return out
+}
+
 // Config is the configuration the chain was built from. Don't modify it.
 func (c *Chain) Config() *Config { return c.cfg }
 
