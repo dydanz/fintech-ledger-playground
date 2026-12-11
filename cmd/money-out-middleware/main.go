@@ -137,7 +137,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	jobs := []worker.Job{
 		{Name: "outbox_relay", Interval: cfg.OutboxPoll, Run: relay.Run},
 		{Name: "outbox_purge", Interval: 10 * time.Minute, Run: relay.Purge},
-		{Name: "router", Interval: 200 * time.Millisecond, Run: service.NewRouter(store, routes, time.Now).Run},
+		{Name: "router", Interval: 200 * time.Millisecond, Run: service.NewRouter(store, routes, time.Now).WithMode(service.RoutingMode(cfg.RoutingMode)).Run},
 	}
 	coreAcks, err := kafka.NewConsumer(cfg.KafkaBrokers, cfg.CoreAcksGroup, contract.TopicCoreAcks)
 	if err != nil {
@@ -214,7 +214,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 			WithClasses(func() *routing.Config { return routes.Chain().Config() }, cfg.InquiryFor), 100*time.Millisecond, 5*time.Second).Run(ctx)
 	}()
 	log.InfoContext(ctx, "money-out-middleware consuming", "event", "app.lifecycle", "outcome", "success",
-		"topic", contract.TopicCommands, "group", cfg.Group)
+		"topic", contract.TopicCommands, "group", cfg.Group, "routing_mode", cfg.RoutingMode)
 
 	gin.SetMode(gin.ReleaseMode)
 	pairs := func() [][2]string {

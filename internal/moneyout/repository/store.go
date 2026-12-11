@@ -40,6 +40,8 @@ type Transfer struct {
 	State             transfer.State
 	Version           int64
 	Routing           json.RawMessage
+	RoutingShadow     json.RawMessage // the engine that didn't act, in shadow mode (orchestrator O2.3); nil otherwise
+	RoutingMode       string          // v1, shadow or active when routed; "" before O2.3 or before routing
 	CurrentAttempt    int
 	CoreAck           string
 	// The core's acknowledgement (M5.2): its entry (DEBIT_FINAL or VOID) and
@@ -155,7 +157,7 @@ const transferColumns = `transfer_id, payload_hash, amount, currency, bank_code,
 	coalesce(core_transaction_id, ''), state, version, routing, current_attempt, core_ack, trace_id,
 	requested_at, created_at, updated_at, candidate_index, same_node_retries, next_dispatch_at, coalesce(review_reason, ''),
 	coalesce(core_ack_entry, ''), coalesce(core_ack_transaction_id, ''), core_acked_at,
-	client_id, service_class, sla_deadline, sla_target_ms, completed_at`
+	client_id, service_class, sla_deadline, sla_target_ms, completed_at, routing_shadow, coalesce(routing_mode, '')`
 
 func scanTransfer(row pgx.Row) (Transfer, error) {
 	var t Transfer
@@ -164,7 +166,7 @@ func scanTransfer(row pgx.Row) (Transfer, error) {
 		&t.CoreTransactionID, &state, &t.Version, &t.Routing, &t.CurrentAttempt, &t.CoreAck, &t.TraceID,
 		&t.RequestedAt, &t.CreatedAt, &t.UpdatedAt, &t.CandidateIndex, &t.SameNodeRetries, &t.NextDispatchAt, &t.ReviewReason,
 		&t.CoreAckEntry, &t.CoreAckTransactionID, &t.CoreAckedAt,
-		&t.ClientID, &t.ServiceClass, &t.SLADeadline, &t.SLATargetMs, &t.CompletedAt)
+		&t.ClientID, &t.ServiceClass, &t.SLADeadline, &t.SLATargetMs, &t.CompletedAt, &t.RoutingShadow, &t.RoutingMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, ErrNotFound
 	}
@@ -385,9 +387,12 @@ func (x *Tx) TryLockTransfer(ctx context.Context, id string) (t Transfer, ok boo
 	return t, true, nil
 }
 
-// SetRouting stores the routing decision (P§3.1).
-func (x *Tx) SetRouting(ctx context.Context, id string, routing json.RawMessage) error {
-	if _, err := x.tx.Exec(ctx, `UPDATE transfers SET routing = $2, updated_at = now() WHERE transfer_id = $1`, id, routing); err != nil {
+// SetRouting stores the routing decision that acts (P§3.1), the one the
+// other engine made in shadow mode (shadow, nil otherwise), and the mode
+// (orchestrator O2.3).
+func (x *Tx) SetRouting(ctx context.Context, id string, routing, shadow json.RawMessage, mode string) error {
+	if _, err := x.tx.Exec(ctx, `UPDATE transfers SET routing = $2, routing_shadow = $3, routing_mode = $4, updated_at = now()
+		WHERE transfer_id = $1`, id, routing, shadow, mode); err != nil {
 		return fmt.Errorf("set routing: %w", err)
 	}
 	return nil
