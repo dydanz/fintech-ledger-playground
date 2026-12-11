@@ -38,6 +38,7 @@ type Deps struct {
 	Recon          ReconReader             // nil: no reconciliation route
 	Health         HealthReader            // nil: no GET /routes/health (O1.4)
 	SLA            SLAReader               // nil: no GET /sla (O1.4)
+	Simulator      *Simulator              // nil: no POST /routing/simulate (O2.5)
 }
 
 // HealthReader is the route health snapshot (health.Snapshot).
@@ -70,7 +71,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &handlers{transfers: d.Transfers, breakers: d.Breakers, pairs: d.Pairs, recon: d.Recon, routeHealth: d.Health, sla: d.SLA}
+	h := &handlers{transfers: d.Transfers, breakers: d.Breakers, pairs: d.Pairs, recon: d.Recon, routeHealth: d.Health, sla: d.SLA, sim: d.Simulator}
 	ops := r.Group("/", requireClient(d.Clients))
 	ops.GET("/transfers/:transfer_id", h.getTransfer)
 	ops.GET("/bank-middlewares/health", h.health)
@@ -83,10 +84,14 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	if d.SLA != nil {
 		ops.GET("/sla", h.slaReport)
 	}
+	if d.Simulator != nil {
+		ops.POST("/routing/simulate", h.simulate)
+	}
 	return r, nil
 }
 
 type handlers struct {
+	sim         *Simulator
 	routeHealth HealthReader
 	sla         SLAReader
 	recon       ReconReader
