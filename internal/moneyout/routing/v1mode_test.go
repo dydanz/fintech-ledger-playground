@@ -149,3 +149,26 @@ func TestWatcherRunsV1FromV2File(t *testing.T) {
 		t.Fatalf("watcher on the shipped file built %v", got)
 	}
 }
+
+// Shadow mode (O2.3) reads both engines' chains of the same file from the
+// watcher, and a reload replaces both together.
+func TestWatcherChainForBothModes(t *testing.T) {
+	e := newWatch(t, v2)
+	if e.w.ChainFor(routing.ModeV1) != e.w.Chain() {
+		t.Fatal("ChainFor(ModeV1) isn't Chain()")
+	}
+	req := routing.Request{TransferID: "t", Amount: 1_000_000, Currency: "IDR", BankCode: "022", Now: midweek}
+	if v := e.w.ChainFor(routing.ModeV2).Route(context.Background(), req).Version; v != 2 {
+		t.Fatalf("ChainFor(ModeV2) made a decision v%d", v)
+	}
+	before := e.w.ChainFor(routing.ModeV2).Version()
+	e.write(strings.Replace(v2, "{name: bmw-c, rails: [BIFAST],", "{name: bmw-c, rails: [BIFAST], enabled: false,", 1))
+	e.w.Check(e.ctx)
+	v1c, v2c := e.w.ChainFor(routing.ModeV1), e.w.ChainFor(routing.ModeV2)
+	if v2c.Version() == before || v1c.Version() != v2c.Version() {
+		t.Fatalf("reload: v1 %s, v2 %s (was %s)", v1c.Version(), v2c.Version(), before)
+	}
+	if strings.Contains(names(v2c.Route(context.Background(), req).Candidates), "bmw-c") {
+		t.Fatal("the reloaded v2 chain still routes to the disabled BMW")
+	}
+}

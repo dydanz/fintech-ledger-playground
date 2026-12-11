@@ -40,6 +40,9 @@ type staticRoutes struct{ c *routing.Chain }
 
 func (s staticRoutes) Chain() *routing.Chain { return s.c }
 
+// ChainFor is the same chain for either engine: these tests run routing v1.
+func (s staticRoutes) ChainFor(routing.Mode) *routing.Chain { return s.c }
+
 var wib = time.FixedZone("WIB", 7*60*60)
 
 func (e *env) router(at time.Time) *service.Router {

@@ -13,10 +13,25 @@ import (
 	"fintech-ledger-playground/internal/moneyout/transfer"
 )
 
-// RouteSource is the live routing chain (routing.Watcher).
+// RouteSource is the live routing chain (routing.Watcher): Chain is
+// routing v1's, ChainFor each engine's (orchestrator O2.3).
 type RouteSource interface {
 	Chain() *routing.Chain
+	ChainFor(routing.Mode) *routing.Chain
 }
+
+// RoutingMode is MOM_ROUTING_MODE (orchestrator T§8.5): which engine acts.
+type RoutingMode string
+
+const (
+	// RoutingV1 runs routing v1 alone (the default until O2 ends).
+	RoutingV1 RoutingMode = "v1"
+	// RoutingShadow runs both: routing v1 acts, the engine v2's decision is
+	// stored beside it (routing_shadow) and compared on transfer.route.
+	RoutingShadow RoutingMode = "shadow"
+	// RoutingActive runs the engine v2 alone: it acts.
+	RoutingActive RoutingMode = "active"
+)
 
 // RouterStore is what the router needs from the repository.
 type RouterStore interface {
@@ -32,10 +47,30 @@ type Router struct {
 	routes RouteSource
 	now    func() time.Time
 	batch  int
+	mode   RoutingMode
 }
 
 func NewRouter(store RouterStore, routes RouteSource, now func() time.Time) *Router {
-	return &Router{store: store, routes: routes, now: now, batch: 100}
+	return &Router{store: store, routes: routes, now: now, batch: 100, mode: RoutingV1}
+}
+
+// WithMode sets which engine acts (MOM_ROUTING_MODE; v1 by default).
+func (r *Router) WithMode(m RoutingMode) *Router {
+	r.mode = m
+	return r
+}
+
+// decide runs the engine that acts and, in shadow mode, the other one.
+func (r *Router) decide(ctx context.Context, req routing.Request) (acted routing.Result, shadow *routing.Result) {
+	switch r.mode {
+	case RoutingActive:
+		return r.routes.ChainFor(routing.ModeV2).Route(ctx, req), nil
+	case RoutingShadow:
+		s := r.routes.ChainFor(routing.ModeV2).Route(ctx, req)
+		return r.routes.ChainFor(routing.ModeV1).Route(ctx, req), &s
+	default:
+		return r.routes.ChainFor(routing.ModeV1).Route(ctx, req), nil
+	}
 }
 
 // Run routes up to one batch. Each transfer is its own transaction, locked
@@ -56,24 +91,33 @@ func (r *Router) Run(ctx context.Context) error {
 func (r *Router) route(ctx context.Context, id string) error {
 	var (
 		res     routing.Result
+		shadow  *routing.Result
 		changes []change
 		amount  int64
 		curr    string
+		class   string
+		client  string
 	)
 	err := r.store.InTx(ctx, func(tx *repository.Tx) error {
 		t, ok, err := tx.TryLockTransfer(ctx, id)
 		if err != nil || !ok || t.State != transfer.Received {
 			return err
 		}
-		amount, curr = t.Amount, t.Currency
+		amount, curr, class, client = t.Amount, t.Currency, t.ServiceClass, t.ClientID
 		now := r.now()
-		res = r.routes.Chain().Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
+		res, shadow = r.decide(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
 			ServiceClass: t.ServiceClass})
 		stored, err := json.Marshal(res)
 		if err != nil {
 			return err
 		}
-		if err := tx.SetRouting(ctx, t.ID, stored); err != nil {
+		var storedShadow json.RawMessage
+		if shadow != nil {
+			if storedShadow, err = json.Marshal(shadow); err != nil {
+				return err
+			}
+		}
+		if err := tx.SetRouting(ctx, t.ID, stored, storedShadow, string(r.mode)); err != nil {
 			return err
 		}
 		detail, err := json.Marshal(map[string]any{"config_version": res.ConfigVersion, "candidates": res.Candidates})
@@ -100,14 +144,47 @@ func (r *Router) route(ctx context.Context, id string) error {
 		return fmt.Errorf("route %s: %w", id, err)
 	case len(changes) == 0: // another router had it, or it had moved on
 		return nil
-	case len(res.Candidates) == 0:
+	}
+	attrs = append(attrs, "service_class", class, "client_id", client, "routing_mode", string(r.mode))
+	attrs = append(attrs, scoreAttrs("", res)...)
+	if shadow != nil {
+		sc, sok := firstOf(*shadow)
+		ac, aok := firstOf(res)
+		attrs = append(attrs, "shadow_diff", sc != ac || sok != aok)
+		if sok {
+			attrs = append(attrs, "shadow_bank_middleware", sc.BankMiddleware, "shadow_rail", sc.Rail)
+		}
+		attrs = append(attrs, scoreAttrs("shadow_", *shadow)...)
+	}
+	if len(res.Candidates) == 0 {
 		log.WarnContext(ctx, "transfer has no route; failed", append(attrs, "outcome", "denied", "reason", "no_candidate",
 			"result_reason", res.NoCandidateReason(), "config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
-	default:
+	} else {
 		first := res.Candidates[0]
 		log.InfoContext(ctx, "transfer routed", append(attrs, "outcome", "success", "candidates", len(res.Candidates),
 			"bank_middleware", first.BankMiddleware, "rail", first.Rail, "config_version", res.ConfigVersion)...)
 	}
 	logChanges(ctx, changes)
 	return nil
+}
+
+// firstOf is a decision's first route; false when it has none.
+func firstOf(r routing.Result) (routing.Candidate, bool) {
+	if len(r.Candidates) == 0 {
+		return routing.Candidate{}, false
+	}
+	return r.Candidates[0], true
+}
+
+// scoreAttrs are a decision v2's first route's score and risk (T§11.2),
+// prefixed; none for a decision v1, which has no scores.
+func scoreAttrs(prefix string, r routing.Result) []any {
+	if len(r.Scores) == 0 {
+		return nil
+	}
+	out := []any{prefix + "score", r.Scores[0].Score}
+	if r.Scores[0].Risk != nil {
+		out = append(out, prefix+"risk", *r.Scores[0].Risk)
+	}
+	return out
 }

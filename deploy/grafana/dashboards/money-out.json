@@ -1273,6 +1273,95 @@
         }
       ],
       "description": "`money-out-middleware route drain|undrain` (RUNBOOK): who drained or undrained which route. The reason text is journaled, never logged. Refusals: no --by, a --reason not 10-500 characters, or a route routing.yaml doesn't have."
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
+      "title": "Orchestrator: shadow differences by first route (transfer.route shadow_diff, routing v1 → engine v2)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 161
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "percent",
+              "group": "A"
+            },
+            "fillOpacity": 40
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware, rail, shadow_bank_middleware, shadow_rail) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and shadow_diff=\"true\" [5m]))",
+          "legendFormat": "{{bank_middleware}}/{{rail}} → {{shadow_bank_middleware}}/{{shadow_rail}}"
+        }
+      ],
+      "description": "MOM_ROUTING_MODE=shadow (orchestrator O2.3, T§8.5): transfers whose engine v2 first route differs from routing v1's, by v1's first route and v2's. routing v1 acted; the v2 decision is the transfer's routing_shadow. Empty in v1 and active mode."
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "Orchestrator: routed transfers by routing mode, and the shadow difference share",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 161
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "percent",
+              "group": "A"
+            },
+            "fillOpacity": 40
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (routing_mode) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and outcome!=\"failure\" [5m]))",
+          "legendFormat": "{{routing_mode}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and shadow_diff=\"true\" [5m])) / sum(count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and routing_mode=\"shadow\" [5m]))",
+          "legendFormat": "shadow difference share"
+        }
+      ],
+      "description": "transfer.route by routing_mode (v1, shadow, active), and in shadow mode the share whose engine v2 first route differs (Q11: every difference explained before active)."
     }
   ]
 }

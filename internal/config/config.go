@@ -666,6 +666,7 @@ type MoneyOutConfig struct {
 	OutboxPublish   time.Duration // OUTBOX_PUBLISH_TIMEOUT
 	RoutingFile     string        // MOM_ROUTING_FILE: config/money-out/routing.yaml (P§3.1)
 	RoutingReload   time.Duration // MOM_ROUTING_RELOAD: how often the file is checked for a change
+	RoutingMode     string        // MOM_ROUTING_MODE: v1 (default) | shadow | active: which engine acts (orchestrator O2.3, T§8.5)
 	HealthInterval  time.Duration // MOM_HEALTH_INTERVAL: the route_stats job, and every instance's health snapshot refresh (O1.3)
 	HealthWindow    time.Duration // MOM_HEALTH_WINDOW: the recent period route health is judged over (at least 1m: route_stats is per minute)
 
@@ -721,6 +722,7 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		Group:           getEnv("MOM_CONSUMER_GROUP", "money-out-middleware"),
 		ShutdownTimeout: 15 * time.Second,
 		RoutingFile:     getEnv("MOM_ROUTING_FILE", "config/money-out/routing.yaml"),
+		RoutingMode:     getEnv("MOM_ROUTING_MODE", "v1"),
 		SigningKID:      getEnv("MOM_SIGNING_KID", "mom-1"),
 		BankEventsGroup: getEnv("MOM_BANK_EVENTS_GROUP", "money-out-middleware-bank-events"),
 		CoreAcksGroup:   getEnv("MOM_CORE_ACKS_GROUP", "money-out-middleware-core-acks"),
@@ -785,6 +787,9 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		} else if *d.dst <= 0 {
 			errs = append(errs, fmt.Errorf("%s must be positive", d.key))
 		}
+	}
+	if !slices.Contains([]string{"v1", "shadow", "active"}, cfg.RoutingMode) {
+		errs = append(errs, fmt.Errorf("MOM_ROUTING_MODE must be v1, shadow or active, got %q", cfg.RoutingMode))
 	}
 	if cfg.HealthWindow > 0 && cfg.HealthWindow < time.Minute {
 		errs = append(errs, errors.New("MOM_HEALTH_WINDOW must be at least 1m: route_stats rows are per minute"))

@@ -505,3 +505,23 @@ func TestLoadMoneyOutBreaker(t *testing.T) {
 		})
 	}
 }
+
+// Shadow mode (orchestrator O2.3, T§8.5): which routing engine acts.
+func TestLoadMoneyOutRoutingMode(t *testing.T) {
+	t.Setenv("MOM_DATABASE_URL", "postgres://x/money_out")
+	t.Setenv("MOM_CLIENTS", "ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21")
+	cfg, err := config.LoadMoneyOut()
+	if err != nil || cfg.RoutingMode != "v1" {
+		t.Fatalf("default = %q, %v", cfg.RoutingMode, err)
+	}
+	for _, m := range []string{"v1", "shadow", "active"} {
+		t.Setenv("MOM_ROUTING_MODE", m)
+		if cfg, err = config.LoadMoneyOut(); err != nil || cfg.RoutingMode != m {
+			t.Fatalf("%s = %q, %v", m, cfg.RoutingMode, err)
+		}
+	}
+	t.Setenv("MOM_ROUTING_MODE", "v2")
+	if _, err := config.LoadMoneyOut(); err == nil || !strings.Contains(err.Error(), "MOM_ROUTING_MODE") {
+		t.Fatalf("MOM_ROUTING_MODE=v2 accepted: %v", err)
+	}
+}
