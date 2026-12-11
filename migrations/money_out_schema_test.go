@@ -156,3 +156,25 @@ func TestRouteStatsMigration(t *testing.T) {
 	pgtest.ExecMigration(t, pool, "money_out/008_route_stats.down.sql")
 	pgtest.ExecMigration(t, pool, "money_out/008_route_stats.up.sql")
 }
+
+// 009 (orchestrator O1.4): the SLA target and the completion time are NULL
+// for older transfers and refused when not positive; down and up round-trip.
+func TestSLAMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	id := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at)
+		VALUES ($1, 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	tr, _, err := repository.NewStore(pool).GetTransfer(ctx, id)
+	if err != nil || tr.SLATargetMs != nil || tr.CompletedAt != nil {
+		t.Fatalf("defaults = %v %v, %v", tr.SLATargetMs, tr.CompletedAt, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE transfers SET sla_target_ms = 0 WHERE transfer_id = $1`, id); err == nil ||
+		!strings.Contains(err.Error(), "check constraint") {
+		t.Fatalf("a zero target: %v, want a check violation", err)
+	}
+	pgtest.ExecMigration(t, pool, "money_out/009_sla.down.sql")
+	pgtest.ExecMigration(t, pool, "money_out/009_sla.up.sql")
+}

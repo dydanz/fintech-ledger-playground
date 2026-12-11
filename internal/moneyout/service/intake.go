@@ -63,17 +63,17 @@ func (i *Intake) WithClasses(classes func() *routing.Config, defaultDeadline tim
 	return i
 }
 
-// class resolves a transfer's class and deadline.
-func (i *Intake) class(asked string, amount int64) (string, time.Duration, bool) {
+// class resolves a transfer's class, deadline and SLI-2 target (0: none).
+func (i *Intake) class(asked string, amount int64) (string, time.Duration, time.Duration, bool) {
 	if i.classes == nil {
-		return contract.ServiceClassInstant, i.defaultDeadline, false
+		return contract.ServiceClassInstant, i.defaultDeadline, 0, false
 	}
 	name, sc, wasAsked := i.classes().ResolveClass(asked, amount)
 	d := sc.Deadline
 	if d <= 0 {
 		d = i.defaultDeadline
 	}
-	return name, d, wasAsked
+	return name, d, sc.TargetP95, wasAsked
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -110,7 +110,12 @@ func (i *Intake) Receive(ctx context.Context, e contract.Envelope) (repository.T
 	if p.Origin != nil {
 		origin = *p.Origin
 	}
-	class, deadline, asked := i.class(origin.ServiceClass, money.Amount)
+	class, deadline, target, asked := i.class(origin.ServiceClass, money.Amount)
+	var targetMs *int64
+	if target > 0 {
+		ms := target.Milliseconds()
+		targetMs = &ms
+	}
 
 	var (
 		tr      repository.Transfer
@@ -130,7 +135,7 @@ func (i *Intake) Receive(ctx context.Context, e contract.Envelope) (repository.T
 			BankCode: p.Beneficiary.BankCode, AccountNo: p.Beneficiary.AccountNo, Metadata: p.Metadata,
 			CoreTransactionID: meta.CoreTransactionID, State: transfer.Received, Version: 1, CoreAck: "none",
 			TraceID: e.TraceID, RequestedAt: p.RequestedAt,
-			ClientID: origin.ClientID, ServiceClass: class, SLADeadlineIn: deadline}
+			ClientID: origin.ClientID, ServiceClass: class, SLADeadlineIn: deadline, SLATargetMs: targetMs}
 		received, err := contract.NewEvent(contract.EventTransferReceived, contract.StreamTransfer, tr.ID, 1, i.now(), e.TraceID,
 			contract.JournalPayload{TransferID: tr.ID, ToState: string(transfer.Received), CoreTransactionID: tr.CoreTransactionID})
 		if err != nil {

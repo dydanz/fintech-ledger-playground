@@ -65,6 +65,10 @@ type Transfer struct {
 	// SLADeadlineIn is how long after created_at InsertTransfer sets
 	// SLADeadline; it is only read by InsertTransfer.
 	SLADeadlineIn time.Duration
+	// SLATargetMs is the class's SLI-2 target when it was received, nil
+	// without one; CompletedAt is when it became SUCCEEDED or FAILED (O1.4).
+	SLATargetMs *int64
+	CompletedAt *time.Time
 }
 
 // Attempt is a row of attempts.
@@ -151,7 +155,7 @@ const transferColumns = `transfer_id, payload_hash, amount, currency, bank_code,
 	coalesce(core_transaction_id, ''), state, version, routing, current_attempt, core_ack, trace_id,
 	requested_at, created_at, updated_at, candidate_index, same_node_retries, next_dispatch_at, coalesce(review_reason, ''),
 	coalesce(core_ack_entry, ''), coalesce(core_ack_transaction_id, ''), core_acked_at,
-	client_id, service_class, sla_deadline`
+	client_id, service_class, sla_deadline, sla_target_ms, completed_at`
 
 func scanTransfer(row pgx.Row) (Transfer, error) {
 	var t Transfer
@@ -160,7 +164,7 @@ func scanTransfer(row pgx.Row) (Transfer, error) {
 		&t.CoreTransactionID, &state, &t.Version, &t.Routing, &t.CurrentAttempt, &t.CoreAck, &t.TraceID,
 		&t.RequestedAt, &t.CreatedAt, &t.UpdatedAt, &t.CandidateIndex, &t.SameNodeRetries, &t.NextDispatchAt, &t.ReviewReason,
 		&t.CoreAckEntry, &t.CoreAckTransactionID, &t.CoreAckedAt,
-		&t.ClientID, &t.ServiceClass, &t.SLADeadline)
+		&t.ClientID, &t.ServiceClass, &t.SLADeadline, &t.SLATargetMs, &t.CompletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Transfer{}, ErrNotFound
 	}
@@ -222,12 +226,12 @@ func (x *Tx) InsertTransfer(ctx context.Context, t Transfer, received contract.E
 		return false, ErrStreamVersion
 	}
 	tag, err := x.tx.Exec(ctx, `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no,
-		metadata, core_transaction_id, state, trace_id, requested_at, client_id, service_class, sla_deadline)
+		metadata, core_transaction_id, state, trace_id, requested_at, client_id, service_class, sla_deadline, sla_target_ms)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, nullif($8, ''), $9, $10, $11, $12, coalesce(nullif($13, ''), 'instant'),
-			CASE WHEN $14::bigint > 0 THEN now() + make_interval(secs => $14::bigint / 1000.0) END)
+			CASE WHEN $14::bigint > 0 THEN now() + make_interval(secs => $14::bigint / 1000.0) END, $15)
 		ON CONFLICT (transfer_id) DO NOTHING`,
 		t.ID, t.PayloadHash, t.Amount, t.Currency, t.BankCode, t.AccountNo, nullJSON(t.Metadata), t.CoreTransactionID,
-		string(t.State), t.TraceID, t.RequestedAt, t.ClientID, t.ServiceClass, t.SLADeadlineIn.Milliseconds())
+		string(t.State), t.TraceID, t.RequestedAt, t.ClientID, t.ServiceClass, t.SLADeadlineIn.Milliseconds(), t.SLATargetMs)
 	if err != nil {
 		return false, fmt.Errorf("insert transfer: %w", err)
 	}
@@ -250,14 +254,25 @@ func (x *Tx) LockTransfer(ctx context.Context, id string) (Transfer, error) {
 // compare-and-set, and journals ev (whose stream_version must be version+1)
 // in the same transaction. It returns the new version.
 func (x *Tx) Transition(ctx context.Context, id string, from transfer.State, version int64, to transfer.State, ev contract.Envelope) (int64, error) {
+	return x.transition(ctx, id, from, version, to, ev, nil)
+}
+
+// Finish is Transition to a terminal state that also records completedAt
+// (O1.4).
+func (x *Tx) Finish(ctx context.Context, id string, from transfer.State, version int64, to transfer.State, ev contract.Envelope, completedAt time.Time) (int64, error) {
+	return x.transition(ctx, id, from, version, to, ev, &completedAt)
+}
+
+func (x *Tx) transition(ctx context.Context, id string, from transfer.State, version int64, to transfer.State, ev contract.Envelope, completedAt *time.Time) (int64, error) {
 	if err := transfer.Apply(from, to); err != nil {
 		return 0, err
 	}
 	if ev.StreamVersion != version+1 || ev.StreamID != id {
 		return 0, ErrStreamVersion
 	}
-	tag, err := x.tx.Exec(ctx, `UPDATE transfers SET state = $4, version = version + 1, updated_at = now()
-		WHERE transfer_id = $1 AND state = $2 AND version = $3`, id, string(from), version, string(to))
+	tag, err := x.tx.Exec(ctx, `UPDATE transfers SET state = $4, version = version + 1, updated_at = now(),
+		completed_at = coalesce($5, completed_at)
+		WHERE transfer_id = $1 AND state = $2 AND version = $3`, id, string(from), version, string(to), completedAt)
 	if err != nil {
 		return 0, fmt.Errorf("transition: %w", err)
 	}
