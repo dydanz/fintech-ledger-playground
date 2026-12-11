@@ -136,7 +136,7 @@ func TestReplayCountsChanges(t *testing.T) {
 	if txt := rep.Text(); !strings.Contains(txt, "first route changes: 2 (100.00 %)") || !strings.Contains(txt, "bmw-a/BIFAST → bmw-d/BIFAST") {
 		t.Fatalf("text report:\n%s", txt)
 	}
-	if rep.Day != day.Format(time.DateOnly) || rep.LiveVersion == "" || rep.CandidateVersion == "" || rep.LiveVersion == rep.CandidateVersion {
+	if rep.Day != day.Format(time.DateOnly) || rep.Engine != "v2" || rep.LiveVersion == "" || rep.CandidateVersion == "" || rep.LiveVersion == rep.CandidateVersion {
 		t.Fatalf("report header: %+v", rep)
 	}
 

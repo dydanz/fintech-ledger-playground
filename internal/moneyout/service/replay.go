@@ -27,6 +27,7 @@ type ReplayInput struct {
 // first routes.
 type ReplayReport struct {
 	Day              string         `json:"day"`
+	Engine           string         `json:"engine"` // v1 or v2
 	LiveVersion      string         `json:"live_version"`
 	CandidateVersion string         `json:"candidate_version"`
 	Transfers        int            `json:"transfers"`
@@ -76,7 +77,11 @@ func Replay(ctx context.Context, store *repository.Store, in ReplayInput) (Repla
 	if err != nil {
 		return ReplayReport{}, err
 	}
-	rep := ReplayReport{Day: from.Format(time.DateOnly), LiveVersion: live.Version(), CandidateVersion: cand.Version(),
+	engine := "v1"
+	if in.Mode == routing.ModeV2 {
+		engine = "v2"
+	}
+	rep := ReplayReport{Day: from.Format(time.DateOnly), Engine: engine, LiveVersion: live.Version(), CandidateVersion: cand.Version(),
 		Changes: map[string]int{}, LiveFirst: map[string]int{}, CandidateFirst: map[string]int{}}
 	for _, t := range transfers {
 		var stored routing.Result
@@ -133,7 +138,7 @@ func firstName(r routing.Result) string {
 // by route, most first, then each first route's count under both configs.
 func (r ReplayReport) Text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "replay %s (WIB): %d routed transfers\n", r.Day, r.Transfers)
+	fmt.Fprintf(&b, "replay %s (WIB), engine %s: %d routed transfers\n", r.Day, r.Engine, r.Transfers)
 	fmt.Fprintf(&b, "live config %s, candidate config %s\n", r.LiveVersion, r.CandidateVersion)
 	share := 0.0
 	if r.Transfers > 0 {
