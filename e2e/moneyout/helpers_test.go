@@ -49,6 +49,9 @@ var (
 	// The dev tokens from .env.example (compose defaults).
 	opsTok, payTok, onbTok = "dev-ops-token", "dev-payments-token", "dev-onboarding-token"
 	suiteStart             = time.Now().Add(-time.Minute)
+	// routingMode is the stack's MOM_ROUTING_MODE (orchestrator O2.3): the
+	// suite runs in v1, shadow and active.
+	routingMode = env("E2E_ROUTING_MODE", "v1")
 )
 
 func TestMain(m *testing.M) {

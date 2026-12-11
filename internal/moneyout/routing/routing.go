@@ -233,6 +233,7 @@ type ranked struct {
 	index   int // position after the filters: the configured order
 	total   float64
 	tie     uint64
+	rail    int // the candidate rail's place in rail_order: the engine v2's first tie-break (Q5)
 	explain CandidateScore
 }
 
@@ -249,7 +250,7 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 		}
 	}
 	for i, cand := range cands {
-		r := ranked{cand: cand, index: i, tie: tieBreak(req.TransferID, cand)}
+		r := ranked{cand: cand, index: i, tie: tieBreak(req.TransferID, cand), rail: slices.Index(c.cfg.RailOrder, cand.Rail)}
 		r.explain = CandidateScore{BankMiddleware: cand.BankMiddleware, Rail: cand.Rail,
 			Components: map[string]float64{}, Weights: maps.Clone(weights)}
 		for _, w := range c.scorers {
@@ -274,6 +275,13 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 	slices.SortStableFunc(out, func(a, b ranked) int {
 		if a.total != b.total {
 			return cmp.Compare(b.total, a.total)
+		}
+		// Q5 in the engine v2: equal scores keep rail_order (BIFAST before
+		// RTOL), and only then the hash spreads equal routes on one rail
+		// across bank middlewares. The cost scorer (O3) will usually tell
+		// rails apart before this.
+		if c.v2 && a.rail != b.rail {
+			return cmp.Compare(a.rail, b.rail)
 		}
 		if c.v2 && a.tie != b.tie {
 			return cmp.Compare(a.tie, b.tie)
