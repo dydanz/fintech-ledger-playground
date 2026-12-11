@@ -67,7 +67,8 @@ func (r *Router) route(ctx context.Context, id string) error {
 		}
 		amount, curr = t.Amount, t.Currency
 		now := r.now()
-		res = r.routes.Chain().Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now})
+		res = r.routes.Chain().Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
+			ServiceClass: t.ServiceClass})
 		stored, err := json.Marshal(res)
 		if err != nil {
 			return err

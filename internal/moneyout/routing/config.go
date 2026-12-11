@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"sync"
@@ -29,9 +30,50 @@ type Config struct {
 	BankMiddlewares []BankMiddleware  `yaml:"bank_middlewares"`
 	Limits          map[string]Limit  `yaml:"limits"`
 	Windows         map[string]Window `yaml:"windows"`
-	Rules           []string          `yaml:"rules"`
+	Rules           []string          `yaml:"rules"` // version 1: filters, and intrabank_preference
 	// ServiceClasses (orchestrator O1.1): optional; see classes.go.
 	ServiceClasses map[string]ServiceClass `yaml:"service_classes"`
+	// Version 2 (orchestrator T§10.3, O2.2): filters and scorers replace
+	// rules, and health sets the route state's thresholds.
+	Filters []string      `yaml:"filters"`
+	Scorers []string      `yaml:"scorers"`
+	Health  *HealthConfig `yaml:"health"`
+}
+
+// HealthConfig is routing.yaml's health section (T§5.3, §5.4, §10.3). Every
+// field is optional; health.DefaultThresholds and DefaultPriorWeight fill
+// the rest.
+type HealthConfig struct {
+	Window        time.Duration `yaml:"window"`
+	MinCalls      int64         `yaml:"min_calls"`
+	PriorWeight   float64       `yaml:"prior_weight"` // the declared SLA is worth this many calls (T§5.4)
+	Degraded      Degraded      `yaml:"degraded"`
+	RecoverMargin *float64      `yaml:"recover_margin"`
+}
+
+type Degraded struct {
+	SuccessBelow float64       `yaml:"success_below"`
+	UnknownAbove *float64      `yaml:"unknown_above"`
+	LatencyAbove time.Duration `yaml:"latency_above"`
+}
+
+// DeclaredSLA is what a bank's contract promises (T§5.2): the prior of the
+// risk and speed scorers until measurements build up.
+type DeclaredSLA struct {
+	Availability float64       `yaml:"availability"` // percent, (0, 100]
+	P95Final     time.Duration `yaml:"p95_final"`
+}
+
+// Maintenance is a window in WIB when the bank is known to be down (T§5.2).
+// Weekday (MON … SUN) is the day the window opens; empty is every day. A
+// close before the open runs past midnight into the next day.
+type Maintenance struct {
+	Weekday     string `yaml:"weekday"`
+	Open        string `yaml:"open"`
+	Close       string `yaml:"close"`
+	open, close int
+	day         time.Weekday
+	everyDay    bool
 }
 
 type BankMiddleware struct {
@@ -45,6 +87,10 @@ type BankMiddleware struct {
 	// InquiryLookbackDays is how far back the bank answers a status inquiry
 	// (P§3.7): reconciliation doesn't ask about older attempts.
 	InquiryLookbackDays *int `yaml:"inquiry_lookback_days"` // default 31
+	// DeclaredSLA and Maintenance (orchestrator T§5.2, O2.2): optional in
+	// either version.
+	DeclaredSLA *DeclaredSLA  `yaml:"declared_sla"`
+	Maintenance []Maintenance `yaml:"maintenance"`
 }
 
 const (
@@ -108,6 +154,30 @@ type BreakerView interface {
 // Deps are what a filter or scorer may need beyond the configuration.
 type Deps struct {
 	Breakers BreakerView // nil: no breaker is open
+	Health   HealthView  // nil: no measurements, no drained route
+}
+
+// HealthView is each route's measured health, from the instance's health
+// snapshot (orchestrator T§5.1): routing never queries for it.
+type HealthView interface {
+	// RouteHealth is the route's state and its window's stats; target is the
+	// class's target_p95, for the count of successes slower than it.
+	RouteHealth(bankMiddleware, rail string, target time.Duration) RouteHealth
+	// SnapshotAt is when the view was loaded; zero before the first load.
+	SnapshotAt() time.Time
+}
+
+// RouteHealth is what the health snapshot knows of a route over its window.
+type RouteHealth struct {
+	State   string // healthy, degraded or down
+	Drained bool   // an operator drained it (route drain)
+	Calls   int64  // attempts dispatched
+	// Bad are the attempts that didn't reach a final status within the
+	// target: failures the route is blamed for, UNKNOWNs, and successes
+	// slower than the target (T§5.4). Beneficiary refusals aren't counted.
+	Bad      int64
+	Finals   int64         // attempts with a final status, for FinalP95
+	FinalP95 time.Duration // dispatch to final status, p95
 }
 
 // DepFactory builds a filter that needs Deps.
@@ -175,9 +245,12 @@ func ParseWith(b []byte, deps Deps) (*Chain, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(b)
-	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12]}
+	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
+	if cfg.Version == 2 {
+		return c, c.buildV2(deps)
+	}
 	for _, name := range cfg.Rules {
 		if f, ok := registry[name]; ok {
 			r, err := f(&cfg, deps)
@@ -201,11 +274,33 @@ func ParseWith(b []byte, deps Deps) (*Chain, error) {
 	return c, nil
 }
 
+// buildV2 is a version 2 chain (T§8.1): a class's rails, then the filters
+// in order; the scorers, weighted per class; decisions v2.
+func (c *Chain) buildV2(deps Deps) error {
+	c.v2 = true
+	c.steps = append(c.steps, step{filter: classRails{c.cfg}, rule: RuleServiceClass})
+	for _, name := range c.cfg.Filters {
+		f, err := registry[name](c.cfg, deps)
+		if err != nil {
+			return fmt.Errorf("routing: filter %s: %w", name, err)
+		}
+		c.steps = append(c.steps, step{filter: f, rule: name})
+	}
+	for _, name := range c.cfg.Scorers {
+		s, err := scorers[name](c.cfg, deps)
+		if err != nil {
+			return fmt.Errorf("routing: scorer %s: %w", name, err)
+		}
+		c.scorers = append(c.scorers, weighted{scorer: s})
+	}
+	return nil
+}
+
 func (c *Config) validate() error {
 	var errs []error
 	bad := func(f string, a ...any) { errs = append(errs, fmt.Errorf("routing: "+f, a...)) }
-	if c.Version != 1 {
-		bad("version must be 1, got %d", c.Version)
+	if c.Version != 1 && c.Version != 2 {
+		bad("version must be 1 or 2, got %d", c.Version)
 	}
 	if !currency.MatchString(c.Currency) {
 		bad("currency must be an ISO 4217 code")
@@ -242,6 +337,14 @@ func (c *Config) validate() error {
 				bad("%s: rail %q isn't in rail_order", b.Name, r)
 			}
 		}
+		if d := b.DeclaredSLA; d != nil && (d.Availability <= 0 || d.Availability > 100 || d.P95Final < 0) {
+			bad("%s: declared_sla needs availability in (0, 100] and a p95_final not negative", b.Name)
+		}
+		for i := range b.Maintenance {
+			if err := b.Maintenance[i].parse(); err != nil {
+				bad("%s: maintenance %d: %v", b.Name, i+1, err)
+			}
+		}
 	}
 	for rail, l := range c.Limits {
 		switch {
@@ -270,19 +373,159 @@ func (c *Config) validate() error {
 		}
 		c.Windows[rail] = w
 	}
-	ruleSeen := map[string]bool{}
-	for _, r := range c.Rules {
-		if ruleSeen[r] {
-			bad("rule %q listed twice", r)
+	once := func(list []string, what string) {
+		seen := map[string]bool{}
+		for _, r := range list {
+			if seen[r] {
+				bad("%s %q listed twice", what, r)
+			}
+			seen[r] = true
 		}
-		ruleSeen[r] = true
 	}
-	if len(c.Rules) == 0 {
-		bad("no rules")
+	if c.Version == 2 {
+		c.validateV2(bad)
+	} else {
+		once(c.Rules, "rule")
+		if len(c.Rules) == 0 {
+			bad("no rules")
+		}
+		if len(c.Filters) > 0 || len(c.Scorers) > 0 || c.Health != nil {
+			bad("filters, scorers and health need version 2")
+		}
 	}
+	once(c.Filters, "filter")
+	once(c.Scorers, "scorer")
 	c.validateClasses(bad)
 	return errors.Join(errs...)
 }
+
+var weekdays = map[string]time.Weekday{"SUN": time.Sunday, "MON": time.Monday, "TUE": time.Tuesday, "WED": time.Wednesday,
+	"THU": time.Thursday, "FRI": time.Friday, "SAT": time.Saturday}
+
+func (m *Maintenance) parse() error {
+	d, ok := weekdays[m.Weekday]
+	switch {
+	case m.Weekday != "" && !ok:
+		return fmt.Errorf("weekday must be one of MON TUE WED THU FRI SAT SUN, got %q", m.Weekday)
+	case !hhmm.MatchString(m.Open) || !hhmm.MatchString(m.Close):
+		return errors.New("open and close must be HH:MM")
+	}
+	o, _ := time.Parse("15:04", m.Open)
+	cl, _ := time.Parse("15:04", m.Close)
+	m.open, m.close, m.day, m.everyDay = o.Hour()*60+o.Minute(), cl.Hour()*60+cl.Minute(), d, m.Weekday == ""
+	if m.open == m.close {
+		return errors.New("open and close are the same minute")
+	}
+	return nil
+}
+
+// covers says whether the window holds t (in WIB). An overnight window
+// (close before open) that opens on its weekday also holds the next
+// morning until close.
+func (m Maintenance) covers(t time.Time) bool {
+	t = t.In(wib)
+	minute := t.Hour()*60 + t.Minute()
+	if m.open < m.close {
+		return (m.everyDay || t.Weekday() == m.day) && minute >= m.open && minute < m.close
+	}
+	if minute >= m.open { // the evening it opens
+		return m.everyDay || t.Weekday() == m.day
+	}
+	if minute < m.close { // the morning after
+		return m.everyDay || t.Weekday() == (m.day+1)%7
+	}
+	return false
+}
+
+// InMaintenance says whether name's bank is in a declared maintenance
+// window at t.
+func (c *Config) InMaintenance(name string, t time.Time) bool {
+	for _, m := range c.bmw(name).Maintenance {
+		if m.covers(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// validateV2 checks what version 2 adds (T§10.3): filters and scorers that
+// exist, every class's weights over the listed scorers summing to 1, known
+// rails, and the health thresholds.
+func (c *Config) validateV2(bad func(string, ...any)) {
+	if len(c.Rules) > 0 {
+		bad("version 2 lists filters and scorers, not rules")
+	}
+	if len(c.Filters) == 0 {
+		bad("no filters")
+	}
+	if len(c.Scorers) == 0 {
+		bad("no scorers")
+	}
+	registryMu.RLock()
+	for _, f := range c.Filters {
+		if registry[f] == nil {
+			bad("unknown filter %q", f)
+		}
+	}
+	for _, s := range c.Scorers {
+		if scorers[s] == nil {
+			bad("unknown scorer %q", s)
+		}
+	}
+	registryMu.RUnlock()
+	if len(c.ServiceClasses) == 0 {
+		bad("version 2 needs service_classes: their weights order the routes")
+	}
+	for name, sc := range c.ServiceClasses {
+		sum := 0.0
+		for k, w := range sc.Weights {
+			if !slices.Contains(c.Scorers, k) {
+				bad("service_classes %s: weight for %q, which isn't in scorers", name, k)
+			}
+			if w < 0 || math.IsNaN(w) {
+				bad("service_classes %s: weight %s is negative", name, k)
+			}
+			sum += w
+		}
+		if math.Abs(sum-1) > 0.001 {
+			bad("service_classes %s: weights sum to %.4f, not 1", name, sum)
+		}
+		for _, r := range sc.Rails {
+			if !seenRail(c.RailOrder, r) {
+				bad("service_classes %s: rail %q isn't in rail_order", name, r)
+			}
+		}
+		if sc.MaxRisk < 0 || sc.MaxRisk > 1 {
+			bad("service_classes %s: max_risk must be in [0, 1]", name)
+		}
+		prev := time.Duration(0)
+		for _, d := range sc.Inquiry {
+			if d <= prev {
+				bad("service_classes %s: inquiry delays must be positive and increasing", name)
+				break
+			}
+			prev = d
+		}
+	}
+	if h := c.Health; h != nil {
+		switch {
+		case h.Window != 0 && h.Window < time.Minute:
+			bad("health: window must be at least 1m")
+		case h.MinCalls < 0 || h.PriorWeight < 0:
+			bad("health: min_calls and prior_weight can't be negative")
+		case h.Degraded.SuccessBelow < 0 || h.Degraded.SuccessBelow >= 1:
+			bad("health: degraded.success_below must be in [0, 1)")
+		case h.Degraded.UnknownAbove != nil && (*h.Degraded.UnknownAbove < 0 || *h.Degraded.UnknownAbove >= 1):
+			bad("health: degraded.unknown_above must be in [0, 1)")
+		case h.Degraded.LatencyAbove < 0:
+			bad("health: degraded.latency_above can't be negative")
+		case h.RecoverMargin != nil && (*h.RecoverMargin < 0 || *h.RecoverMargin >= 0.5):
+			bad("health: recover_margin must be in [0, 0.5)")
+		}
+	}
+}
+
+func seenRail(order []string, r string) bool { return slices.Contains(order, r) }
 
 func (c *Config) bmw(name string) BankMiddleware {
 	for _, b := range c.BankMiddlewares {

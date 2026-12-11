@@ -1,0 +1,77 @@
+# routing.yaml version 2 (orchestrator T§10.3, plan O2.2): the engine v2's
+# configuration. Not read by any service yet: MOM_ROUTING_FILE still points
+# at routing.yaml (version 1), which decides every route. Shadow mode
+# (O2.3) runs this file beside it, and its decisions are compared before
+# it ever acts (Q11). Validated by internal/moneyout/routing's tests.
+#
+# Values marked (A) are assumptions, the TRD's starting numbers: no stub
+# bank contract states an SLA or a maintenance window.
+version: 2
+currency: IDR
+rail_order: [INTRABANK, BIFAST, RTOL, SKNBI, RTGS]
+
+bank_middlewares:
+  - name: bank-middleware-a
+    rails: [BIFAST, RTOL]
+    declared_sla: {availability: 99.5, p95_final: 10s}              # (A)
+    maintenance: [{weekday: SUN, open: "23:00", close: "01:00"}]    # (A): Sunday night, past midnight
+  - name: bank-middleware-b
+    rails: [INTRABANK]
+    home_bank: "014"
+    declared_sla: {availability: 99.5, p95_final: 5s}               # (A)
+  - name: bank-middleware-c
+    rails: [BIFAST]
+    declared_sla: {availability: 99.0, p95_final: 45s}              # (A): async, ACK-1, ACK-2, execute
+  - name: bank-middleware-d
+    rails: [BIFAST, SKNBI, RTGS]
+    declared_sla: {availability: 99.5, p95_final: 15s}              # (A)
+
+limits:
+  BIFAST: {max: 250000000}
+  RTOL:   {max: 50000000}
+  SKNBI:  {max: 1000000000}
+  RTGS:   {min: 100000000}
+
+windows:
+  RTGS:  {open: "06:30", close: "15:00", weekdays_only: true}
+  SKNBI: {open: "08:00", close: "15:00", weekdays_only: true}
+
+# Weights are over the scorers below and sum to 1. The cost scorer arrives
+# in O3: until then its share (T§8.3's suggested start) goes to preference
+# for instant and high_value, and to risk for standard.
+service_classes:
+  instant:
+    match: {max: 250000000}
+    rails: [INTRABANK, BIFAST, RTOL]
+    target_p95: 60s
+    deadline: 15m
+    max_risk: 0.05
+    inquiry: [2s, 3s, 5s, 10s, 30s, 1m]
+    weights: {risk: 0.5, speed: 0.3, preference: 0.2}
+  standard:                                                         # only when the caller asks for it
+    rails: [SKNBI, BIFAST]
+    target_p95: 4h
+    deadline: 8h                                                    # (A): T§10.3's "15:00" arrives with the time budget (O5.2)
+    max_risk: 0.10
+    deferrable: true
+    weights: {risk: 0.85, speed: 0.05, preference: 0.1}
+  high_value:
+    match: {min: 250000001}
+    rails: [RTGS, SKNBI]
+    target_p95: 30m
+    deadline: 30m                                                   # (A): T§10.3's window_close arrives with O5.2
+    max_risk: 0.02
+    deferrable: true
+    weights: {risk: 0.6, speed: 0.2, preference: 0.2}
+
+health:
+  window: 5m
+  min_calls: 20
+  prior_weight: 50
+  degraded: {success_below: 0.97, unknown_above: 0.01, latency_above: 8s}
+  recover_margin: 0.01
+
+# health_gate and sla_feasible (O5.1, O5.2), client_policy (O4.2) and
+# route_quota (O5.6) are added by their phases.
+filters: [bmw_enabled, rail_capability, amount_rail_limits, rail_window, maintenance_window, route_drained, breaker_open]
+scorers: [risk, speed, preference]
