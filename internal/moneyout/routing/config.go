@@ -97,41 +97,60 @@ type Window struct {
 	open, close  int    // minutes since midnight
 }
 
-// Factory builds a rule from the configuration.
-type Factory func(*Config) (Rule, error)
+// Factory builds a filter from the configuration.
+type Factory func(*Config) (Filter, error)
 
 // BreakerView says whether a candidate's circuit breaker is open (M4.3).
 type BreakerView interface {
 	Open(bankMiddleware, rail string) bool
 }
 
-// Deps are what a rule may need beyond the configuration.
+// Deps are what a filter or scorer may need beyond the configuration.
 type Deps struct {
 	Breakers BreakerView // nil: no breaker is open
 }
 
-// DepFactory builds a rule that needs Deps.
-type DepFactory func(*Config, Deps) (Rule, error)
+// DepFactory builds a filter that needs Deps.
+type DepFactory func(*Config, Deps) (Filter, error)
+
+// ScorerFactory builds a scorer.
+type ScorerFactory func(*Config, Deps) (Scorer, error)
 
 var (
 	registryMu sync.RWMutex
 	registry   = map[string]DepFactory{}
+	scorers    = map[string]ScorerFactory{}
+	// v1Scorers are the scorers a version 1 rules list names by their v1
+	// rule name, with weight 1 (T§8.2: intrabank_preference orders, so it
+	// became the home_bank scorer).
+	v1Scorers = map[string]string{"intrabank_preference": "home_bank"}
 )
 
-// Register adds a rule class under name, for routing.yaml's rules list
+// Register adds a filter class under name, for routing.yaml's rules list
 // (P§3.1: new rules without changing the chain). It panics on a duplicate.
 func Register(name string, f Factory) {
-	RegisterDep(name, func(c *Config, _ Deps) (Rule, error) { return f(c) })
+	RegisterDep(name, func(c *Config, _ Deps) (Filter, error) { return f(c) })
 }
 
-// RegisterDep is Register for a rule that needs Deps.
+// RegisterDep is Register for a filter that needs Deps.
 func RegisterDep(name string, f DepFactory) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
-	if _, dup := registry[name]; dup {
+	if _, dup := registry[name]; dup || scorers[name] != nil || v1Scorers[name] != "" {
 		panic("routing: rule registered twice: " + name)
 	}
 	registry[name] = f
+}
+
+// RegisterScorer adds a scorer class under name (T§8.1: registered the
+// same way as filters). It panics on a duplicate.
+func RegisterScorer(name string, f ScorerFactory) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if _, dup := scorers[name]; dup || registry[name] != nil {
+		panic("routing: scorer registered twice: " + name)
+	}
+	scorers[name] = f
 }
 
 var (
@@ -160,15 +179,24 @@ func ParseWith(b []byte, deps Deps) (*Chain, error) {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	for _, name := range cfg.Rules {
-		f, ok := registry[name]
+		if f, ok := registry[name]; ok {
+			r, err := f(&cfg, deps)
+			if err != nil {
+				return nil, fmt.Errorf("routing: rule %s: %w", name, err)
+			}
+			c.steps = append(c.steps, step{filter: r, rule: name})
+			continue
+		}
+		sname, ok := v1Scorers[name]
 		if !ok {
 			return nil, fmt.Errorf("routing: unknown rule %q", name)
 		}
-		r, err := f(&cfg, deps)
+		s, err := scorers[sname](&cfg, deps)
 		if err != nil {
 			return nil, fmt.Errorf("routing: rule %s: %w", name, err)
 		}
-		c.rules = append(c.rules, r)
+		c.steps = append(c.steps, step{scorer: s, rule: name})
+		c.scorers = append(c.scorers, weighted{scorer: s, weight: 1})
 	}
 	return c, nil
 }

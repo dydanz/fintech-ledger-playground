@@ -1,15 +1,22 @@
 // Package routing turns a transfer into an ordered list of candidates
-// (bank_middleware, rail) (P§3.1, spec/money-out TRD §6.4). The starting
-// candidates are every configured rail, in the configured order (Q5),
-// crossed with every bank middleware, in its order; each rule of the chain
-// then drops or reorders them and says why. Rules are classes registered by
-// name and chosen in config/money-out/routing.yaml, which also holds every
-// bank-specific value: MOM's code has none (P§8).
+// (bank_middleware, rail) (P§3.1, spec/money-out TRD §6.4; orchestrator
+// TRD §8). The starting candidates are every configured rail, in the
+// configured order (Q5), crossed with every bank middleware, in its order.
+// Filters then drop candidates and say why; scorers give each survivor
+// components in [0, 1]; the chain orders the survivors by the weighted sum
+// of their components, then by a tie-break. Filters and scorers are classes
+// registered by name and chosen in config/money-out/routing.yaml, which also
+// holds every bank-specific value: MOM's code has none (P§8).
 package routing
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"hash/fnv"
+	"maps"
+	"math"
+	"slices"
 	"time"
 )
 
@@ -38,19 +45,64 @@ type Decision struct {
 	Reason         string `json:"reason"`
 }
 
-// Rule is one step of the chain. It returns the candidates it keeps, in
-// order, and a Decision for each one it dropped or moved.
-type Rule interface {
+// Filter is one filtering step of the chain (orchestrator T§8.2). It
+// returns the candidates it keeps, in order, and a Decision for each one it
+// dropped. A filter never reorders: ordering is the scorers' job.
+type Filter interface {
 	Name() string
 	Apply(ctx context.Context, req Request, in []Candidate) ([]Candidate, []Decision)
 }
 
-// Result is a routing decision, stored with the transfer (P§3.1).
+// Rule is the name Filter had before the orchestrator's engine v2.
+//
+// Deprecated: use Filter. Kept for one release (plan O2.1).
+type Rule = Filter
+
+// Component is one scorer's contribution to a candidate's score, in [0, 1].
+// Scores order routes; they never touch money, so float64 is fine (T§8.1).
+type Component float64
+
+// Scorer gives a candidate one component of its score (T§8.3), and a short
+// snake_case reason when the component says something worth recording
+// (e.g. "home_bank_preferred"), else "".
+type Scorer interface {
+	Name() string
+	Score(ctx context.Context, req Request, cand Candidate) (Component, string)
+}
+
+// ReasonScoreOutOfRange replaces a scorer's reason when its component isn't
+// a number in [0, 1]: the component counts as 0.
+const ReasonScoreOutOfRange = "score_out_of_range"
+
+// CandidateScore explains a kept candidate's place in a decision v2
+// (T§8.3): its total, each scorer's component and reason, and the weights.
+// Health, Risk, ExpectedCost and Policies are filled by the scorers and
+// filters that know them (O2.2, O3.1, O4.2) and absent until then.
+type CandidateScore struct {
+	BankMiddleware string             `json:"bank_middleware"`
+	Rail           string             `json:"rail"`
+	Score          float64            `json:"score"`
+	Components     map[string]float64 `json:"components"`
+	Reasons        map[string]string  `json:"reasons,omitempty"`
+	Weights        map[string]float64 `json:"weights"`
+	Health         string             `json:"health,omitempty"`
+	Risk           *float64           `json:"risk,omitempty"`
+	ExpectedCost   *int64             `json:"expected_cost,omitempty"` // minor units
+	Policies       []string           `json:"policies,omitempty"`
+}
+
+// Result is a routing decision, stored with the transfer (P§3.1). A
+// decision v2 (Version 2) also has Scores, one per candidate in Candidates'
+// order. A version 1 config makes a v1 decision, byte for byte as before
+// the engine v2, so stored decisions and their readers don't change.
 type Result struct {
-	ConfigVersion string      `json:"config_version"`
-	Candidates    []Candidate `json:"candidates"`
-	Decisions     []Decision  `json:"decisions"`
-	RoutedAt      time.Time   `json:"routed_at"`
+	Version       int              `json:"version,omitempty"`
+	ConfigVersion string           `json:"config_version"`
+	Candidates    []Candidate      `json:"candidates"`
+	Decisions     []Decision       `json:"decisions"`
+	Scores        []CandidateScore `json:"scores,omitempty"`
+	SnapshotAt    *time.Time       `json:"snapshot_at,omitempty"` // the health snapshot scored against (O2.2)
+	RoutedAt      time.Time        `json:"routed_at"`
 }
 
 // RuleWindow is the rule whose drops make an empty result a cut-off.
@@ -68,12 +120,35 @@ func (r Result) NoCandidateReason() string {
 	return "RAIL_UNAVAILABLE"
 }
 
-// Chain is a validated configuration and its rules. It is immutable: a
-// reload builds a new one.
+// Chain is a validated configuration, its filters and its scorers. It is
+// immutable: a reload builds a new one.
 type Chain struct {
 	cfg     *Config
 	version string
-	rules   []Rule
+	steps   []step
+	scorers []weighted
+	// v2 makes a decision v2: scores are stored, and equal scores are
+	// ordered by a hash of the transfer and the route. Under a version 1
+	// config, equal scores keep the configured order, which with the
+	// home_bank scorer alone reproduces routing v1 (Review Focus 5).
+	v2 bool
+}
+
+// step is one entry of a version 1 rules list: a filter, or a scorer named
+// by its v1 rule name. A v1 scorer step does at its point of the list what
+// the v1 rule did: it records its reasons as decisions of rule and orders
+// the candidates by its component (a stable sort), so the filters after it
+// log their decisions in the same order as before. Its weight then counts
+// in the ordering at the end, which leaves that order as it is.
+type step struct {
+	filter Filter
+	scorer Scorer
+	rule   string
+}
+
+type weighted struct {
+	scorer Scorer
+	weight float64
 }
 
 func (c *Chain) Version() string { return c.version }
@@ -81,7 +156,8 @@ func (c *Chain) Version() string { return c.version }
 // Config is the configuration the chain was built from. Don't modify it.
 func (c *Chain) Config() *Config { return c.cfg }
 
-// Route runs the chain.
+// Route runs the chain: filters, then scorers, then the order by weighted
+// score and tie-break (T§8.1).
 func (c *Chain) Route(ctx context.Context, req Request) Result {
 	res := Result{ConfigVersion: c.version, RoutedAt: req.Now}
 	var cands []Candidate
@@ -90,20 +166,121 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 			cands = append(cands, Candidate{BankMiddleware: b.Name, Rail: rail})
 		}
 	}
-	for _, r := range c.rules {
-		var ds []Decision
-		cands, ds = r.Apply(ctx, req, cands)
-		res.Decisions = append(res.Decisions, ds...)
+	for _, s := range c.steps {
+		if s.filter != nil {
+			var ds []Decision
+			cands, ds = s.filter.Apply(ctx, req, cands)
+			res.Decisions = append(res.Decisions, ds...)
+			continue
+		}
+		comps := map[Candidate]Component{}
+		for _, cand := range cands {
+			comp, reason := score(ctx, s.scorer, req, cand)
+			comps[cand] = comp
+			if reason != "" {
+				res.Decisions = append(res.Decisions, Decision{BankMiddleware: cand.BankMiddleware, Rail: cand.Rail,
+					Rule: s.rule, Kept: true, Reason: reason})
+			}
+		}
+		slices.SortStableFunc(cands, func(a, b Candidate) int { return cmp.Compare(comps[b], comps[a]) })
 	}
-	for i, cand := range cands {
-		res.Decisions = append(res.Decisions, Decision{BankMiddleware: cand.BankMiddleware, Rail: cand.Rail, Rule: "chain",
+	scored := c.order(ctx, req, cands)
+	cands = cands[:0]
+	for i, sc := range scored {
+		cands = append(cands, sc.cand)
+		res.Decisions = append(res.Decisions, Decision{BankMiddleware: sc.cand.BankMiddleware, Rail: sc.cand.Rail, Rule: "chain",
 			Kept: true, Reason: fmt.Sprintf("candidate_%d", i+1)})
+		if c.v2 {
+			res.Scores = append(res.Scores, sc.explain)
+		}
+	}
+	if c.v2 {
+		res.Version = 2
 	}
 	res.Candidates = cands
 	if res.Candidates == nil {
 		res.Candidates = []Candidate{}
 	}
 	return res
+}
+
+type ranked struct {
+	cand    Candidate
+	index   int // position after the filters: the configured order
+	total   float64
+	tie     uint64
+	explain CandidateScore
+}
+
+// order scores every candidate and sorts them: the highest weighted score
+// first; equal scores by the tie-break.
+func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ranked {
+	out := make([]ranked, len(cands))
+	weights := map[string]float64{}
+	for _, w := range c.scorers {
+		weights[w.scorer.Name()] = w.weight
+	}
+	for i, cand := range cands {
+		r := ranked{cand: cand, index: i, tie: tieBreak(req.TransferID, cand)}
+		r.explain = CandidateScore{BankMiddleware: cand.BankMiddleware, Rail: cand.Rail,
+			Components: map[string]float64{}, Weights: maps.Clone(weights)}
+		for _, w := range c.scorers {
+			comp, reason := score(ctx, w.scorer, req, cand)
+			r.total += w.weight * float64(comp)
+			r.explain.Components[w.scorer.Name()] = float64(comp)
+			if reason != "" {
+				if r.explain.Reasons == nil {
+					r.explain.Reasons = map[string]string{}
+				}
+				r.explain.Reasons[w.scorer.Name()] = reason
+			}
+		}
+		r.explain.Score = r.total
+		out[i] = r
+	}
+	slices.SortStableFunc(out, func(a, b ranked) int {
+		if a.total != b.total {
+			return cmp.Compare(b.total, a.total)
+		}
+		if c.v2 && a.tie != b.tie {
+			return cmp.Compare(a.tie, b.tie)
+		}
+		return cmp.Compare(a.index, b.index)
+	})
+	return out
+}
+
+// score runs one scorer, refusing a component that isn't a number in
+// [0, 1]: it counts as 0, with ReasonScoreOutOfRange (a scorer bug must not
+// push a route to the front).
+func score(ctx context.Context, s Scorer, req Request, cand Candidate) (Component, string) {
+	comp, reason := s.Score(ctx, req, cand)
+	if math.IsNaN(float64(comp)) || comp < 0 || comp > 1 {
+		return 0, ReasonScoreOutOfRange
+	}
+	return comp, reason
+}
+
+// tieBreak orders equal routes (T§8.3): the same transfer always orders
+// the same way (replayable), while equal routes share traffic. FNV-1a of
+// transfer_id|bank_middleware|rail, then a 64-bit finalizer: FNV's high
+// bits barely change between ids that differ in their last characters,
+// and the comparison is decided by the high bits.
+func tieBreak(transferID string, c Candidate) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(transferID))
+	h.Write([]byte{'|'})
+	h.Write([]byte(c.BankMiddleware))
+	h.Write([]byte{'|'})
+	h.Write([]byte(c.Rail))
+	x := h.Sum64()
+	// splitmix64's finalizer.
+	x ^= x >> 30
+	x *= 0xbf58476d1ce4e5b9
+	x ^= x >> 27
+	x *= 0x94d049bb133111eb
+	x ^= x >> 31
+	return x
 }
 
 // filter keeps the candidates keep accepts; for each dropped one, keep's
