@@ -95,10 +95,11 @@ paths:
       operationId: getRoutesHealth
       summary: Every route's measured health (orchestrator O1.4)
       description: >-
-        From this instance's snapshot of route_stats, refreshed every MOM_HEALTH_INTERVAL: each configured route,
-        and any other with recent traffic, with its state (healthy, degraded or down; shown, not yet acted on by
-        routing), its circuit breaker, and its rates and latencies over MOM_HEALTH_WINDOW and the last 24 hours.
-        A rate or percentile with nothing to measure is null.
+        From this instance's snapshot of route_stats and route_health, refreshed every MOM_HEALTH_INTERVAL: each
+        configured route, and any other with recent traffic or a stored state, with its state (healthy, degraded or
+        down, shared by every instance; routing skips a drained route, and acts on degraded from orchestrator O5.1),
+        whether an operator drained it, its circuit breaker, and its rates and latencies over the health window and
+        the last 24 hours. A rate or percentile with nothing to measure is null.
       responses:
         "200":
           description: The routes
@@ -118,7 +119,11 @@ paths:
                         rail: {$ref: 'common.yaml#/components/schemas/Rail'}
                         state: {type: string, enum: [healthy, degraded, down]}
                         state_since: {type: string, format: date-time}
-                        state_reason: {type: string, enum: [low_success, high_unknown, high_latency, breaker_open, breaker_closed, recovered]}
+                        state_reason: {type: string, enum: [low_success, high_unknown, high_latency, breaker_open, breaker_closed, recovered, drained, undrained, maintenance, maintenance_ended]}
+                        drained: {type: boolean, description: "An operator took the route out of new routing (money-out-middleware route drain)"}
+                        drained_by: {type: string, description: "Who drained it; absent when not drained"}
+                        drain_reason: {type: string, description: "Why, as the operator wrote it; absent when not drained"}
+                        drained_at: {type: string, format: date-time, description: "Absent when not drained"}
                         breaker: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
                         window: {$ref: '#/components/schemas/RouteStats'}
                         day: {$ref: '#/components/schemas/RouteStats'}

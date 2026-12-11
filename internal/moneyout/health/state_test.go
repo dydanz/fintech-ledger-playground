@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fintech-ledger-playground/internal/moneyout/health"
+	"fintech-ledger-playground/internal/moneyout/routing"
 )
 
 func stats(success float64) health.Stats {
@@ -76,5 +77,51 @@ func TestStateRules(t *testing.T) {
 	slow.FirstAnswerP95, slow.FirstAnswers = 9*time.Second, 1000
 	if s, why := health.NextState(health.Healthy, long, slow, false, th, now); s != health.Degraded || why != "high_latency" {
 		t.Errorf("p95 9 s: %s %s", s, why)
+	}
+}
+
+// T§5.3: drained, in maintenance or breaker open is down, in that order of
+// reason; a route already down doesn't change again; coming back names what
+// ended, and the numbers then decide.
+func TestDownReasonsAndComingBack(t *testing.T) {
+	th, now := health.DefaultThresholds, time.Now()
+	good, bad := stats(0.999), stats(0.9)
+	for _, w := range []struct {
+		name       string
+		prev       health.State
+		prevReason string
+		in         health.Inputs
+		want       health.State
+		why        string
+	}{
+		{"drained wins", health.Healthy, "", health.Inputs{Stats: good, Drained: true, Maintenance: true, BreakerOpen: true}, health.Down, "drained"},
+		{"maintenance", health.Degraded, "low_success", health.Inputs{Stats: bad, Maintenance: true, BreakerOpen: true}, health.Down, "maintenance"},
+		{"breaker", health.Healthy, "", health.Inputs{Stats: good, BreakerOpen: true}, health.Down, "breaker_open"},
+		{"down stays down", health.Down, "breaker_open", health.Inputs{Stats: good, Drained: true}, health.Down, ""},
+		{"undrained", health.Down, "drained", health.Inputs{Stats: good}, health.Healthy, "undrained"},
+		{"maintenance ended", health.Down, "maintenance", health.Inputs{}, health.Healthy, "maintenance_ended"},
+		{"breaker closed", health.Down, "breaker_open", health.Inputs{Stats: good}, health.Healthy, "breaker_closed"},
+		{"undrained onto bad numbers", health.Down, "drained", health.Inputs{Stats: bad}, health.Degraded, "low_success"},
+	} {
+		got, why := health.Next(w.prev, w.prevReason, now.Add(-time.Hour), w.in, th, now)
+		if got != w.want || why != w.why {
+			t.Errorf("%s: %s %q, want %s %q", w.name, got, why, w.want, w.why)
+		}
+	}
+}
+
+// routing.yaml's health section goes over the defaults, field by field.
+func TestThresholdsFrom(t *testing.T) {
+	base := health.DefaultThresholds
+	if health.ThresholdsFrom(base, nil) != base {
+		t.Fatal("nil changed the thresholds")
+	}
+	zero, margin := 0.0, 0.02
+	got := health.ThresholdsFrom(base, &routing.HealthConfig{Window: 10 * time.Minute, MinCalls: 5,
+		Degraded: routing.Degraded{UnknownAbove: &zero, LatencyAbove: 3 * time.Second}, RecoverMargin: &margin})
+	want := health.Thresholds{Window: 10 * time.Minute, MinCalls: 5, SuccessBelow: base.SuccessBelow, UnknownAbove: 0,
+		LatencyAbove: 3 * time.Second, RecoverMargin: 0.02}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }

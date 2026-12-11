@@ -27,6 +27,10 @@ type Request struct {
 	Currency   string
 	BankCode   string // the beneficiary's bank
 	Now        time.Time
+	// ServiceClass is the class recorded at intake (O1.1). A version 2
+	// config weighs the scorers by it; empty or unknown: the class the
+	// config derives from the amount.
+	ServiceClass string
 }
 
 // Candidate is one way to send the transfer.
@@ -108,6 +112,10 @@ type Result struct {
 // RuleWindow is the rule whose drops make an empty result a cut-off.
 const RuleWindow = "rail_window"
 
+// RuleServiceClass drops, in a version 2 chain, the rails the transfer's
+// class doesn't use (service_classes.<class>.rails).
+const RuleServiceClass = "service_class"
+
 // NoCandidateReason is the canonical reason for a transfer with no
 // candidate: CUTOFF when a window dropped an otherwise eligible rail (it
 // could go later), else RAIL_UNAVAILABLE.
@@ -131,7 +139,8 @@ type Chain struct {
 	// ordered by a hash of the transfer and the route. Under a version 1
 	// config, equal scores keep the configured order, which with the
 	// home_bank scorer alone reproduces routing v1 (Review Focus 5).
-	v2 bool
+	v2     bool
+	health HealthView // nil: none; read for the decision's health, risk and snapshot time
 }
 
 // step is one entry of a version 1 rules list: a filter, or a scorer named
@@ -152,6 +161,16 @@ type weighted struct {
 }
 
 func (c *Chain) Version() string { return c.version }
+
+// Rules are the chain's steps by name, in order: routing v1's rules list,
+// or for the engine v2 its filters (service_class first).
+func (c *Chain) Rules() []string {
+	out := make([]string, 0, len(c.steps))
+	for _, s := range c.steps {
+		out = append(out, s.rule)
+	}
+	return out
+}
 
 // Config is the configuration the chain was built from. Don't modify it.
 func (c *Chain) Config() *Config { return c.cfg }
@@ -196,6 +215,11 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 	}
 	if c.v2 {
 		res.Version = 2
+		if c.health != nil {
+			if at := c.health.SnapshotAt(); !at.IsZero() {
+				res.SnapshotAt = &at
+			}
+		}
 	}
 	res.Candidates = cands
 	if res.Candidates == nil {
@@ -217,8 +241,12 @@ type ranked struct {
 func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ranked {
 	out := make([]ranked, len(cands))
 	weights := map[string]float64{}
+	_, class := c.cfg.ClassOf(req)
 	for _, w := range c.scorers {
 		weights[w.scorer.Name()] = w.weight
+		if c.v2 && class.Weights != nil {
+			weights[w.scorer.Name()] = class.Weights[w.scorer.Name()]
+		}
 	}
 	for i, cand := range cands {
 		r := ranked{cand: cand, index: i, tie: tieBreak(req.TransferID, cand)}
@@ -226,7 +254,7 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 			Components: map[string]float64{}, Weights: maps.Clone(weights)}
 		for _, w := range c.scorers {
 			comp, reason := score(ctx, w.scorer, req, cand)
-			r.total += w.weight * float64(comp)
+			r.total += weights[w.scorer.Name()] * float64(comp)
 			r.explain.Components[w.scorer.Name()] = float64(comp)
 			if reason != "" {
 				if r.explain.Reasons == nil {
@@ -236,6 +264,11 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 			}
 		}
 		r.explain.Score = r.total
+		if c.v2 && c.health != nil {
+			h := c.health.RouteHealth(cand.BankMiddleware, cand.Rail, class.TargetP95)
+			risk := c.cfg.Risk(cand.BankMiddleware, h)
+			r.explain.Health, r.explain.Risk = h.State, &risk
+		}
 		out[i] = r
 	}
 	slices.SortStableFunc(out, func(a, b ranked) int {

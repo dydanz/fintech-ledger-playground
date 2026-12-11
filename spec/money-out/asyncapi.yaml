@@ -35,10 +35,11 @@ channels:
     messages: {BankStatusReported: {$ref: '#/components/messages/BankStatusReported'}}
   journal:
     address: money-out.journal.v1
-    description: "money-out-middleware (outbox) → audit, reconciliation: every transition and record of each transfer (P§3.5), and each breaker's"
+    description: "money-out-middleware (outbox) → audit, reconciliation: every transition and record of each transfer (P§3.5), each breaker's, and each route's health (orchestrator O2.2)"
     messages:
       JournalEvent: {$ref: '#/components/messages/JournalEvent'}
       BreakerChanged: {$ref: '#/components/messages/BreakerChanged'}
+      RouteHealthChanged: {$ref: '#/components/messages/RouteHealthChanged'}
 operations:
   sendCommand: {action: send, channel: {$ref: '#/channels/commands'}, summary: payout-adapter}
   receiveCommand: {action: receive, channel: {$ref: '#/channels/commands'}, summary: money-out-middleware (intake, the idempotency gate)}
@@ -172,6 +173,29 @@ components:
                   consecutive: {type: integer}
                   calls: {type: integer}
                   failures: {type: integer}
+    RouteHealthChanged:
+      name: RouteHealthChanged
+      summary: A route's state changed, or an operator drained or undrained it (orchestrator T§5.3); stream_type route, stream_id <bank_middleware>/<rail>.
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                properties:
+                  bank_middleware: {type: string}
+                  rail: {type: string}
+                  from_state: {type: string, enum: [healthy, degraded, down]}
+                  to_state: {type: string, enum: [healthy, degraded, down]}
+                  reason: {type: string, enum: [low_success, high_unknown, high_latency, breaker_open, breaker_closed, recovered, drained, undrained, maintenance, maintenance_ended]}
+                  drained: {type: boolean}
+                  actor: {type: string, description: "Who drained or undrained it (route drain|undrain)"}
+                  drain_reason: {type: string, description: "On a drain: why, as the operator wrote it"}
+                  success_rate: {type: [number, "null"], description: "Over the health window, for a change the numbers made"}
+                  unknown_rate: {type: [number, "null"]}
+                  p95_ms: {type: integer, description: "First answer p95 over the window"}
   schemas:
     Headers:
       type: object

@@ -1,10 +1,20 @@
-# money-out-middleware's routing (P§3.1, spec/money-out TRD §6.4). MOM reads
-# this file at start and reloads it when it changes (MOM_ROUTING_RELOAD); a
-# version that doesn't validate is refused, and the live one stays. Every
-# bank-specific value lives here, never in MOM's code (P§8).
+# money-out-middleware's routing (P§3.1, spec/money-out TRD §6.4; orchestrator
+# T§10.3). MOM reads this file at start and reloads it when it changes
+# (MOM_ROUTING_RELOAD); a version that doesn't validate is refused, and the
+# live one stays. Every bank-specific value lives here, never in MOM's code
+# (P§8).
 #
-# (A) marks an assumption, as in the TRD.
-version: 1
+# Version 2 (orchestrator O2.2; one file, decided 2026-12-11). Until shadow
+# mode (O2.3) MOM runs routing v1 from it: the filters routing v1 had, in
+# the order below, with the home-bank sort (intrabank_preference) before
+# route_drained, and no scorer weights, so every decision is the one the
+# version 1 file made (the golden matrix, internal/moneyout/routing). The
+# engine v2 reads all of it: the class's rails, every filter, the weighted
+# scorers.
+#
+# (A) marks an assumption, as in the TRD: no stub bank contract states an SLA
+# or a maintenance window.
+version: 2
 
 # Limits are in this currency's minor units: IDR, exponent 0 (L§4.1 A2).
 currency: IDR
@@ -16,16 +26,23 @@ rail_order: [INTRABANK, BIFAST, RTOL, SKNBI, RTGS]
 # In preference order within a rail. rails = what each adapter implements.
 # inquiry_lookback_days (default 31, (A): no contract states a limit) bounds
 # reconciliation's status inquiries (P§3.7); same_node_retries defaults to 2.
+# declared_sla is the prior of the risk and speed scorers (T§5.2, §5.4);
+# maintenance is in WIB, a close before the open runs past midnight.
 bank_middlewares:
   - name: bank-middleware-a
     rails: [BIFAST, RTOL]          # (A): S:A shows only channel BIFAST
+    declared_sla: {availability: 99.5, p95_final: 10s}              # (A)
+    maintenance: [{weekday: SUN, open: "23:00", close: "01:00"}]    # (A): Sunday night, past midnight
   - name: bank-middleware-b
     rails: [INTRABANK]             # S:B's transfer has no beneficiary bank code: only to its own bank (BMW-B README; narrows T§11.4's draft)
     home_bank: "014"
+    declared_sla: {availability: 99.5, p95_final: 5s}               # (A)
   - name: bank-middleware-c
     rails: [BIFAST]                # (A): S:C has no rail field
+    declared_sla: {availability: 99.0, p95_final: 45s}              # (A): async, ACK-1, ACK-2, execute
   - name: bank-middleware-d
     rails: [BIFAST, SKNBI, RTGS]   # explicit in S:D
+    declared_sla: {availability: 99.5, p95_final: 15s}              # (A)
 
 # Per transaction, inclusive (P§3.1).
 limits:
@@ -39,22 +56,60 @@ windows:
   RTGS:  {open: "06:30", close: "15:00", weekdays_only: true}   # (A): BI-RTGS cut-off, T§6.4's example
   SKNBI: {open: "08:00", close: "15:00", weekdays_only: true}   # (A)
 
-# Service classes (orchestrator T§3.1, O1.1). A transfer gets the class its
+# Service classes (orchestrator T§3.1, §10.3). A transfer gets the class its
 # caller asked for (origin.service_class on do_transfer), or the one whose
 # amount band (match, inclusive, IDR) holds its amount; the bands must cover
-# every amount exactly once. deadline sets the transfer's sla_deadline
-# (from receipt); target_p95 is the class's SLI-2 target. In O1 nothing in
-# routing reads a class: it is recorded and measured. Values are (A), the
-# TRD's starting numbers (Q3), to be fixed from O1's baseline.
+# every amount exactly once (standard has none: only when asked for).
+# deadline sets the transfer's sla_deadline (from receipt); target_p95 is the
+# class's SLI-2 target (accepted 2026-12-10, Orchestrator Baseline §6).
+# The engine v2 reads the rest: rails (the class uses only these), weights
+# over the scorers (summing to 1), max_risk (health_gate, O5.1), inquiry
+# (O5.4), deferrable (O4.3). The cost scorer arrives in O3: until then its
+# share (T§8.3's suggested start) goes to preference for instant and
+# high_value, and to risk for standard.
 service_classes:
-  instant:    {match: {max: 250000000}, deadline: 15m, target_p95: 60s}
-  high_value: {match: {min: 250000001}, deadline: 30m, target_p95: 30m}   # (A): v2 replaces the deadline with the RTGS window close
+  instant:
+    match: {max: 250000000}
+    rails: [INTRABANK, BIFAST, RTOL]
+    target_p95: 60s
+    deadline: 15m
+    max_risk: 0.05
+    inquiry: [2s, 3s, 5s, 10s, 30s, 1m]
+    weights: {risk: 0.5, speed: 0.3, preference: 0.2}
+  standard:
+    rails: [SKNBI, BIFAST]
+    target_p95: 4h
+    deadline: 8h                                                    # (A): T§10.3's "15:00" arrives with the time budget (O5.2)
+    max_risk: 0.10
+    deferrable: true
+    weights: {risk: 0.85, speed: 0.05, preference: 0.1}
+  high_value:
+    match: {min: 250000001}
+    rails: [RTGS, SKNBI]
+    target_p95: 30m
+    deadline: 30m                                                   # (A): T§10.3's window_close arrives with O5.2
+    max_risk: 0.02
+    deferrable: true
+    weights: {risk: 0.6, speed: 0.2, preference: 0.2}
 
-# In order. Each is a registered rule class (internal/moneyout/routing).
-rules:
+# The route state's thresholds (T§5.3, §5.4). health.window overrides
+# MOM_HEALTH_WINDOW. These are the built-in defaults.
+health:
+  window: 5m
+  min_calls: 20
+  prior_weight: 50
+  degraded: {success_below: 0.97, unknown_above: 0.01, latency_above: 8s}
+  recover_margin: 0.01
+
+# In order. Each is a registered filter class (internal/moneyout/routing).
+# health_gate and sla_feasible (O5.1, O5.2), client_policy (O4.2) and
+# route_quota (O5.6) are added by their phases.
+filters:
   - bmw_enabled            # the kill switch: add `enabled: false` to a bank middleware
   - rail_capability
   - amount_rail_limits
   - rail_window
-  - intrabank_preference
+  - maintenance_window     # engine v2 only: a bank in its declared maintenance window is skipped
+  - route_drained          # an operator's `route drain` skips the route (O2.2); inquiries continue. Routing v1 runs it too
   - breaker_open           # an open circuit breaker skips the candidate (M4.3); the dispatcher checks again before each attempt
+scorers: [risk, speed, preference]   # routing v1 runs only preference, as its home-bank sort

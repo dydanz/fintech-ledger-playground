@@ -17,10 +17,12 @@ import (
 // SchemaVersion of every money-out event payload.
 const SchemaVersion = 1
 
-// Stream types: a transfer's history, and a breaker's.
+// Stream types: a transfer's history, a breaker's, and a route's health
+// (orchestrator O2.2).
 const (
 	StreamTransfer = "transfer"
 	StreamBreaker  = "breaker"
+	StreamRoute    = "route"
 )
 
 // Envelope is the JSON body of every money-out message. It follows the core's

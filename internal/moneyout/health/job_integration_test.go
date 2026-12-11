@@ -17,6 +17,7 @@ import (
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/moneyout/health"
 	"fintech-ledger-playground/internal/moneyout/repository"
+	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/testutil/pgtest"
 )
 
@@ -168,9 +169,7 @@ func TestSnapshotRefreshOnEveryInstance(t *testing.T) {
 	if err := health.NewJob(e.store).Run(e.ctx); err != nil {
 		t.Fatal(err)
 	}
-	routes := func() []health.Route {
-		return []health.Route{{BankMiddleware: "bmw-a", Rail: "BIFAST"}, {BankMiddleware: "bmw-c", Rail: "BIFAST"}}
-	}
+	routes := configOf(t, twoRoutes)
 	one := health.NewSnapshot(e.store, routes, noBreakers{}, health.DefaultThresholds)
 	two := health.NewSnapshot(e.store, routes, noBreakers{}, health.DefaultThresholds)
 	for _, s := range []*health.Snapshot{one, two} {
@@ -212,4 +211,24 @@ func sameStats(a, b health.Stats) bool {
 	au, bu := rate(a.UnknownRate), rate(b.UnknownRate)
 	a.SuccessRate, a.UnknownRate, b.SuccessRate, b.UnknownRate = nil, nil, nil, nil
 	return a == b && ar == br && au == bu
+}
+
+// twoRoutes configures bmw-a/BIFAST and bmw-c/BIFAST.
+const twoRoutes = `
+version: 1
+currency: IDR
+rail_order: [BIFAST]
+bank_middlewares:
+  - {name: bmw-a, rails: [BIFAST]}
+  - {name: bmw-c, rails: [BIFAST]}
+rules: [bmw_enabled, route_drained]
+`
+
+func configOf(t *testing.T, yaml string) func() *routing.Config {
+	t.Helper()
+	c, err := routing.Parse([]byte(yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() *routing.Config { return c.Config() }
 }

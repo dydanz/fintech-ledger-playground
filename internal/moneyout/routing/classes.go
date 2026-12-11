@@ -22,6 +22,15 @@ type ServiceClass struct {
 	Deadline time.Duration `yaml:"deadline"`
 	// TargetP95 is the class's SLI-2 target: time to final status.
 	TargetP95 time.Duration `yaml:"target_p95"`
+	// Version 2 only (T§10.3, O2.2). Rails limits the class to those rails
+	// (empty: every rail); Weights are the scorers' weights, summing to 1;
+	// MaxRisk is read by health_gate (O5.1), Inquiry by the inquiry
+	// schedule (O5.4), Deferrable by deferral (O4.3).
+	Rails      []string           `yaml:"rails"`
+	Weights    map[string]float64 `yaml:"weights"`
+	MaxRisk    float64            `yaml:"max_risk"`
+	Inquiry    []time.Duration    `yaml:"inquiry"`
+	Deferrable bool               `yaml:"deferrable"`
 }
 
 // defaultClasses applies when routing.yaml has no service_classes: every
@@ -61,6 +70,13 @@ func (c *Config) ResolveClass(asked string, amount int64) (name string, sc Servi
 	return contract.ServiceClassInstant, ServiceClass{}, false
 }
 
+// ClassOf is the class a request is routed for: the one recorded at intake
+// when the config defines it, else the one its amount derives.
+func (c *Config) ClassOf(req Request) (string, ServiceClass) {
+	name, sc, _ := c.ResolveClass(req.ServiceClass, req.Amount)
+	return name, sc
+}
+
 // validateClasses checks service_classes: known names, positive durations,
 // a target within the deadline, and bands that cover every positive amount
 // exactly once.
@@ -74,6 +90,9 @@ func (c *Config) validateClasses(bad func(string, ...any)) {
 	}
 	var bands []band
 	for name, sc := range c.ServiceClasses {
+		if c.Version < 2 && (len(sc.Rails) > 0 || len(sc.Weights) > 0 || sc.MaxRisk != 0 || len(sc.Inquiry) > 0 || sc.Deferrable) {
+			bad("service_classes %s: rails, weights, max_risk, inquiry and deferrable need version 2", name)
+		}
 		if !slices.Contains(contract.ServiceClasses, name) {
 			bad("service_classes: unknown class %q", name)
 			continue

@@ -117,6 +117,26 @@ docker compose run --rm money-out-middleware breaker --bank-middleware bank-midd
 
 **When to force CLOSED.** After the bank's incident is over, if you don't want to wait for a probe. If the bank still fails, the breaker opens again on its own.
 
+## 3a. Draining a route
+
+**Drain a route before planned work** the maintenance calendar (`maintenance:` in `routing.yaml`) doesn't cover. Unlike a forced breaker, a drain doesn't half-open on its own; unlike the kill switch, it takes one rail, not the whole bank middleware, and needs no file change.
+
+```bash
+docker compose run --rm money-out-middleware route drain   bank-middleware-a/BIFAST --by <your name> --reason "<why, 10-500 characters>"
+docker compose run --rm money-out-middleware route undrain bank-middleware-a/BIFAST --by <your name> --reason "<why, 10-500 characters>"
+```
+
+**What a drain does:**
+- **The route goes `down`** with reason `drained`, journaled as `RouteHealthChanged` (with `actor` and the reason text) and logged as `transfer.route_health` (with `actor`, never the reason text).
+- **Every MOM instance skips it** in new routing from its next health refresh (`MOM_HEALTH_INTERVAL`, 10 s): the `route_drained` filter drops it, with reason `drained` in the transfer's decision. It needs `route_drained` in `routing.yaml`'s `filters` (the shipped files have it; routing v1 runs it too).
+- **Transfers already on it continue.** Open attempts are inquired there as usual, and a transfer routed before the drain may still fail over to it: the drain only changes new routing decisions.
+- **Undrain** brings it back `healthy` (reason `undrained`), unless its breaker is open; the next refresh judges its numbers again.
+
+**Read the routes:**
+```bash
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/routes/health | jq '.routes[] | select(.state != "healthy" or .drained)'
+```
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |
