@@ -153,7 +153,8 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	jobs := []worker.Job{
 		{Name: "outbox_relay", Interval: cfg.OutboxPoll, Run: relay.Run},
 		{Name: "outbox_purge", Interval: 10 * time.Minute, Run: relay.Purge},
-		{Name: "router", Interval: 200 * time.Millisecond, Run: service.NewRouter(store, routes, time.Now).WithMode(service.RoutingMode(cfg.RoutingMode)).Run},
+		{Name: "router", Interval: 200 * time.Millisecond, Run: service.NewRouter(store, routes, time.Now).WithMode(service.RoutingMode(cfg.RoutingMode)).
+			WithDeferRecheck(cfg.DeferRecheck).Run},
 	}
 	coreAcks, err := kafka.NewConsumer(cfg.KafkaBrokers, cfg.CoreAcksGroup, contract.TopicCoreAcks)
 	if err != nil {
@@ -171,7 +172,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		client := bmwclient.New(signing.NewSigner(cfg.SigningKID, key), cfg.BankMiddlewares, &http.Client{Timeout: cfg.BMWTimeout})
 		bmwInquirer = client
 		dispatch = service.NewDispatch(store, routes, client, service.DispatchConfig{InquiryInterval: cfg.InquiryInterval,
-			InquiryFor: cfg.InquiryFor, StaleDispatch: cfg.StaleDispatch, RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax}).
+			InquiryFor: cfg.InquiryFor, StaleDispatch: cfg.StaleDispatch, RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, DeferRecheck: cfg.DeferRecheck}).
 			WithBreakers(breakers).WithMode(service.RoutingMode(cfg.RoutingMode))
 		jobs = append(jobs,
 			worker.Job{Name: "dispatcher", Interval: 200 * time.Millisecond, Run: dispatch.RunDispatch},

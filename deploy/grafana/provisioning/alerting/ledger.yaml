@@ -367,6 +367,44 @@ groups:
             Look the transfer up at MOM (GET /transfers/{id}): NEEDS_MANUAL_REVIEW needs resolving (RUNBOOK §2), a stuck
             DEBITING or RELEASING payout is RUNBOOK §4. The alert clears within 5 min of the last one finishing.
 
+      - uid: money-out-pin-unavailable
+        title: Money-out hard pin unavailable
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # Orchestrator O4.3 (T§11.3): transfers deferred (transfer.defer success), failed at their deadline or
+              # unsatisfiable (transfer.defer failure), or failed at routing (transfer.route policy_unsatisfiable)
+              # because a client's hard pin leaves no usable route. One alert instance per client.
+              expr: >-
+                sum by (client_id) (count_over_time({service="money-out-middleware"} | json
+                | event="transfer.defer" or reason="policy_unsatisfiable" [15m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        # Ticket: the client asked for this behaviour (a hard pin); the money is held, then returned at the deadline.
+        labels: {severity: ticket, service: money-out-middleware}
+        annotations:
+          summary: 'Client {{ $labels.client_id }}: {{ if and $values.A $values.A.Value }}{{ $values.A.Value }}{{ else }}some{{ end }} transfer(s) waiting or failed because its hard pin has no usable route.'
+          description: >-
+            A client's hard pin (money-out-middleware policy list --client) names only routes that are drained, in
+            maintenance, out of their window or behind an open breaker, so its transfers wait in ROUTED until a pinned
+            route is back or their deadline passes (transfer.defer), or fail at once (on_unavailable fail, or routes that
+            can never take the transfer: transfer.route policy_unsatisfiable). Check the pinned bank (GET /routes/health),
+            and with the client either wait, or retire the pin (RUNBOOK §3d). The alert clears 15 min after the last one.
+
       - uid: app-panic
         title: Recovered panic (app.panic)
         condition: B

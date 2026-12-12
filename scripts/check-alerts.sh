@@ -13,7 +13,7 @@ LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
 DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam-api.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
-  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight app-panic
+  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight money-out-pin-unavailable app-panic
   iam-audit-chain-broken iam-login-brute-force iam-login-ip-limited iam-privileged-grant iam-denied-spike)
 
 fail() { echo "FAIL $*"; exit 1; }
@@ -116,7 +116,10 @@ mom = [line(level="error", service="money-out-middleware", message="bank reports
             event="transfer.late_event", outcome="failure", reason="possible_double_payment", transfer_id="00000000-0000-0000-0000-000000000001",
             bank_middleware="bank-middleware-a", status="SUCCEEDED", parked=True),
        line(level="error", service="money-out-middleware", message="reconciliation exception", event="transfer.recon",
-            outcome="failure", reason="bank_status_mismatch", check=1, transfer_id="00000000-0000-0000-0000-000000000002")]
+            outcome="failure", reason="bank_status_mismatch", check=1, transfer_id="00000000-0000-0000-0000-000000000002"),
+       line(level="warn", service="money-out-middleware", message="deferred transfer reached its deadline; failed",
+            event="transfer.defer", outcome="failure", reason="deadline", result_reason="RAIL_UNAVAILABLE", client_id="payments",
+            service_class="instant", transfer_id="00000000-0000-0000-0000-000000000007")]
 payout = [line(level="error", service="payout-adapter", message="payout void refused by the core, retrying",
                event="payout.result_applied", outcome="failure", reason="void_refused", transfer_id="00000000-0000-0000-0000-000000000003"),
           line(level="error", service="payout-adapter", message="money in flight too long", event="payout.in_flight",

@@ -30,6 +30,7 @@ const (
 	EventTransferResolved     = "TransferResolved" // an operator's resolution of NEEDS_MANUAL_REVIEW (RUNBOOK), just before the terminal event
 	EventBankStatusReceived   = "BankStatusReceived"
 	EventTransferRerouted     = "TransferRerouted" // a failover's re-ranking in active mode (orchestrator O2.4), no state change
+	EventTransferDeferred     = "TransferDeferred" // no route yet, waiting for a hard pin's route (orchestrator O4.3), no state change
 	EventCoreAcknowledged     = "CoreAcknowledged"
 	EventBreakerChanged       = "BreakerChanged"
 	EventRouteHealthChanged   = "RouteHealthChanged" // a route's state or drain (orchestrator T§5.3), stream route

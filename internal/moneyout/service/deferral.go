@@ -1,0 +1,189 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"fintech-ledger-playground/internal/logger"
+	"fintech-ledger-playground/internal/moneyout/contract"
+	"fintech-ledger-playground/internal/moneyout/repository"
+	"fintech-ledger-playground/internal/moneyout/routing"
+)
+
+// Deferral (orchestrator O4.3, T§9.4): a transfer under a hard pin with
+// on_unavailable defer, whose pinned routes are all unusable for now (a
+// window, maintenance, a drain, an open breaker), waits in its state
+// (ROUTED, or ATTEMPT_FAILED when its breakers opened between attempts)
+// with next_dispatch_at, instead of failing. Each time it comes up the
+// dispatcher runs the engine v2 again; when a route is back it's appended as
+// a reroute (cause deferral_ended) and dispatched. At its sla_deadline it
+// fails, with one result to the core, which voids the debit.
+
+// defaultDeferRecheck is MOM_DEFER_RECHECK's default.
+const defaultDeferRecheck = 30 * time.Second
+
+// canDefer says whether a decision with no route left lets the transfer
+// wait: its hard pin says defer, a pinned route may come back, and the
+// transfer's deadline hasn't passed.
+func canDefer(t repository.Transfer, res routing.Result, now time.Time) bool {
+	return res.Defers() && t.SLADeadline != nil && now.Before(*t.SLADeadline)
+}
+
+// deferTransfer keeps t waiting until the earlier of now + recheck and its
+// deadline. The first time (start), it's journaled as TransferDeferred and
+// logged as transfer.defer; a later recheck that still finds no route only
+// moves next_dispatch_at.
+func deferTransfer(ctx context.Context, tx *repository.Tx, t *repository.Transfer, now time.Time, recheck time.Duration,
+	res routing.Result, start bool) (note, error) {
+	next := now.Add(recheck)
+	if next.After(*t.SLADeadline) {
+		next = *t.SLADeadline
+	}
+	if err := tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex, 0, &next); err != nil {
+		return nil, err
+	}
+	t.NextDispatchAt = &next
+	if !start {
+		return nil, nil
+	}
+	detail, err := json.Marshal(map[string]any{"reason": "pin_unavailable", "policy": res.Pin.Policy, "next_dispatch_at": next,
+		"sla_deadline": *t.SLADeadline, "config_version": res.ConfigVersion})
+	if err != nil {
+		return nil, err
+	}
+	if err := record(ctx, tx, t, contract.EventTransferDeferred, now, contract.JournalPayload{AttemptNo: t.CurrentAttempt, Detail: detail}); err != nil {
+		return nil, err
+	}
+	id, client, class, deadline, policy := t.ID, t.ClientID, t.ServiceClass, *t.SLADeadline, res.Pin.Policy
+	return func(ctx context.Context) {
+		logger.FromContext(ctx).InfoContext(ctx, "transfer deferred until a pinned route is back", "event", "transfer.defer",
+			"outcome", "success", "reason", "pin_unavailable", "transfer_id", id, "client_id", client, "service_class", class,
+			"policies", []string{policy}, "next_dispatch_at", next, "sla_deadline", deadline)
+	}, nil
+}
+
+// pinOf is the hard pin of the transfer's latest decision: the last reroute's,
+// else the routing decision's; nil without one.
+func pinOf(t repository.Transfer) *routing.Pin {
+	var rr []Reroute
+	if json.Unmarshal(t.Reroutes, &rr) == nil && len(rr) > 0 {
+		return rr[len(rr)-1].Routing.Pin
+	}
+	var r routing.Result
+	if json.Unmarshal(t.Routing, &r) != nil {
+		return nil
+	}
+	return r.Pin
+}
+
+// pinReason is the result reason a transfer fails with for want of a
+// route: its hard pin's (CUTOFF when a window dropped a pinned route), else
+// the decision's.
+func pinReason(res routing.Result) contract.Reason {
+	if res.Pin != nil && res.Pin.Reason != "" {
+		return contract.Reason(res.Pin.Reason)
+	}
+	return contract.Reason(res.NoCandidateReason())
+}
+
+// awaitPin handles a transfer under a hard pin that has no route left to try
+// (active mode only), under its lock. deferred: it was already waiting
+// (its candidate index was past its routes when it came up); from: the
+// candidate index a new route list starts at. It fails the transfer at its
+// deadline; else runs the engine v2 over the routes not tried and either
+// appends the new routes (dispatched on the next run), keeps it waiting, or
+// fails it when it can't wait.
+func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repository.Transfer, now time.Time, deferred bool, from int,
+	add func(change, error) error) ([]note, error) {
+	pin := pinOf(*t)
+	attrs := []any{"event", "transfer.defer", "transfer_id", t.ID, "client_id", t.ClientID, "service_class", t.ServiceClass}
+	if deferred && t.SLADeadline != nil && !now.Before(*t.SLADeadline) {
+		reason := contract.ReasonRailUnavailable
+		if pin != nil && pin.Reason != "" {
+			reason = contract.Reason(pin.Reason)
+		}
+		if err := add(finish(ctx, tx, t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: reason, Attempts: t.CurrentAttempt})); err != nil {
+			return nil, err
+		}
+		if pin != nil {
+			attrs = append(attrs, "policies", []string{pin.Policy})
+		}
+		attrs = append(attrs, "outcome", "failure", "reason", "deadline", "result_reason", string(reason), "sla_deadline", *t.SLADeadline)
+		return []note{func(ctx context.Context) {
+			logger.FromContext(ctx).WarnContext(ctx, "deferred transfer reached its deadline; failed", attrs...)
+		}}, nil
+	}
+	tried, err := tx.Attempts(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	var exclude []routing.Candidate
+	for _, x := range tried {
+		if c := (routing.Candidate{BankMiddleware: x.BankMiddleware, Rail: x.Rail}); !slices.Contains(exclude, c) {
+			exclude = append(exclude, c)
+		}
+	}
+	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID})
+	if len(res.Candidates) > 0 {
+		cause := "no_route_left"
+		if deferred {
+			cause = "deferral_ended"
+		}
+		return d.appendRoutes(ctx, tx, t, now, from, res, cause)
+	}
+	if canDefer(*t, res, now) {
+		n, err := deferTransfer(ctx, tx, t, now, d.cfg.DeferRecheck, res, !deferred)
+		if n == nil || err != nil {
+			return nil, err
+		}
+		return []note{n}, nil
+	}
+	reason := pinReason(res)
+	if err := add(finish(ctx, tx, t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: reason, Attempts: t.CurrentAttempt})); err != nil {
+		return nil, err
+	}
+	if !deferred { // failed as before deferral existed: the state change says it
+		return nil, nil
+	}
+	attrs = append(attrs, "policies", policiesOf(res), "outcome", "failure", "reason", "unsatisfiable", "result_reason", string(reason))
+	return []note{func(ctx context.Context) {
+		logger.FromContext(ctx).WarnContext(ctx, "deferred transfer's pinned routes can no longer take it; failed", attrs...)
+	}}, nil
+}
+
+// appendRoutes appends a new route list found for a transfer with none left
+// (O4.3) as a reroute from index from, journaled as TransferRerouted and
+// logged as transfer.reroute with its cause; the dispatcher's next run
+// takes its first route.
+func (d *Dispatch) appendRoutes(ctx context.Context, tx *repository.Tx, t *repository.Transfer, now time.Time, from int,
+	res routing.Result, cause string) ([]note, error) {
+	entry, err := json.Marshal(Reroute{AfterAttempt: t.CurrentAttempt, FromIndex: from, Routing: res})
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.AppendReroute(ctx, t.ID, entry, from); err != nil {
+		return nil, err
+	}
+	detail, err := json.Marshal(map[string]any{"after_attempt": t.CurrentAttempt, "from_index": from, "config_version": res.ConfigVersion,
+		"candidates": res.Candidates, "cause": cause})
+	if err != nil {
+		return nil, err
+	}
+	if err := record(ctx, tx, t, contract.EventTransferRerouted, now, contract.JournalPayload{AttemptNo: t.CurrentAttempt, Detail: detail}); err != nil {
+		return nil, err
+	}
+	first := res.Candidates[0]
+	attrs := []any{"event", "transfer.reroute", "outcome", "success", "cause", cause, "transfer_id", t.ID, "attempt_no", t.CurrentAttempt,
+		"service_class", t.ServiceClass, "client_id", t.ClientID, "config_version", res.ConfigVersion, "candidates", len(res.Candidates),
+		"bank_middleware", first.BankMiddleware, "rail", first.Rail}
+	if ids := policiesOf(res); len(ids) > 0 {
+		attrs = append(attrs, "policies", ids)
+	}
+	attrs = append(attrs, scoreAttrs("", res)...)
+	return []note{func(ctx context.Context) {
+		logger.FromContext(ctx).InfoContext(ctx, "transfer has a route again", attrs...)
+	}}, nil
+}
