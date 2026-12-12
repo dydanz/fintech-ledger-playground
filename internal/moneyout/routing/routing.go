@@ -44,6 +44,11 @@ type Request struct {
 	// (origin.routing_hint, orchestrator O4.4, T§7.3); "" for none. Soft:
 	// the preference scorer reads it after the client's policies.
 	Hint string
+	// Deadline is when the transfer should be final (sla_deadline); zero
+	// for none. The engine v2's sla_feasible filter and a hard pin's
+	// deferral judge each route's expected time to final against it
+	// (orchestrator O5.2).
+	Deadline time.Time
 
 	policies []policy.Policy // the client's policies that apply, set by the chain (matchPolicies)
 }
@@ -154,6 +159,10 @@ type Pin struct {
 	// CUTOFF when a rail window dropped a pinned route, else
 	// RAIL_UNAVAILABLE.
 	Reason string `json:"reason,omitempty"`
+	// NoTime, only with no route left: a pinned route may come back, but
+	// none could then finish by the transfer's deadline, so it doesn't wait
+	// (O5.2).
+	NoTime bool `json:"no_time,omitempty"`
 }
 
 // Defers says whether a decision with no route left may wait for its hard
@@ -296,7 +305,7 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 	if res.Candidates == nil {
 		res.Candidates = []Candidate{}
 	}
-	res.Pin = hardPin(req, res)
+	res.Pin = hardPin(req, res, func(cand Candidate) bool { return fits(c.cfg, c.health, req, cand) })
 	return res
 }
 
@@ -449,7 +458,7 @@ func filter(rule string, in []Candidate, keep func(Candidate) (bool, string)) ([
 // hardPin is the decision's hard pin (the first by precedence, T§7.1;
 // overlapping hard pins can't disagree, O4.1's conflict check), with, when
 // no route is left, whether a pinned route may come back.
-func hardPin(req Request, res Result) *Pin {
+func hardPin(req Request, res Result, fits func(Candidate) bool) *Pin {
 	for _, p := range req.policies {
 		if p.Kind != policy.Pin || p.Mode != policy.Hard {
 			continue
@@ -459,15 +468,21 @@ func hardPin(req Request, res Result) *Pin {
 			return pin
 		}
 		pin.Reason = "RAIL_UNAVAILABLE"
+		late := false
 		for _, d := range res.Decisions {
 			if d.Kept || !p.Names(d.BankMiddleware, d.Rail) || !transient[d.Rule] {
 				continue
 			}
-			pin.Wait = true
 			if d.Rule == RuleWindow {
 				pin.Reason = "CUTOFF"
 			}
+			if !fits(Candidate{BankMiddleware: d.BankMiddleware, Rail: d.Rail}) { // back too late to finish in time (O5.2)
+				late = true
+				continue
+			}
+			pin.Wait = true
 		}
+		pin.NoTime = late && !pin.Wait
 		return pin
 	}
 	return nil

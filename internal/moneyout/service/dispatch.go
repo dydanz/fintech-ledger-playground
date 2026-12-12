@@ -170,6 +170,17 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		// Its routes were used up when it came up: it was waiting for a
 		// hard pin's route (O4.3).
 		deferred := t.CandidateIndex >= len(cands)
+		if d.mode == RoutingActive && !deferred && t.SLADeadline != nil && !now.Before(*t.SLADeadline) {
+			// Its deadline passed with no attempt open (O5.2, T§9.2): it
+			// fails, and the core voids the debit. A deferred transfer's
+			// deadline is awaitPin's (transfer.defer).
+			n, err := d.failAtDeadline(ctx, tx, &t, now, func(c change, err error) error {
+				changes = append(changes, c)
+				return err
+			})
+			notes = append(notes, n...)
+			return err
+		}
 		// The breaker of each candidate decides, now (P§3.3): an open one is
 		// skipped for this new attempt.
 		var skipped []string
@@ -303,7 +314,10 @@ func logCall(ctx context.Context, event string, a repository.Attempt, out bmwcli
 
 // RunInquiries asks about every open attempt whose inquiry is due, and
 // parks those past their deadline (P§3.3). It never consults a breaker.
+// First it logs the transfers newly past their sla_deadline with an attempt
+// open (transfer.sla deadline_passed_open, O5.2).
 func (d *Dispatch) RunInquiries(ctx context.Context) error {
+	_ = d.flagOverdue(ctx) // logged there; the inquiries go on
 	refs, err := d.store.ListInquiriesDue(ctx, d.now(), d.cfg.Batch)
 	if err != nil {
 		return d.pgError(ctx, "transfer.inquiry", "", err)
@@ -585,17 +599,25 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 			return nil, nil, err
 		}
 		retries := d.routes.Chain().Config().SameNodeRetries(a.BankMiddleware)
-		switch {
-		case !res.ReachedBank && !rep.noSameNode && t.SameNodeRetries < retries: // provably not sent: again, here, later
+		var ns []note
+		if !res.ReachedBank && !rep.noSameNode && t.SameNodeRetries < retries { // provably not sent: again, here, later
 			at := now.Add(d.backoff(t.SameNodeRetries))
-			return changes, nil, tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex, t.SameNodeRetries+1, &at)
-		case res.RetryElsewhere && d.mode == RoutingActive: // failover, to the best route not yet tried, now (O2.4)
-			ns, err := d.reroute(ctx, tx, t, a, now, result, add)
-			return changes, ns, err
-		case res.RetryElsewhere && t.CandidateIndex+1 < len(candidates(*t)): // definitive, and allowed elsewhere: failover
-			return changes, nil, tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex+1, 0, nil)
+			route := routing.Candidate{BankMiddleware: a.BankMiddleware, Rail: a.Rail}
+			if d.fits(*t, route, at) {
+				return changes, nil, tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex, t.SameNodeRetries+1, &at)
+			}
+			// The time budget (O5.2): a retry here can't finish by the
+			// deadline; a failover may still.
+			ns = append(ns, d.noTime(*t, a.AttemptNo, route, "same_node_retry", res.Reason))
 		}
-		return changes, nil, add(finish(ctx, tx, t, now, result))
+		switch {
+		case res.RetryElsewhere && d.mode == RoutingActive: // failover, to the best route not yet tried, now (O2.4)
+			more, err := d.reroute(ctx, tx, t, a, now, result, add)
+			return changes, append(ns, more...), err
+		case res.RetryElsewhere && t.CandidateIndex+1 < len(candidates(*t)): // definitive, and allowed elsewhere: failover
+			return changes, ns, tx.SetDispatchPlan(ctx, t.ID, t.CandidateIndex+1, 0, nil)
+		}
+		return changes, ns, add(finish(ctx, tx, t, now, result))
 
 	case contract.StatusAccepted:
 		if a.Status != "DISPATCHING" {
@@ -647,7 +669,14 @@ func (d *Dispatch) reroute(ctx context.Context, tx *repository.Tx, t *repository
 		}
 	}
 	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
-		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint})
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint,
+		Deadline: deadlineOf(*t)})
+	if len(res.Candidates) > 0 && !d.fits(*t, res.Candidates[0], now) { // the time budget: no failover that can't finish (O5.2)
+		if err := add(finish(ctx, tx, t, now, result)); err != nil {
+			return nil, err
+		}
+		return []note{d.noTime(*t, a.AttemptNo, res.Candidates[0], "failover", result.Reason)}, nil
+	}
 	from := t.CandidateIndex + 1
 	entry, err := json.Marshal(Reroute{AfterAttempt: a.AttemptNo, FromIndex: from, Routing: res})
 	if err != nil {

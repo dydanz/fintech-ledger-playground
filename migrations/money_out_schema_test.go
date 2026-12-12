@@ -8,6 +8,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -284,4 +285,41 @@ func TestTransferHintMigration(t *testing.T) {
 		t.Fatalf("014 down left routing_hint: %d %v", n, err)
 	}
 	pgtest.ExecMigration(t, pool, "money_out/014_transfer_hint.up.sql")
+}
+
+// O5.2: 015 adds transfers.sla_overdue_at (NULL until MOM logs the
+// transfer past its deadline with an attempt open) and its partial index;
+// down drops both.
+func TestSLAOverdueMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	var id string
+	if err := pool.QueryRow(ctx, `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at)
+		VALUES (gen_random_uuid(), 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now()) RETURNING transfer_id::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	var overdue *time.Time
+	if err := pool.QueryRow(ctx, `SELECT sla_overdue_at FROM transfers WHERE transfer_id = $1`, id).Scan(&overdue); err != nil || overdue != nil {
+		t.Fatalf("sla_overdue_at %v %v, want NULL", overdue, err)
+	}
+	count := func(q string) int {
+		var n int
+		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const col = `SELECT count(*) FROM information_schema.columns WHERE table_name = 'transfers' AND column_name = 'sla_overdue_at'`
+	const idx = `SELECT count(*) FROM pg_indexes WHERE indexname = 'transfers_sla_overdue_idx'`
+	if count(idx) != 1 {
+		t.Fatal("no transfers_sla_overdue_idx")
+	}
+	pgtest.ExecMigration(t, pool, "money_out/015_sla_overdue.down.sql")
+	if count(col) != 0 || count(idx) != 0 {
+		t.Fatal("015 down left the column or the index")
+	}
+	pgtest.ExecMigration(t, pool, "money_out/015_sla_overdue.up.sql")
+	if count(col) != 1 {
+		t.Fatal("015 up again: no column")
+	}
 }

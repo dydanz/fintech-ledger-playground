@@ -78,7 +78,7 @@ service_classes:
   standard:
     rails: [SKNBI, BIFAST]
     target_p95: 4h
-    deadline: 8h                                                    # (A): T§10.3's "15:00" arrives with the time budget (O5.2)
+    deadline: 8h                                                    # (A): T§10.3 says "15:00" (a time of day): not supported yet, no plan task (O5.2 PR)
     max_risk: 0.10
     deferrable: true
     weights: {risk: 0.35, speed: 0.05, cost: 0.5, preference: 0.1}
@@ -86,7 +86,7 @@ service_classes:
     match: {min: 250000001}
     rails: [RTGS, SKNBI]
     target_p95: 30m
-    deadline: 30m                                                   # (A): T§10.3's window_close arrives with O5.2
+    deadline: 30m                                                   # (A): T§10.3 says window_close: not supported yet, no plan task (O5.2 PR)
     max_risk: 0.02
     deferrable: true
     weights: {risk: 0.6, speed: 0.2, cost: 0.1, preference: 0.1}
@@ -117,7 +117,7 @@ health:
   late_event_quarantine: 30m   # a late event marks its route degraded this long (O5.1)
 
 # In order. Each is a registered filter class (internal/moneyout/routing).
-# sla_feasible (O5.2) and route_quota (O5.6) are added by their phases.
+# route_quota (O5.6) is added by its phase.
 filters:
   - bmw_enabled            # the kill switch: add `enabled: false` to a bank middleware
   - rail_capability
@@ -128,4 +128,5 @@ filters:
   - client_policy          # engine v2 only: a client's excludes and pins (`money-out-middleware policy`, O4.2); never overrides the filters around it
   - breaker_open           # an open circuit breaker skips the candidate (M4.3); the dispatcher checks again before each attempt
   - health_gate            # engine v2 only: a degraded route (or one whose bank's other rails are), or one over the class's max_risk, is skipped while a better one remains; never the last (O5.1)
+  - sla_feasible           # engine v2 only: a route whose p95 time to final (measured, else declared_sla) ends after the transfer's deadline is skipped while one that fits remains (O5.2)
 scorers: [risk, speed, cost, preference]   # routing v1 runs only preference, as its home-bank sort
