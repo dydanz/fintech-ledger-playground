@@ -260,3 +260,28 @@ func TestCostMigration(t *testing.T) {
 	pgtest.ExecMigration(t, pool, "money_out/012_cost.down.sql")
 	pgtest.ExecMigration(t, pool, "money_out/012_cost.up.sql")
 }
+
+// 014 (orchestrator O4.4): transfers.routing_hint is NULL or a bank
+// middleware name; down and up round-trip.
+func TestTransferHintMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	insert := `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at, routing_hint)
+		VALUES (gen_random_uuid(), 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now(), $1)`
+	for _, ok := range []any{nil, "bank-middleware-a"} {
+		if _, err := pool.Exec(ctx, insert, ok); err != nil {
+			t.Fatalf("routing_hint %v: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "Bank A", strings.Repeat("a", 65)} {
+		if _, err := pool.Exec(ctx, insert, bad); err == nil || !strings.Contains(err.Error(), "check constraint") {
+			t.Errorf("routing_hint %q: %v, want a check violation", bad, err)
+		}
+	}
+	pgtest.ExecMigration(t, pool, "money_out/014_transfer_hint.down.sql")
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'transfers' AND column_name = 'routing_hint'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("014 down left routing_hint: %d %v", n, err)
+	}
+	pgtest.ExecMigration(t, pool, "money_out/014_transfer_hint.up.sql")
+}

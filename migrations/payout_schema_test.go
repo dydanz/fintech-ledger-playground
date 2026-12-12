@@ -55,6 +55,28 @@ func TestPayoutMigrations(t *testing.T) {
 		t.Fatalf("a DEBITING payout: %v", err)
 	}
 
+	// 013 (orchestrator O4.4): the granted caller's hint, NULL when none, a
+	// bank middleware name.
+	for _, bad := range []string{"", "Bank A"} {
+		if _, err := pool.Exec(ctx, insert+`, routing_hint) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'DEBITING', $1)`, bad); err == nil ||
+			!strings.Contains(err.Error(), "violates check constraint") {
+			t.Errorf("routing_hint %q: err = %v, want a check violation", bad, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, insert+`, routing_hint) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'DEBITING', 'bank-middleware-c')`); err != nil {
+		t.Fatalf("a hinted payout: %v", err)
+	}
+	if n := count(`SELECT count(*) FROM payout.payouts WHERE routing_hint IS NULL`); n != 1 {
+		t.Fatalf("payouts without a hint = %d, want the first DEBITING one", n)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM payout.payouts WHERE routing_hint IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	pgtest.ExecMigration(t, pool, "payout/013_payout_hint.down.sql")
+	if n := count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'payout' AND column_name = 'routing_hint'`); n != 0 {
+		t.Fatal("013 down left routing_hint")
+	}
+
 	// 012 (orchestrator O1.2): the asked class, NULL when none, one of the
 	// contract's classes.
 	if _, err := pool.Exec(ctx, insert+`, service_class) VALUES (gen_random_uuid(), 'h', 'c', gen_random_uuid(), 1, 'IDR', '014', '0201245681', 'DEBITING', 'express')`); err == nil ||
