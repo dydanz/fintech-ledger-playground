@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"fintech-ledger-playground/internal/moneyout/contract"
+	"fintech-ledger-playground/internal/moneyout/policy"
 	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/moneyout/service"
 	"fintech-ledger-playground/internal/moneyout/transfer"
@@ -96,5 +97,62 @@ func TestHintReachesRoutingAndFailover(t *testing.T) {
 	e.drive(plain, transfer.Succeeded, transfer.Failed)
 	if as := e.attempts(plain); len(as) != 2 || as[1].BankMiddleware != "bmw-c" {
 		t.Fatalf("without a hint: %+v, want bmw-a then bmw-c", as)
+	}
+}
+
+// O4.4: the router reads the hint too: with every route up, the hinted
+// bmw-c goes ahead of bmw-a, which leads without a hint.
+func TestHintMovesFirstRoute(t *testing.T) {
+	e := newDispatchEnv(t, dopts{routes: hintRoutes, mode: service.RoutingActive, health: &liveHealth{}})
+	plain := e.receiveOrigin("payments", "750965.00")
+	hinted := e.receiveHint("bmw-c", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{plain: "bmw-a/BIFAST", hinted: "bmw-c/BIFAST"} {
+		tr, _, err := e.store.GetTransfer(e.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := first(decisionOf(t, tr.Routing)); got != want {
+			t.Fatalf("first route %s, want %s (hint %q)", got, want, tr.RoutingHint)
+		}
+	}
+	tr, _, _ := e.store.GetTransfer(e.ctx, hinted)
+	for _, s := range decisionOf(t, tr.Routing).Scores {
+		if s.BankMiddleware == "bmw-c" && s.Reasons["preference"] != "hint" {
+			t.Fatalf("bmw-c score %+v, want preference hint", s)
+		}
+	}
+}
+
+// O4.4 with O4.3: a deferred transfer's recheck reads the hint as well.
+// The hard pin names bmw-c and bmw-d, both drained at routing; when both
+// are back, the hinted bmw-d takes it, where bmw-c would without a hint.
+func TestHintKeptThroughDeferral(t *testing.T) {
+	routes := strings.NewReplacer(
+		"rails: [BIFAST], target_p95: 60s, deadline: 15m, weights: {risk: 1}", "rails: [BIFAST], target_p95: 60s, deadline: 15m, weights: {risk: 0.5, preference: 0.5}",
+		"scorers: [risk]", "scorers: [risk, preference]").Replace(deferRoutes)
+	e := newDeferEnv(t, routes, policy.Defer, dopts{}, "bmw-c", "bmw-d")
+	e.health.set("bmw-c/BIFAST", drained)
+	e.health.set("bmw-d/BIFAST", drained)
+	hinted := e.receiveHint("bmw-d", "750965.00")
+	plain := e.receiveOrigin("payments", "750965.00")
+	e.runJobs()
+	for _, id := range []string{hinted, plain} {
+		if tr, _, _ := e.store.GetTransfer(e.ctx, id); tr.State != transfer.Routed || tr.NextDispatchAt == nil {
+			t.Fatalf("while drained: %s, next_dispatch_at %v; want deferred", tr.State, tr.NextDispatchAt)
+		}
+	}
+	e.health.set("bmw-c/BIFAST", routing.RouteHealth{State: "healthy"})
+	e.health.set("bmw-d/BIFAST", routing.RouteHealth{State: "healthy"})
+	time.Sleep(35 * time.Millisecond)
+	e.drive(hinted, transfer.Succeeded, transfer.Failed)
+	e.drive(plain, transfer.Succeeded, transfer.Failed)
+	if as := e.attempts(hinted); len(as) != 1 || as[0].BankMiddleware != "bmw-d" {
+		t.Fatalf("hinted: %+v, want one attempt through bmw-d", as)
+	}
+	if as := e.attempts(plain); len(as) != 1 || as[0].BankMiddleware != "bmw-c" {
+		t.Fatalf("without a hint: %+v, want one attempt through bmw-c", as)
 	}
 }
