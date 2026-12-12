@@ -44,7 +44,7 @@ func TestConfigV2Validation(t *testing.T) {
 		"version 3":           {"version: 2", "version: 3", "version must be 1 or 2"},
 		"rules in v2":         {"scorers: [risk, speed, preference]", "scorers: [risk, speed, preference]\nrules: [bmw_enabled]", "not rules"},
 		"no filters":          {"filters: [bmw_enabled, rail_capability, amount_rail_limits, rail_window, maintenance_window, route_drained, breaker_open]", "", "no filters"},
-		"unknown filter":      {"breaker_open]", "breaker_open, health_gate]", `unknown filter "health_gate"`},
+		"unknown filter":      {"breaker_open]", "breaker_open, sla_feasible]", `unknown filter "sla_feasible"`},
 		"unknown scorer":      {"scorers: [risk, speed, preference]", "scorers: [risk, speed, preference, fee]", `unknown scorer "fee"`},
 		"scorer twice":        {"scorers: [risk, speed, preference]", "scorers: [risk, speed, risk]", `scorer "risk" listed twice`},
 		"weights not 1":       {"weights: {risk: 0.5, speed: 0.3, preference: 0.2}", "weights: {risk: 0.5, speed: 0.3, preference: 0.3}", "weights sum to 1.1000"},
@@ -60,6 +60,7 @@ func TestConfigV2Validation(t *testing.T) {
 		"declared sla":        {"availability: 99.5", "availability: 120", "declared_sla needs availability in (0, 100]"},
 		"health window":       {"window: 5m", "window: 30s", "window must be at least 1m"},
 		"health margin":       {"recover_margin: 0.01", "recover_margin: 0.7", "recover_margin must be in [0, 0.5)"},
+		"quarantine":          {"recover_margin: 0.01", "recover_margin: 0.01, late_event_quarantine: -1m", "late_event_quarantine can't be negative"},
 		"health success":      {"success_below: 0.97", "success_below: 1.2", "success_below must be in [0, 1)"},
 	} {
 		if !strings.Contains(v2, c.from) {

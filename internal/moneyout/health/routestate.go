@@ -54,7 +54,8 @@ func writeChange(ctx context.Context, store *repository.Store, prev, next reposi
 
 // logChange is transfer.route_health (T§11.2): back to healthy is success
 // (info); degraded, drained or in maintenance is failure (warn); down by
-// its breaker is failure (error).
+// its breaker, or quarantined after a late event (O5.1), is failure
+// (error).
 func logChange(ctx context.Context, prev, next repository.RouteHealthRow, stats *Stats, actor string) {
 	attrs := []any{"event", "transfer.route_health", "reason", next.Reason, "bank_middleware", next.BankMiddleware, "rail", next.Rail,
 		"from_state", prev.State, "to_state", next.State, "drained", next.Drained()}
@@ -74,7 +75,7 @@ func logChange(ctx context.Context, prev, next repository.RouteHealthRow, stats 
 	switch {
 	case next.State == string(Healthy):
 		log.InfoContext(ctx, "route healthy", append(attrs, "outcome", "success")...)
-	case next.State == string(Down) && next.Reason == "breaker_open":
+	case next.State == string(Down) && next.Reason == "breaker_open", next.Reason == ReasonLateEvent:
 		log.ErrorContext(ctx, "route down", append(attrs, "outcome", "failure")...)
 	default:
 		log.WarnContext(ctx, "route "+next.State, append(attrs, "outcome", "failure")...)
@@ -162,4 +163,46 @@ func Drain(ctx context.Context, store *repository.Store, req DrainRequest, now t
 	}
 	log.ErrorContext(ctx, "route "+action+" failed", append(attrs, "outcome", "failure", "reason", "pg_error", "error", err)...)
 	return false, err
+}
+
+// Quarantine marks a route degraded (reason late_event) for
+// health.late_event_quarantine after a bank said money moved on an attempt
+// MOM had given up on (orchestrator O5.1, T§9): routing skips it while a
+// better route remains (health_gate), and the refresh keeps it degraded
+// until the quarantine ends whatever its numbers say. A second late event
+// starts the quarantine again. A route that is down (drained, in
+// maintenance, its breaker open) is already out of routing and is left as
+// it is. Logged as transfer.route_health at error level once written; a
+// write that fails is logged with reason pg_error and returned.
+func Quarantine(ctx context.Context, store *repository.Store, bankMiddleware, rail string, now time.Time) error {
+	var err error
+	for range 3 { // a refresh may move the row between the read and the write
+		var prev repository.RouteHealthRow
+		err = store.InTx(ctx, func(tx *repository.Tx) error {
+			prev, err = tx.LockRouteHealth(ctx, bankMiddleware, rail)
+			return err
+		})
+		if err != nil {
+			break
+		}
+		if prev.State == string(Down) {
+			return nil
+		}
+		if prev.Since.IsZero() {
+			prev.Since = now
+		}
+		next := prev
+		next.State, next.Since, next.Reason = string(Degraded), now, ReasonLateEvent
+		err = writeChange(ctx, store, prev, next, nil, "", now)
+		if errors.Is(err, repository.ErrVersionConflict) {
+			continue
+		}
+		if err == nil {
+			return nil
+		}
+		break
+	}
+	logger.FromContext(ctx).ErrorContext(ctx, "route quarantine failed", "event", "transfer.route_health", "outcome", "failure",
+		"reason", "pg_error", "error", err, "bank_middleware", bankMiddleware, "rail", rail, "action", "quarantine")
+	return err
 }
