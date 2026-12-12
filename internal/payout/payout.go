@@ -62,7 +62,13 @@ type Request struct {
 	// ServiceClass is the class of service the caller asked for, "" for
 	// none (orchestrator O1.2): MOM derives it from the amount.
 	ServiceClass string
-	TraceID      string
+	// RoutingHint is the bank middleware the caller prefers for this payout
+	// (orchestrator O4.4, T§7.3), "" for none; HintGiven says the request
+	// had a routing_hint at all (so an empty one is refused, not ignored).
+	// Only clients granted it (PAYOUT_ROUTE_HINT_CLIENTS) may send one.
+	RoutingHint string
+	HintGiven   bool
+	TraceID     string
 }
 
 // Validate refuses anything MOM would refuse, before money moves: a debit
@@ -81,6 +87,9 @@ func (r Request) Validate() error {
 	if r.ServiceClass != "" && !slices.Contains(contract.ServiceClasses, r.ServiceClass) {
 		return fmt.Errorf("%w: service_class must be one of %s", ErrInvalid, strings.Join(contract.ServiceClasses, ", "))
 	}
+	if r.HintGiven && r.RoutingHint == "" {
+		return fmt.Errorf("%w: routing_hint.prefer_bank_middleware must name a bank middleware", ErrInvalid)
+	}
 	if _, ok := contract.DefaultMoneyRules.Exponents[r.Currency]; !ok {
 		return fmt.Errorf("%w: currency %q is not supported", ErrInvalid, r.Currency)
 	}
@@ -96,7 +105,7 @@ func (r Request) Validate() error {
 	// The command MOM will get, with a stand-in for the debit's id.
 	cmd, err := command(Payout{TransferID: r.TransferID, ClientID: r.ClientID, Amount: r.Amount, Currency: r.Currency,
 		Beneficiary: r.Beneficiary, Metadata: r.Metadata, DebitTransactionID: r.TransferID, CreatedAt: time.Now(),
-		ServiceClass: r.ServiceClass})
+		ServiceClass: r.ServiceClass, RoutingHint: r.RoutingHint})
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -109,8 +118,8 @@ func (r Request) Validate() error {
 // Hash is the SHA-256 of the request's canonical form: a retry with the same
 // transfer_id must match it, or it's refused with ErrConflict. Metadata is
 // compared by value (key order and spacing don't count; numbers keep every
-// digit). service_class counts only when asked for, so a payout from before
-// it hashes as it did (O1.2).
+// digit). service_class and routing_hint count only when given, so a payout
+// from before them hashes as it did (O1.2, O4.4).
 func (r Request) Hash() string {
 	var meta any
 	if len(r.Metadata) > 0 {
@@ -129,7 +138,8 @@ func (r Request) Hash() string {
 		Beneficiary contract.Beneficiary `json:"beneficiary"`
 		Metadata    any                  `json:"metadata"`
 		Class       string               `json:"service_class,omitempty"`
-	}{r.ClientID, r.AccountID, r.Amount, r.Currency, r.Beneficiary, meta, r.ServiceClass})
+		Hint        string               `json:"routing_hint,omitempty"`
+	}{r.ClientID, r.AccountID, r.Amount, r.Currency, r.Beneficiary, meta, r.ServiceClass, r.RoutingHint})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -158,6 +168,7 @@ type Payout struct {
 	Beneficiary        contract.Beneficiary
 	Metadata           json.RawMessage
 	ServiceClass       string // asked for by the caller; "" for none (O1.2)
+	RoutingHint        string // the granted caller's soft bank middleware preference; "" for none (O4.4)
 	Stage              Stage
 	DebitTransactionID string
 	RefusalStatus      int
@@ -200,7 +211,11 @@ func command(p Payout) (contract.TransferRequested, error) {
 		return contract.TransferRequested{}, err
 	}
 	var origin *contract.Origin
-	if o := (contract.Origin{ClientID: p.ClientID, ServiceClass: p.ServiceClass}); !o.Empty() {
+	o := contract.Origin{ClientID: p.ClientID, ServiceClass: p.ServiceClass}
+	if p.RoutingHint != "" {
+		o.RoutingHint = &contract.RoutingHint{PreferBankMiddleware: p.RoutingHint}
+	}
+	if !o.Empty() {
 		origin = &o
 	}
 	return contract.TransferRequested{Command: contract.CommandDoTransfer, TransferID: p.TransferID,

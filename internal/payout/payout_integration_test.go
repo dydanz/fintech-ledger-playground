@@ -95,7 +95,8 @@ func newEnv(t *testing.T) *env {
 
 	pstore := payout.NewStore(e.pool)
 	e.svc = payout.NewService(pstore, payout.NewHTTPLedger(proxy.URL, payoutToken, 2*time.Second),
-		payout.Config{RetryBase: time.Millisecond, RetryMax: 5 * time.Millisecond, FirstRetry: 0})
+		payout.Config{RetryBase: time.Millisecond, RetryMax: 5 * time.Millisecond, FirstRetry: 0,
+			HintClients: []string{"payments"}}) // routing hints: payments is granted, other isn't (O4.4)
 	e.router, err = payout.NewRouter(payout.Deps{Logger: log, Service: e.svc, Ready: pstore.Ping, Clients: []config.MoneyOutClient{
 		{ID: "payments", TokenHash: token.Hash(paymentsToken)}, {ID: "other", TokenHash: token.Hash(otherToken)}}})
 	if err != nil {

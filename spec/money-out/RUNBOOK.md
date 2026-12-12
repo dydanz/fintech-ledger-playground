@@ -200,6 +200,8 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
   - Alert `money-out-pin-unavailable` (ticket, per client) fires on both. Either wait for the bank, or, with the client's agreement, retire the pin: waiting transfers then take the best route at their next look.
 - To see what a policy does before a transfer meets it, add `"client_id"` to the transfer in `POST /routing/simulate` (§3b; `--replay` has no client, so it applies none).
 
+**A one-off hint instead of a policy** (orchestrator O4.4): a client that only wants to nudge one payout can send `routing_hint: {prefer_bank_middleware: ...}` on it, once it's listed in payout-adapter's `PAYOUT_ROUTE_HINT_CLIENTS` (restart payout-adapter to change it). A hint is soft: it never overrides a drain, a breaker or the client's own policies. `GET /transfers/{id}` shows it as `routing_hint`, and the decision's scores show reason `hint`. Simulate it with `"routing_hint": {"prefer_bank_middleware": ...}` on the transfer. Anything that must hold is a policy (above).
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

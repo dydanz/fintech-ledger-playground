@@ -85,3 +85,68 @@ func TestPayoutAPIServiceClass(t *testing.T) {
 		t.Fatalf("commands = %+v", cmds)
 	}
 }
+
+// O4.4, T§7.3, Q8: a routing_hint is refused with invalid_input unless the
+// client is granted it (PAYOUT_ROUTE_HINT_CLIENTS): nothing is stored and no
+// money moves. A granted client's hint is stored, counts for idempotency,
+// and reaches MOM in the command's origin, also from the resume job.
+func TestHintRefusedWithoutGrant(t *testing.T) {
+	e := newEnv(t)
+	acct := e.account(5_000_000)
+	body := func(id, hint string) string {
+		return `{"transfer_id":"` + id + `","account_id":"` + acct + `","amount":1000,"currency":"IDR",` +
+			`"beneficiary":{"bank_code":"014","account_no":"0201245681"}` + hint + `}`
+	}
+	refused := uuid.NewString()
+	for name, c := range map[string]struct{ tok, hint string }{
+		"not granted":           {otherToken, `,"routing_hint":{"prefer_bank_middleware":"bank-middleware-a"}`},
+		"empty":                 {paymentsToken, `,"routing_hint":{"prefer_bank_middleware":""}`},
+		"not a bank middleware": {paymentsToken, `,"routing_hint":{"prefer_bank_middleware":"Bank A"}`},
+		"unknown field":         {paymentsToken, `,"routing_hint":{"prefer_bank_middleware":"bank-middleware-a","force":true}`},
+	} {
+		if w := e.http("POST", "/internal/v1/payouts", c.tok, body(refused, c.hint)); w.Code != 400 || jsonField(t, w, "error", "code") != "invalid_input" {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	e.wantEvent("payout.request", map[string]any{"outcome": "denied", "reason": "invalid_input", "level": "warn", "client_id": "other",
+		"routing_hint_granted": false})
+	if got := e.int(`SELECT count(*) FROM payout.payouts WHERE transfer_id = $1`, refused); got != 0 || e.balance(acct) != 5_000_000 {
+		t.Fatalf("a refused hint stored %d payouts, balance %d", got, e.balance(acct))
+	}
+
+	id := uuid.NewString()
+	hint := `,"routing_hint":{"prefer_bank_middleware":"bank-middleware-c"}`
+	if w := e.http("POST", "/internal/v1/payouts", paymentsToken, body(id, hint)); w.Code != 201 {
+		t.Fatalf("granted: %d %s", w.Code, w.Body)
+	}
+	want := contract.Origin{ClientID: "payments", RoutingHint: &contract.RoutingHint{PreferBankMiddleware: "bank-middleware-c"}}
+	if cmds := e.commands(id); len(cmds) != 1 || cmds[0].Origin == nil || cmds[0].Origin.RoutingHint == nil ||
+		*cmds[0].Origin.RoutingHint != *want.RoutingHint || cmds[0].Origin.ClientID != "payments" {
+		t.Fatalf("commands = %+v", cmds)
+	}
+	for name, b := range map[string]string{"other hint": body(id, `,"routing_hint":{"prefer_bank_middleware":"bank-middleware-a"}`),
+		"hint dropped": body(id, "")} {
+		if w := e.http("POST", "/internal/v1/payouts", paymentsToken, b); w.Code != 409 {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := e.http("POST", "/internal/v1/payouts", paymentsToken, body(id, hint)); w.Code != 201 {
+		t.Fatalf("same retry: %d %s", w.Code, w.Body)
+	}
+
+	// From the resume job: the hint is stored, not only held by the request.
+	r := e.request(acct, 2_000)
+	r.RoutingHint, r.HintGiven = "bank-middleware-d", true
+	e.inject(faultLost503)
+	if p, _, err := e.svc.Request(e.ctx, r); err != nil || p.Stage != payout.StageDebiting {
+		t.Fatalf("first attempt: %+v %v", p, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if err := e.svc.Resume(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cmds := e.commands(r.TransferID); len(cmds) != 1 || cmds[0].Origin == nil || cmds[0].Origin.RoutingHint == nil ||
+		cmds[0].Origin.RoutingHint.PreferBankMiddleware != "bank-middleware-d" {
+		t.Fatalf("resumed commands = %+v", cmds)
+	}
+}

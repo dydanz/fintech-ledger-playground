@@ -38,6 +38,18 @@ paths:
                   description: >-
                     Optional class of service. Without it money-out-middleware derives the class from the amount. Part
                     of the idempotency check only when sent: a retry with another class, or without it, is 409.
+                routing_hint:
+                  type: object
+                  additionalProperties: false
+                  required: [prefer_bank_middleware]
+                  description: >-
+                    Optional, and only for a client in PAYOUT_ROUTE_HINT_CLIENTS (anyone else gets 400 invalid_input,
+                    nothing moves): a soft preference for one bank middleware on this payout (orchestrator O4.4,
+                    T§7.3). money-out-middleware puts that bank middleware's routes first when they score close, and
+                    never uses a route its filters or the client's policies dropped. Anything stronger is a client
+                    policy. Part of the idempotency check only when sent.
+                  properties:
+                    prefer_bank_middleware: {type: string, pattern: '^[a-z0-9-]{1,64}$', example: bank-middleware-a}
       responses:
         "201": {description: "REQUESTED (or later): debited, the command sent", content: {application/json: {schema: {$ref: '#/components/schemas/PayoutBody'}}}}
         "202":

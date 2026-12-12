@@ -39,6 +39,7 @@ paths:
                       current_attempt: {type: integer}
                       review_reason: {type: string, enum: [inquiry_deadline, late_event, recon], description: "Why NEEDS_MANUAL_REVIEW"}
                       client_id: {type: string, description: "The caller, from the command's origin; absent when the command had none"}
+                      routing_hint: {type: string, description: "The bank middleware the command's origin.routing_hint prefers (orchestrator O4.4): soft, it orders routes and never forces one past a filter; absent without one"}
                       service_class: {type: string, enum: [instant, standard, high_value], description: "Asked for in the command's origin, or derived from the amount by routing.yaml's service_classes"}
                       sla_deadline: {type: string, format: date-time, description: "When the transfer should be final (receipt + the class's deadline); absent for a transfer from before it was recorded"}
                       routing: {type: object, description: "Every candidate kept or dropped, by which rule and why, and the config version: the decision that acted"}
@@ -177,6 +178,13 @@ paths:
                     bank_code: {type: string, pattern: '^[0-9]{3}$', description: "The beneficiary's bank"}
                     service_class: {type: string, enum: [instant, standard, high_value], description: "Default: derived from the amount by routing.yaml's service_classes, as at intake"}
                     client_id: {type: string, pattern: '^[a-z0-9_-]{1,64}$', description: "The client whose live policies apply (money-out-middleware policy, orchestrator O4.2). Default: none"}
+                    routing_hint:
+                      type: object
+                      additionalProperties: false
+                      required: [prefer_bank_middleware]
+                      description: "A one-off soft hint, as a payout's origin.routing_hint (orchestrator O4.4). Default: none"
+                      properties:
+                        prefer_bank_middleware: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
                 at: {type: string, format: date-time, description: "The routing time (rail windows, maintenance); default now"}
                 routing_yaml: {type: string, maxLength: 262144, description: "A candidate routing.yaml (version 2) to route with instead of the live one"}
       responses:

@@ -18,6 +18,7 @@ type PayoutConfig struct {
 	HTTPAddr        string           // PAYOUT_HTTP_ADDR: POST /internal/v1/payouts, /healthz, /readyz
 	DatabaseURL     string           // PAYOUT_DATABASE_URL (required): the core database
 	Clients         []MoneyOutClient // PAYOUT_CLIENTS (required): who may request payouts
+	HintClients     []string         // PAYOUT_ROUTE_HINT_CLIENTS: the clients that may send a routing_hint (orchestrator O4.4); none by default
 	LedgerURL       string           // PAYOUT_LEDGER_URL (required): ledger-api's internal API
 	LedgerToken     string           // PAYOUT_LEDGER_TOKEN or PAYOUT_LEDGER_TOKEN_FILE: client payout's token
 	LedgerTimeout   time.Duration    // PAYOUT_LEDGER_TIMEOUT: one call to ledger-api
@@ -56,6 +57,16 @@ func LoadPayout() (PayoutConfig, error) {
 		errs = append(errs, err)
 	} else {
 		cfg.Clients = clients
+	}
+	cfg.HintClients = splitList(os.Getenv("PAYOUT_ROUTE_HINT_CLIENTS"))
+	for _, id := range cfg.HintClients {
+		known := false
+		for _, c := range cfg.Clients {
+			known = known || c.ID == id
+		}
+		if !known {
+			errs = append(errs, fmt.Errorf("PAYOUT_ROUTE_HINT_CLIENTS: %q is not a client in PAYOUT_CLIENTS", id))
+		}
 	}
 	if cfg.LedgerURL == "" {
 		errs = append(errs, errors.New("PAYOUT_LEDGER_URL is required"))

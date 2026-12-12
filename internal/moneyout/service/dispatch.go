@@ -643,7 +643,7 @@ func (d *Dispatch) reroute(ctx context.Context, tx *repository.Tx, t *repository
 		}
 	}
 	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
-		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID})
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint})
 	from := t.CandidateIndex + 1
 	entry, err := json.Marshal(Reroute{AfterAttempt: a.AttemptNo, FromIndex: from, Routing: res})
 	if err != nil {

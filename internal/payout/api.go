@@ -55,6 +55,9 @@ type createBody struct {
 	Metadata    json.RawMessage      `json:"metadata,omitempty"`
 	// ServiceClass is optional (O1.2): instant, standard or high_value.
 	ServiceClass string `json:"service_class,omitempty"`
+	// RoutingHint is optional (O4.4): a soft preference for one bank
+	// middleware, only for clients in PAYOUT_ROUTE_HINT_CLIENTS.
+	RoutingHint *contract.RoutingHint `json:"routing_hint,omitempty"`
 }
 
 // View is a payout as the API shows it. It has no beneficiary account
@@ -89,9 +92,13 @@ func (h *handlers) create(c *gin.Context) {
 		coreapi.AbortError(c, http.StatusBadRequest, "invalid_input", "request body must be a single JSON object with known fields")
 		return
 	}
-	p, _, err := h.svc.Request(c.Request.Context(), Request{ClientID: c.GetString(coreapi.ClientIDKey), TransferID: b.TransferID,
+	r := Request{ClientID: c.GetString(coreapi.ClientIDKey), TransferID: b.TransferID,
 		AccountID: b.AccountID, Amount: b.Amount, Currency: b.Currency, Beneficiary: b.Beneficiary, Metadata: b.Metadata,
-		ServiceClass: b.ServiceClass, TraceID: c.GetString("trace_id")})
+		ServiceClass: b.ServiceClass, TraceID: c.GetString("trace_id")}
+	if b.RoutingHint != nil {
+		r.RoutingHint, r.HintGiven = b.RoutingHint.PreferBankMiddleware, true
+	}
+	p, _, err := h.svc.Request(c.Request.Context(), r)
 	switch {
 	case errors.Is(err, ErrInvalid):
 		coreapi.AbortError(c, http.StatusBadRequest, "invalid_input", err.Error())

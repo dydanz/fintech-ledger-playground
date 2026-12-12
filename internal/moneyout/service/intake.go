@@ -136,6 +136,9 @@ func (i *Intake) Receive(ctx context.Context, e contract.Envelope) (repository.T
 			CoreTransactionID: meta.CoreTransactionID, State: transfer.Received, Version: 1, CoreAck: "none",
 			TraceID: e.TraceID, RequestedAt: p.RequestedAt,
 			ClientID: origin.ClientID, ServiceClass: class, SLADeadlineIn: deadline, SLATargetMs: targetMs}
+		if origin.RoutingHint != nil {
+			tr.RoutingHint = origin.RoutingHint.PreferBankMiddleware
+		}
 		received, err := contract.NewEvent(contract.EventTransferReceived, contract.StreamTransfer, tr.ID, 1, i.now(), e.TraceID,
 			contract.JournalPayload{TransferID: tr.ID, ToState: string(transfer.Received), CoreTransactionID: tr.CoreTransactionID})
 		if err != nil {
