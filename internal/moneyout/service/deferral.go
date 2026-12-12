@@ -48,34 +48,52 @@ func deferTransfer(ctx context.Context, tx *repository.Tx, t *repository.Transfe
 	if !start {
 		return nil, nil
 	}
-	detail, err := json.Marshal(map[string]any{"reason": "pin_unavailable", "policy": res.Pin.Policy, "next_dispatch_at": next,
-		"sla_deadline": *t.SLADeadline, "config_version": res.ConfigVersion})
+	dm := map[string]any{"reason": "pin_unavailable", "next_dispatch_at": next, "sla_deadline": *t.SLADeadline, "config_version": res.ConfigVersion}
+	attrs := []any{"event", "transfer.defer", "outcome", "success", "transfer_id", t.ID, "client_id", t.ClientID, "service_class", t.ServiceClass}
+	msg := "transfer deferred until a pinned route is back"
+	if res.Pin != nil {
+		dm["policy"] = res.Pin.Policy
+		attrs = append(attrs, "reason", "pin_unavailable", "waiting_for", "pin", "policies", []string{res.Pin.Policy})
+	} else { // a deferrable class's closed routes (O5.5)
+		dm["reason"], dm["opens_at"] = "window_closed", res.Cutoff.OpensAt
+		attrs = append(attrs, "reason", "window_closed", "waiting_for", "window", "opens_at", *res.Cutoff.OpensAt)
+		msg = "transfer deferred until a closed route opens"
+	}
+	attrs = append(attrs, "next_dispatch_at", next, "sla_deadline", *t.SLADeadline)
+	detail, err := json.Marshal(dm)
 	if err != nil {
 		return nil, err
 	}
 	if err := record(ctx, tx, t, contract.EventTransferDeferred, now, contract.JournalPayload{AttemptNo: t.CurrentAttempt, Detail: detail}); err != nil {
 		return nil, err
 	}
-	id, client, class, deadline, policy := t.ID, t.ClientID, t.ServiceClass, *t.SLADeadline, res.Pin.Policy
 	return func(ctx context.Context) {
-		logger.FromContext(ctx).InfoContext(ctx, "transfer deferred until a pinned route is back", "event", "transfer.defer",
-			"outcome", "success", "reason", "pin_unavailable", "transfer_id", id, "client_id", client, "service_class", class,
-			"policies", []string{policy}, "next_dispatch_at", next, "sla_deadline", deadline)
+		logger.FromContext(ctx).InfoContext(ctx, msg, attrs...)
 	}, nil
 }
 
 // pinOf is the hard pin of the transfer's latest decision: the last reroute's,
 // else the routing decision's; nil without one.
-func pinOf(t repository.Transfer) *routing.Pin {
+func pinOf(t repository.Transfer) *routing.Pin { return latestOf(t).Pin }
+
+// latestOf is the transfer's latest decision: the last reroute's, else the
+// routing decision.
+func latestOf(t repository.Transfer) routing.Result {
 	var rr []Reroute
 	if json.Unmarshal(t.Reroutes, &rr) == nil && len(rr) > 0 {
-		return rr[len(rr)-1].Routing.Pin
+		return rr[len(rr)-1].Routing
 	}
 	var r routing.Result
-	if json.Unmarshal(t.Routing, &r) != nil {
-		return nil
-	}
-	return r.Pin
+	_ = json.Unmarshal(t.Routing, &r)
+	return r
+}
+
+// waits says whether the transfer's latest decision may make it wait when
+// no route is left: a hard pin (O4.3), or a deferrable class's closed
+// routes (O5.5).
+func waits(t repository.Transfer) bool {
+	r := latestOf(t)
+	return r.Pin != nil || r.Cutoff != nil
 }
 
 // pinReason is the result reason a transfer fails with for want of a
@@ -97,12 +115,20 @@ func pinReason(res routing.Result) contract.Reason {
 // fails it when it can't wait.
 func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repository.Transfer, now time.Time, deferred bool, from int,
 	add func(change, error) error) ([]note, error) {
-	pin := pinOf(*t)
+	latest := latestOf(*t)
+	pin := latest.Pin
 	attrs := []any{"event", "transfer.defer", "transfer_id", t.ID, "client_id", t.ClientID, "service_class", t.ServiceClass}
+	if pin != nil {
+		attrs = append(attrs, "waiting_for", "pin")
+	} else if latest.Cutoff != nil {
+		attrs = append(attrs, "waiting_for", "window")
+	}
 	if deferred && t.SLADeadline != nil && !now.Before(*t.SLADeadline) {
 		reason := contract.ReasonRailUnavailable
 		if pin != nil && pin.Reason != "" {
 			reason = contract.Reason(pin.Reason)
+		} else if pin == nil && len(latest.Candidates) == 0 {
+			reason = contract.Reason(latest.NoCandidateReason()) // CUTOFF when a window closed it (O5.5)
 		}
 		if err := add(finish(ctx, tx, t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: reason, Attempts: t.CurrentAttempt})); err != nil {
 			return nil, err
@@ -157,15 +183,18 @@ func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repositor
 	if err := add(finish(ctx, tx, t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: reason, Attempts: t.CurrentAttempt})); err != nil {
 		return nil, err
 	}
-	if res.Pin != nil && res.Pin.NoTime { // a pinned route may come back, but too late to finish (O5.2)
+	if (res.Pin != nil && res.Pin.NoTime) || (res.Pin == nil && res.Cutoff != nil && res.Cutoff.NoTime) { // a route may come back, but too late to finish (O5.2, O5.5)
 		return []note{d.noTime(*t, t.CurrentAttempt, routing.Candidate{}, "deferral", reason)}, nil
 	}
 	if !deferred { // failed as before deferral existed: the state change says it
 		return nil, nil
 	}
-	attrs = append(attrs, "policies", policiesOf(res), "outcome", "failure", "reason", "unsatisfiable", "result_reason", string(reason))
+	if ids := policiesOf(res); len(ids) > 0 {
+		attrs = append(attrs, "policies", ids)
+	}
+	attrs = append(attrs, "outcome", "failure", "reason", "unsatisfiable", "result_reason", string(reason))
 	return []note{func(ctx context.Context) {
-		logger.FromContext(ctx).WarnContext(ctx, "deferred transfer's pinned routes can no longer take it; failed", attrs...)
+		logger.FromContext(ctx).WarnContext(ctx, "deferred transfer's routes can no longer take it; failed", attrs...)
 	}}, nil
 }
 

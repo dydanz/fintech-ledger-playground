@@ -379,10 +379,11 @@ groups:
               queryType: instant
               # Orchestrator O4.3 (T§11.3): transfers deferred (transfer.defer success), failed at their deadline or
               # unsatisfiable (transfer.defer failure), or failed at routing (transfer.route policy_unsatisfiable)
-              # because a client's hard pin leaves no usable route. One alert instance per client.
+              # because a client's hard pin leaves no usable route. One alert instance per client. A deferrable
+              # class waiting for a closed window (O5.5, waiting_for="window") is expected and doesn't count.
               expr: >-
                 sum by (client_id) (count_over_time({service="money-out-middleware"} | json
-                | event="transfer.defer" or reason="policy_unsatisfiable" [15m]))
+                | (event="transfer.defer" and waiting_for!="window") or reason="policy_unsatisfiable" [15m]))
           - refId: B
             datasourceUid: __expr__
             model:

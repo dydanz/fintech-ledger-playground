@@ -76,19 +76,46 @@ type windowRule struct{ cfg *Config }
 func (windowRule) Name() string { return RuleWindow }
 
 func (r windowRule) Apply(_ context.Context, req Request, in []Candidate) ([]Candidate, []Decision) {
-	now := req.Now.In(wib)
-	minute := now.Hour()*60 + now.Minute()
-	weekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
 	return filter(r.Name(), in, func(c Candidate) (bool, string) {
-		w, ok := r.cfg.Windows[c.Rail]
-		if !ok {
-			return true, ""
-		}
-		if (w.WeekdaysOnly && weekend) || minute < w.open || minute >= w.close {
+		if !r.cfg.RailOpen(c.Rail, req.Now) {
 			return false, "outside_window"
 		}
 		return true, ""
 	})
+}
+
+// RailOpen says whether rail's window holds t; a rail without one is
+// always open.
+func (c *Config) RailOpen(rail string, t time.Time) bool {
+	w, ok := c.Windows[rail]
+	if !ok {
+		return true
+	}
+	t = t.In(wib)
+	minute := t.Hour()*60 + t.Minute()
+	weekend := t.Weekday() == time.Saturday || t.Weekday() == time.Sunday
+	return !(w.WeekdaysOnly && weekend) && minute >= w.open && minute < w.close
+}
+
+// reopenHorizon bounds Reopens's search: a route closed for longer is
+// treated as not reopening.
+const reopenHorizon = 8 * 24 * time.Hour
+
+// Reopens is the first time from now when the route is out of both its
+// rail's window and its bank's maintenance (orchestrator O5.5): now when
+// it's open, else the start of the first open minute within
+// reopenHorizon; zero when none.
+func (c *Config) Reopens(cand Candidate, now time.Time) time.Time {
+	open := func(t time.Time) bool { return c.RailOpen(cand.Rail, t) && !c.InMaintenance(cand.BankMiddleware, t) }
+	if open(now) {
+		return now
+	}
+	for t := now.Truncate(time.Minute).Add(time.Minute); t.Sub(now) <= reopenHorizon; t = t.Add(time.Minute) {
+		if open(t) {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 // breakerRule skips a candidate whose breaker is open (P§3.3), as last
