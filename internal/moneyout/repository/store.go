@@ -497,6 +497,41 @@ func (s *Store) ListDispatchable(ctx context.Context, now time.Time, limit int) 
 		AND (next_dispatch_at IS NULL OR next_dispatch_at <= $1) ORDER BY updated_at LIMIT $2`, now, limit)
 }
 
+// Overdue is a transfer past its deadline with an attempt open (O5.2).
+type Overdue struct {
+	TransferID, ServiceClass, ClientID, State, BankMiddleware, Rail string
+	AttemptNo                                                       int
+	SLADeadline, CreatedAt                                          time.Time
+}
+
+// MarkOverdueOpen marks up to limit transfers past their sla_deadline with
+// an attempt open (DISPATCHING, ACCEPTED, PROCESSING, UNKNOWN), not marked
+// before, and returns them: each is returned once (orchestrator O5.2).
+func (s *Store) MarkOverdueOpen(ctx context.Context, now time.Time, limit int) ([]Overdue, error) {
+	rows, err := s.db.Query(ctx, `WITH due AS (
+			SELECT transfer_id FROM transfers WHERE sla_overdue_at IS NULL AND sla_deadline < $1
+			AND state IN ('DISPATCHING', 'ACCEPTED', 'PROCESSING', 'UNKNOWN') ORDER BY sla_deadline LIMIT $2 FOR UPDATE SKIP LOCKED)
+		UPDATE transfers t SET sla_overdue_at = $1 FROM due WHERE t.transfer_id = due.transfer_id
+		RETURNING t.transfer_id::text, coalesce(t.service_class, ''), coalesce(t.client_id, ''), t.state, t.current_attempt,
+			coalesce((SELECT a.bank_middleware FROM attempts a WHERE a.transfer_id = t.transfer_id AND a.attempt_no = t.current_attempt), ''),
+			coalesce((SELECT a.rail FROM attempts a WHERE a.transfer_id = t.transfer_id AND a.attempt_no = t.current_attempt), ''),
+			t.sla_deadline, t.created_at`, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("mark overdue: %w", err)
+	}
+	defer rows.Close()
+	var out []Overdue
+	for rows.Next() {
+		var o Overdue
+		if err := rows.Scan(&o.TransferID, &o.ServiceClass, &o.ClientID, &o.State, &o.AttemptNo, &o.BankMiddleware, &o.Rail,
+			&o.SLADeadline, &o.CreatedAt); err != nil {
+			return nil, fmt.Errorf("mark overdue: %w", err)
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
 // AttemptRef names an attempt.
 type AttemptRef struct {
 	TransferID string

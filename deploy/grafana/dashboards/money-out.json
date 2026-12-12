@@ -1607,6 +1607,51 @@
         }
       ],
       "description": "Orchestrator O4.3 (T§9.4, §11.2): transfers under a client's hard pin with no usable route. defer success pin_unavailable: started waiting in ROUTED (journaled TransferDeferred); route back: a pinned route returned and the transfer was dispatched; defer failure deadline: failed RAIL_UNAVAILABLE (or CUTOFF) at its sla_deadline, the core voids the debit; defer failure unsatisfiable: its pinned routes can no longer take it; policy_unsatisfiable: failed at routing (on_unavailable fail, or no pinned route can ever take it). Alert money-out-pin-unavailable, by client."
+    },
+    {
+      "id": 45,
+      "type": "timeseries",
+      "title": "Orchestrator: time budget (transfer.sla by reason and step)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 193
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (reason, step) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.sla\" [5m]))",
+          "legendFormat": "{{reason}} {{step}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.sla\" and reason=\"deadline_passed_open\" [5m]))",
+          "legendFormat": "open past deadline on {{bank_middleware}}"
+        }
+      ],
+      "description": "Orchestrator O5.2 (T§9.2, §11.2): no_time: a same-node retry, failover or deferral that couldn't finish by the transfer's sla_deadline wasn't started; deadline_failed: the deadline passed with no attempt open, the transfer failed and the core voids the debit; deadline_passed_open: the deadline passed while an attempt was open, the transfer is NOT failed (the bank may be paying) and is still inquired, logged once per transfer; pg_error (error level): the overdue transfers couldn't be read."
     }
   ]
 }

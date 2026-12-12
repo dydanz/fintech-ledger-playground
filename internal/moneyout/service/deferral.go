@@ -126,7 +126,19 @@ func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repositor
 		}
 	}
 	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
-		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint})
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint,
+		Deadline: deadlineOf(*t)})
+	if len(res.Candidates) > 0 && !d.fits(*t, res.Candidates[0], now) { // a pinned route is back, too late to finish (O5.2)
+		reason, bmw, rail, err := lastFailure(ctx, tx, *t)
+		if err != nil {
+			return nil, err
+		}
+		if err := add(finish(ctx, tx, t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: reason, BankMiddleware: bmw,
+			Rail: rail, Attempts: t.CurrentAttempt})); err != nil {
+			return nil, err
+		}
+		return []note{d.noTime(*t, t.CurrentAttempt, res.Candidates[0], "deferral", reason)}, nil
+	}
 	if len(res.Candidates) > 0 {
 		cause := "no_route_left"
 		if deferred {
@@ -144,6 +156,9 @@ func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repositor
 	reason := pinReason(res)
 	if err := add(finish(ctx, tx, t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: reason, Attempts: t.CurrentAttempt})); err != nil {
 		return nil, err
+	}
+	if res.Pin != nil && res.Pin.NoTime { // a pinned route may come back, but too late to finish (O5.2)
+		return []note{d.noTime(*t, t.CurrentAttempt, routing.Candidate{}, "deferral", reason)}, nil
 	}
 	if !deferred { // failed as before deferral existed: the state change says it
 		return nil, nil

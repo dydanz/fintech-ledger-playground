@@ -210,6 +210,13 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
 - **`bank_degraded`, `bank_down`**: the route has too few calls of its own, and another route of the same bank middleware is degraded or has its breaker open. It follows that route back (`bank_recovered`).
 - **`late_event`** (error level, after a `money-out-late-event` alert): a bank reported money moved on an attempt MOM had given up on. The route stays degraded for `health.late_event_quarantine` (30 min) and then is judged on its numbers again (`quarantine_ended`). Handle the transfer first (§2). To keep the route out for longer, drain it (§3a); to put it back sooner there's no command: the quarantine is meant to outlast the investigation.
 
+## 3f. A transfer past its deadline
+
+`transfer.sla` (panel "time budget" in `money-out.json`, orchestrator O5.2) says what MOM did when a transfer ran out of time:
+
+- **`deadline_passed_open`**: an attempt was open at the deadline. MOM doesn't fail it, because the bank may be paying; it keeps inquiring, and the bank's answer finishes it (or, after `MOM_INQUIRY_FOR`, it's parked for review, §2). Nothing to do unless many pile up on one bank middleware: then look at that bank (§3e, §3a).
+- **`deadline_failed`** and **`no_time`**: the transfer failed (or didn't retry) rather than finish late; the core voided the debit, so the user has the money back. A burst on one route means its time to final has grown past the class's `deadline`.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

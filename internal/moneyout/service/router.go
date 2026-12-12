@@ -122,7 +122,7 @@ func (r *Router) route(ctx context.Context, id string) error {
 		amount, curr, class, client, hint = t.Amount, t.Currency, t.ServiceClass, t.ClientID, t.RoutingHint
 		now := r.now()
 		res, shadow = r.decide(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
-			ServiceClass: t.ServiceClass, ClientID: t.ClientID, Hint: t.RoutingHint})
+			ServiceClass: t.ServiceClass, ClientID: t.ClientID, Hint: t.RoutingHint, Deadline: deadlineOf(t)})
 		stored, err := json.Marshal(res)
 		if err != nil {
 			return err
@@ -192,8 +192,8 @@ func (r *Router) route(ctx context.Context, id string) error {
 			"config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
 	case len(res.Candidates) == 0 && res.Pin != nil:
 		log.WarnContext(ctx, "transfer's hard pin leaves no route; failed", append(attrs, "outcome", "denied", "reason", "policy_unsatisfiable",
-			"result_reason", string(pinReason(res)), "on_unavailable", res.Pin.OnUnavailable, "config_version", res.ConfigVersion,
-			"amount", amount, "currency", curr)...)
+			"result_reason", string(pinReason(res)), "on_unavailable", res.Pin.OnUnavailable, "no_time", res.Pin.NoTime,
+			"config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
 	case len(res.Candidates) == 0:
 		log.WarnContext(ctx, "transfer has no route; failed", append(attrs, "outcome", "denied", "reason", "no_candidate",
 			"result_reason", res.NoCandidateReason(), "config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)

@@ -67,6 +67,9 @@ func newDeferEnv(t *testing.T, routes string, on policy.OnUnavailable, o dopts, 
 
 var drained = routing.RouteHealth{State: "down", Drained: true}
 
+// drainedFast is a drained route measured at 100 ms to final (O5.2).
+var drainedFast = routing.RouteHealth{State: "down", Drained: true, Calls: 50, Finals: 50, FinalP95: 100 * time.Millisecond}
+
 // runJobs runs the router, the dispatcher and the inquiries once each.
 func (e deferEnv) runJobs() {
 	e.t.Helper()
@@ -181,9 +184,12 @@ func TestDeferredUntilRouteReturns(t *testing.T) {
 // (which voids the debit), logged as transfer.defer failure/deadline. It
 // never goes through another route. With a recheck (1 min) longer than the
 // time left, it comes up at the deadline itself, not a recheck later.
+//
+// bmw-c is measured at 100 ms to final, so the 1.5 s left is enough for a
+// deferral to be worth starting (O5.2's time budget).
 func TestDeferredFailsAtDeadline(t *testing.T) {
 	e := newDeferEnv(t, deferRoutes, policy.Defer, dopts{deferRecheck: time.Minute})
-	e.health.set("bmw-c/BIFAST", drained)
+	e.health.set("bmw-c/BIFAST", drainedFast)
 	id := e.receiveOrigin("payments", "750965.00")
 	e.deadlineIn(id, 1500*time.Millisecond)
 	tr := e.drive(id, transfer.Failed, transfer.Succeeded)
