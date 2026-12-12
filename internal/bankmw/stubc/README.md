@@ -77,7 +77,15 @@ A repeated webhook is answered `200` and ignored (`duplicate: true`). A replayed
 
 `bank_raw_code` carries the bank's `error`, `aaa_status`, `final_state` or `acct_status`, unchanged.
 
-**Fee (T§12.1 #7, Q9).** S:C debits `remit_amt + fee_amt` from the source vault, and the beneficiary gets `remit_amt`. Q9 (decided 2026-11-25): the aggregator bears the fee, outside the user's ledger, not in this phase. So the BMW ignores `fee_amt` and `debited_amt`, and nothing records them: the vault at bank C drops by the sum of fees more than the payouts MOM records, and only bank C's statement shows the fees.
+**Fee (T§12.1 #7, Q9; orchestrator O3.3).** S:C debits `remit_amt + fee_amt` from the source vault, and the beneficiary gets `remit_amt`. Q9 (decided 2026-11-25): the aggregator bears the fee, outside the user's ledger; nothing is booked. Since orchestrator O3.3 the BMW reports it, so MOM can compare what a route cost with what it expected:
+
+| S:C | Canonical result |
+| :--- | :--- |
+| ACK-2 `fee_amt` (non-negative; kept by the session) | `fee` = `{value: fee_amt, currency: IDR}` on the `SUCCEEDED` result, from execute or from the session's status poll |
+| Any other status | no `fee`: nothing was debited |
+| MOM's status inquiry after a restart (the session is gone; the status answer has no fee) | no `fee`: MOM keeps the attempt's expected cost |
+
+`debited_amt` (execute's answer) is still ignored: it is `remit_amt + fee_amt`, and ACK-2 already said the fee.
 
 ## Configuration
 
@@ -99,4 +107,4 @@ The shared settings are listed in `internal/config/bankmw.go`.
 - **Rails:** `BIFAST`. It is BIFAST's second candidate, after bank-middleware-a.
 - **Status-inquiry look-back:** `inquiry_lookback_days`, default 31 (A).
 - **Never retried on the same node once it reached the bank:** a dropped ACK-2 ends `FAILED OTHER` with `retry_elsewhere`, so MOM fails over without executing (P§5 #9). After a restart, the sessions are gone and the status poll resolves them (#10).
-- **e2e:** P§5 #1 (C), #9, #10.
+- **e2e:** P§5 #1 (C), #9, #10; orchestrator `TestOrch_10_BankCFeeRecorded` (the fee reaches MOM).

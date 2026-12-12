@@ -30,6 +30,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"fintech-ledger-playground/internal/bankmw"
+	"fintech-ledger-playground/internal/ledger"
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/moneyout/contract"
 )
@@ -136,6 +137,7 @@ type session struct {
 
 	mu               sync.Mutex
 	gotAck1, gotAck2 bool
+	fee              *int64 // fee_amt from ACK-2 (orchestrator O3.3)
 	ack1             chan ack1
 	ack2             chan ack2
 }
@@ -374,9 +376,25 @@ func (b *Bank) execute(ctx context.Context, s *session, token string) contract.B
 	case r.Status == http.StatusGone:
 		return failed(contract.ReasonOther, true, true, r.Code) // EXECUTION_EXPIRED: never executed
 	case (r.Status == http.StatusOK || r.Status == http.StatusAccepted) && json.Unmarshal(r.Body, &out) == nil:
-		return out.result()
+		return s.withFee(out.result())
 	}
 	return unknown(r.Code) // a timeout, 5xx, a used or refused token: the poll decides
+}
+
+// withFee adds the fee ACK-2 stated to a SUCCEEDED result (T§6.3,
+// orchestrator O3.3): S:C debits fee_amt on top of the amount only when it
+// settles. Other statuses moved no money, so they carry none.
+func (s *session) withFee(res contract.BankResult) contract.BankResult {
+	if res.Status != contract.StatusSucceeded {
+		return res
+	}
+	s.mu.Lock()
+	fee := s.fee
+	s.mu.Unlock()
+	if fee != nil {
+		res.Fee = &contract.Amount{Value: contract.FormatMoney(ledger.Money{Amount: *fee, Currency: "IDR"}), Currency: "IDR"}
+	}
+	return res
 }
 
 type statusAnswer struct {
@@ -413,6 +431,14 @@ func (b *Bank) InquireStatus(ctx context.Context, q contract.StatusInquiry) cont
 	var out statusAnswer
 	if r.Status != http.StatusOK || json.Unmarshal(r.Body, &out) != nil {
 		return unknown(r.Code)
+	}
+	// The status answer has no fee: only a live session knows it, from
+	// ACK-2. After a restart MOM gets none and keeps the expected cost.
+	b.mu.Lock()
+	s := b.sessions[requestID]
+	b.mu.Unlock()
+	if s != nil {
+		return s.withFee(out.result())
 	}
 	return out.result()
 }
@@ -472,6 +498,7 @@ type webhookBody struct {
 	AcctStatus   string   `json:"acct_status"`
 	AcctNo       string   `json:"bank_acct_no"`
 	RemitAmt     *int64   `json:"remit_amt"`
+	FeeAmt       *int64   `json:"fee_amt"`
 	Token        string   `json:"execution_token"`
 	Deadline     string   `json:"execution_deadline"`
 }
@@ -566,6 +593,9 @@ func (b *Bank) webhook(stage, event string) gin.HandlerFunc {
 					return
 				}
 				s.gotAck2 = true
+				if w.FeeAmt != nil && *w.FeeAmt >= 0 {
+					s.fee = w.FeeAmt
+				}
 				s.ack2 <- a
 			}
 		}
