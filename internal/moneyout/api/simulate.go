@@ -41,6 +41,7 @@ type simulateRequest struct {
 		Amount       contract.Amount `json:"amount"`
 		BankCode     string          `json:"bank_code"`
 		ServiceClass string          `json:"service_class"` // "": derived from the amount, as at intake
+		ClientID     string          `json:"client_id"`     // the client whose policies apply (O4.2); "": none
 	} `json:"transfer"`
 	At          *time.Time `json:"at"`           // default now
 	RoutingYAML string     `json:"routing_yaml"` // default the live file
@@ -96,7 +97,8 @@ func (h *handlers) simulate(c *gin.Context) {
 		at = *req.At
 	}
 	res := chain.Route(c.Request.Context(), routing.Request{TransferID: req.Transfer.TransferID, Amount: money.Amount,
-		Currency: money.Currency, BankCode: req.Transfer.BankCode, Now: at, ServiceClass: req.Transfer.ServiceClass})
+		Currency: money.Currency, BankCode: req.Transfer.BankCode, Now: at, ServiceClass: req.Transfer.ServiceClass,
+		ClientID: req.Transfer.ClientID})
 	c.JSON(http.StatusOK, simulateResponse{Config: which, At: at, Decision: res})
 }
 

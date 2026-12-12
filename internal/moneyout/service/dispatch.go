@@ -628,7 +628,7 @@ func (d *Dispatch) reroute(ctx context.Context, tx *repository.Tx, t *repository
 		}
 	}
 	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
-		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude})
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID})
 	from := t.CandidateIndex + 1
 	entry, err := json.Marshal(Reroute{AfterAttempt: a.AttemptNo, FromIndex: from, Routing: res})
 	if err != nil {
@@ -648,6 +648,9 @@ func (d *Dispatch) reroute(ctx context.Context, tx *repository.Tx, t *repository
 	attrs := []any{"event", "transfer.reroute", "transfer_id", t.ID, "attempt_no", a.AttemptNo, "from_bank_middleware", a.BankMiddleware,
 		"from_rail", a.Rail, "result_reason", a.Reason, "service_class", t.ServiceClass, "client_id", t.ClientID,
 		"config_version", res.ConfigVersion}
+	if ids := policiesOf(res); len(ids) > 0 {
+		attrs = append(attrs, "policies", ids)
+	}
 	if len(res.Candidates) == 0 {
 		if err := add(finish(ctx, tx, t, now, result)); err != nil {
 			return nil, err

@@ -8,8 +8,8 @@ import (
 // The scorers of T§8.3.
 func init() {
 	RegisterScorer("home_bank", func(c *Config, _ Deps) (Scorer, error) { return homeBankScorer{c, "home_bank"}, nil })
-	// preference is 1 for a preferred route: today the home bank; client
-	// policies and hints add theirs in O4.
+	// preference is 1 for a preferred route: one a client's soft pin or
+	// prefer names (O4.2), else the home bank; hints add theirs in O4.4.
 	RegisterScorer("preference", func(c *Config, _ Deps) (Scorer, error) { return homeBankScorer{c, "preference"}, nil })
 	RegisterScorer("risk", func(c *Config, d Deps) (Scorer, error) { return riskScorer{c, d.Health}, nil })
 	RegisterScorer("speed", func(c *Config, d Deps) (Scorer, error) { return speedScorer{c, d.Health}, nil })
@@ -118,6 +118,11 @@ type homeBankScorer struct {
 func (s homeBankScorer) Name() string { return s.name }
 
 func (s homeBankScorer) Score(_ context.Context, req Request, c Candidate) (Component, string) {
+	if s.name == "preference" { // the engine v2's: client policies first (O4.2), then the home bank
+		if comp, reason := policyPreference(req, c); comp > 0 {
+			return comp, reason
+		}
+	}
 	if b := s.cfg.bmw(c.BankMiddleware); b.HomeBank != "" && b.HomeBank == req.BankCode {
 		return 1, "home_bank_preferred"
 	}

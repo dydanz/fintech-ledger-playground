@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fintech-ledger-playground/internal/moneyout/policy"
 	"fmt"
 	"maps"
 	"math"
@@ -184,6 +185,13 @@ type Deps struct {
 	Breakers BreakerView // nil: no breaker is open
 	Health   HealthView  // nil: no measurements, no drained route
 	Usage    UsageView   // nil: every route's month count is 0 (the base fee)
+	Policies PolicyView  // nil: no client policy applies (orchestrator O4.2)
+}
+
+// PolicyView is the client policies that apply to a transfer, from the
+// instance's cache (policy.Cache, orchestrator O4.1): routing never queries.
+type PolicyView interface {
+	Match(r policy.Request, at time.Time) []policy.Policy
 }
 
 // UsageView is how many transfers each route has carried this month
@@ -309,7 +317,7 @@ func ParseMode(b []byte, deps Deps, mode Mode) (*Chain, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(b)
-	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health, usage: deps.Usage}
+	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health, usage: deps.Usage, policies: deps.Policies}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	if cfg.Version == 2 && mode == ModeV2 {

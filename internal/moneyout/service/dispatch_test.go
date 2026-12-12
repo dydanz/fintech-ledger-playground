@@ -127,6 +127,8 @@ type dopts struct {
 	routes string
 	health routing.HealthView
 	mode   service.RoutingMode
+	// policies are the client policies both chains get (orchestrator O4.2).
+	policies routing.PolicyView
 }
 
 func newDispatchEnv(t *testing.T, o dopts) *denv {
@@ -175,7 +177,7 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	}
 	var src service.RouteSource = staticRoutes{c}
 	if o.routes != "" {
-		deps := routing.Deps{Health: o.health}
+		deps := routing.Deps{Health: o.health, Policies: o.policies}
 		v1, err := routing.ParseMode([]byte(o.routes), deps, routing.ModeV1)
 		if err != nil {
 			t.Fatal(err)

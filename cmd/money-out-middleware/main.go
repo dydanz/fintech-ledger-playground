@@ -111,7 +111,15 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	routeHealth := health.NewSnapshot(store, func() *routing.Config { return routes.Chain().Config() }, breakers, th)
 
 	// No routing, no start: there's no previous chain to fall back on.
-	routes, err = routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth})
+	// Every instance: the client policies the engine v2 applies (orchestrator
+	// O4). Loaded before anything routes, so no transfer is routed without
+	// a hard pin that exists (Review Focus 3); Run keeps it current.
+	policies := policy.NewCache(store)
+	if err := policies.Reload(ctx); err != nil {
+		return fmt.Errorf("client policies: %w", err)
+	}
+	routes, err = routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth,
+		Policies: policies})
 	if err != nil {
 		return err
 	}
@@ -185,7 +193,6 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	jobs = append(jobs, worker.Job{Name: "recon", Interval: time.Minute, Run: rec.RunDue},
 		worker.Job{Name: "route_stats", Interval: cfg.HealthInterval, Run: health.NewJob(store).Run})
 
-	policies := policy.NewCache(store) // every instance: the client policies routing applies (orchestrator O4)
 	var wg sync.WaitGroup
 	wg.Add(7)
 	go func() {
@@ -241,8 +248,9 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	}
 	router, err := moapi.NewRouter(moapi.Deps{Logger: log, Transfers: store, TrustedProxies: cfg.TrustedProxies, Clients: cfg.Clients,
 		Breakers: breakers, Pairs: pairs, Recon: store, Health: routeHealth, SLA: store,
-		Simulator: &moapi.Simulator{Routes: routes, Deps: routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth}},
-		Ready:     func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
+		Simulator: &moapi.Simulator{Routes: routes, Deps: routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth,
+			Policies: policies}},
+		Ready: func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
 	if err != nil {
 		return err
 	}
