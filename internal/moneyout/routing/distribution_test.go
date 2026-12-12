@@ -74,6 +74,9 @@ func TestMaxShareHolds(t *testing.T) {
 	for i := range 1000 {
 		res := c.Route(ctx, distReq(i))
 		first := res.Candidates[0].BankMiddleware + "/" + res.Candidates[0].Rail
+		if i < 20 && distributed(res) == routing.ReasonMaxShare { // under health.min_calls: too few calls to judge a share
+			t.Fatalf("transfer %d moved by max_share with %d calls in the window, under min_calls 20", i, len(h.last))
+		}
 		h.sent(first)
 		if i >= 200 {
 			got[first]++
@@ -222,4 +225,14 @@ func TestDistributionValidation(t *testing.T) {
 	if _, err := routing.Parse([]byte(v2dist("{max_share: 0.7, exploration: 0.02, recovery_ramp: [0.05, 0.25, 0.5]}"))); err != nil {
 		t.Fatalf("valid: %v", err)
 	}
+}
+
+// distributed is the reason the distribution step gave on the decision, or "".
+func distributed(r routing.Result) string {
+	for _, d := range r.Decisions {
+		if d.Rule == routing.RuleDistribution {
+			return d.Reason
+		}
+	}
+	return ""
 }

@@ -94,9 +94,10 @@ func TestConfigV1StillLoads(t *testing.T) {
 		}
 	}
 	for name, add := range map[string]string{
-		"filters": "filters: [bmw_enabled]",
-		"scorers": "scorers: [risk]",
-		"health":  "health: {window: 5m}",
+		"filters":      "filters: [bmw_enabled]",
+		"scorers":      "scorers: [risk]",
+		"health":       "health: {window: 5m}",
+		"distribution": "distribution: {max_share: 0.7}",
 	} {
 		if _, err := routing.Parse([]byte(sample + add + "\n")); err == nil || !strings.Contains(err.Error(), "need version 2") {
 			t.Errorf("v1 with %s: %v", name, err)
