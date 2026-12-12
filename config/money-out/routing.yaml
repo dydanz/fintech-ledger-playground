@@ -31,12 +31,17 @@ rail_order: [INTRABANK, BIFAST, RTOL, SKNBI, RTGS]
 # limits is the bank middleware's bulkhead (O5.3, T§9.5): calls in flight
 # (transfers and inquiries together; 16 without), calls started per second
 # (none without), and one call's timeout below MOM_BMW_TIMEOUT (it must be
-# below MOM_STALE_DISPATCH).
+# below MOM_STALE_DISPATCH). quota caps a rail's use per WIB business date
+# (O5.6, T§9.7): daily_amount (IDR) and/or daily_count, counted when an
+# attempt is claimed and given back when it never reached the bank; the
+# route_quota filter skips a used-up route, and the claim enforces the cap
+# exactly (another route takes the transfer). Its use: prefunded liquidity.
 bank_middlewares:
   - name: bank-middleware-a
     rails: [BIFAST, RTOL]          # (A): S:A shows only channel BIFAST
     declared_sla: {availability: 99.5, p95_final: 10s}              # (A)
     limits: {concurrency: 20, rate_per_s: 50, timeout: 15s}          # (A): T§10.3's example; BIFAST answers in seconds
+    quota: {BIFAST: {daily_amount: 50000000000}}                     # (A): T§10.3's example, 50 bn IDR a day of prefunded liquidity
     maintenance: [{weekday: SUN, open: "23:00", close: "01:00"}]    # (A): Sunday night, past midnight
   - name: bank-middleware-b
     rails: [INTRABANK]             # S:B's transfer has no beneficiary bank code: only to its own bank (BMW-B README; narrows T§11.4's draft)
@@ -122,8 +127,17 @@ health:
   recover_margin: 0.01
   late_event_quarantine: 30m   # a late event marks its route degraded this long (O5.1)
 
+# How the engine v2 spreads transfers after ordering them (O5.6, T§9.6):
+# max_share, the most of the window's calls among a transfer's candidates
+# its first route keeps while another healthy one remains (counted once
+# they reach health.min_calls); exploration, the share of transfers sent to
+# a healthy route that isn't first, so every route keeps fresh numbers; and
+# recovery_ramp, the share of its transfers a route back from degraded or
+# down keeps, one step per health window. Never against a client policy or a
+# routing hint, never at a failover; routing v1 ignores it.
+distribution: {max_share: 0.7, exploration: 0.02, recovery_ramp: [0.05, 0.25, 0.5]}
+
 # In order. Each is a registered filter class (internal/moneyout/routing).
-# route_quota (O5.6) is added by its phase.
 filters:
   - bmw_enabled            # the kill switch: add `enabled: false` to a bank middleware
   - rail_capability
@@ -132,6 +146,7 @@ filters:
   - maintenance_window     # engine v2 only: a bank in its declared maintenance window is skipped
   - route_drained          # an operator's `route drain` skips the route (O2.2); inquiries continue. Routing v1 runs it too
   - client_policy          # engine v2 only: a client's excludes and pins (`money-out-middleware policy`, O4.2); never overrides the filters around it
+  - route_quota            # engine v2 only: a route whose daily quota can't take the transfer is skipped (O5.6); the dispatcher's claim enforces it in every mode
   - breaker_open           # an open circuit breaker skips the candidate (M4.3); the dispatcher checks again before each attempt
   - health_gate            # engine v2 only: a degraded route (or one whose bank's other rails are), or one over the class's max_risk, is skipped while a better one remains; never the last (O5.1)
   - sla_feasible           # engine v2 only: a route whose p95 time to final (measured, else declared_sla) ends after the transfer's deadline is skipped while one that fits remains (O5.2)

@@ -135,6 +135,8 @@ type dopts struct {
 	// runWait is DispatchConfig.RunWait (O5.3); 0: a run waits for all its
 	// calls, as the other tests expect.
 	runWait time.Duration
+	// usage is the chains' usage view (route_quota, O5.6); nil: none.
+	usage routing.UsageView
 }
 
 func newDispatchEnv(t *testing.T, o dopts) *denv {
@@ -183,7 +185,7 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	}
 	var src service.RouteSource = staticRoutes{c}
 	if o.routes != "" {
-		deps := routing.Deps{Health: o.health, Policies: o.policies}
+		deps := routing.Deps{Health: o.health, Policies: o.policies, Usage: o.usage}
 		if e.breakers != nil { // the file lists breaker_open itself
 			deps.Breakers = e.breakers
 		}

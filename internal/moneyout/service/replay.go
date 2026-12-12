@@ -57,6 +57,9 @@ func (p *pastHealth) SnapshotAt() time.Time { return p.v.SnapshotAt() }
 func (p *pastHealth) MonthCount(bmw, rail string, at time.Time) int64 {
 	return p.v.MonthCount(bmw, rail, at)
 }
+func (p *pastHealth) DayUsage(bmw, rail string, at time.Time) (int64, int64) {
+	return p.v.DayUsage(bmw, rail, at)
+}
 
 // Replay routes a day's routed transfers again, through the live and the
 // candidate config, each transfer at its own routing time, with the route

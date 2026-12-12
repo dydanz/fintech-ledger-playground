@@ -15,25 +15,52 @@ type RouteUsage struct {
 	Amount         int64 // minor units of the transfers' currency
 }
 
+// UsageCap is a route's daily quota (orchestrator O5.6, T§9.7): 0 is no
+// cap.
+type UsageCap struct {
+	Count  int64
+	Amount int64 // minor units
+}
+
 // ClaimUsage counts one attempt of amount on the route, on the WIB business
 // date of at, in the transaction that claims the attempt (T§9.7, planning
-// change 6). It returns that date, and how many attempts the route had
-// already carried in the date's WIB calendar month: the count a volume tier
-// is priced on (T§6.1). Two claims racing on one route both count (the
-// row's lock orders them), and may both be priced on the same month count.
-func (x *Tx) ClaimUsage(ctx context.Context, bankMiddleware, rail string, amount int64, at time.Time) (day time.Time, monthBefore int64, err error) {
+// change 6), unless that would take the date's count or amount over limit:
+// then nothing is counted and ok is false (O5.6). It returns that date, and
+// how many attempts the route had already carried in the date's WIB
+// calendar month: the count a volume tier is priced on (T§6.1). Two claims
+// racing on one route are ordered by the row's lock, and the second judges
+// the cap on the first's count (Review Focus 6: one gets the last of the
+// quota, the other is refused); both may be priced on the same month count.
+func (x *Tx) ClaimUsage(ctx context.Context, bankMiddleware, rail string, amount int64, at time.Time, limit UsageCap) (day time.Time, monthBefore int64, ok bool, err error) {
 	err = x.tx.QueryRow(ctx, `SELECT d, (SELECT coalesce(sum(count), 0) FROM route_usage_daily
 			WHERE bank_middleware = $1 AND rail = $2 AND business_date >= date_trunc('month', d)::date AND business_date <= d)::bigint
 		FROM (SELECT ($3::timestamptz AT TIME ZONE 'Asia/Jakarta')::date AS d) x`, bankMiddleware, rail, at).Scan(&day, &monthBefore)
 	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("read route usage: %w", err)
+		return time.Time{}, 0, false, fmt.Errorf("read route usage: %w", err)
 	}
-	if _, err = x.tx.Exec(ctx, `INSERT INTO route_usage_daily (bank_middleware, rail, business_date, count, amount) VALUES ($1, $2, $3, 1, $4)
+	// The insert's own row is judged by the SELECT's WHERE; a row already
+	// there (or inserted meanwhile by a claim this one waited for) by the
+	// update's, on its latest version.
+	tag, err := x.tx.Exec(ctx, `INSERT INTO route_usage_daily (bank_middleware, rail, business_date, count, amount)
+		SELECT $1, $2, $3, 1, $4 WHERE ($5::bigint = 0 OR 1 <= $5) AND ($6::bigint = 0 OR $4 <= $6)
 		ON CONFLICT (bank_middleware, rail, business_date) DO UPDATE
-		SET count = route_usage_daily.count + 1, amount = route_usage_daily.amount + EXCLUDED.amount`, bankMiddleware, rail, day, amount); err != nil {
-		return time.Time{}, 0, fmt.Errorf("count route usage: %w", err)
+		SET count = route_usage_daily.count + 1, amount = route_usage_daily.amount + EXCLUDED.amount
+		WHERE ($5::bigint = 0 OR route_usage_daily.count + 1 <= $5) AND ($6::bigint = 0 OR route_usage_daily.amount + EXCLUDED.amount <= $6)`,
+		bankMiddleware, rail, day, amount, limit.Count, limit.Amount)
+	if err != nil {
+		return time.Time{}, 0, false, fmt.Errorf("count route usage: %w", err)
 	}
-	return day, monthBefore, nil
+	return day, monthBefore, tag.RowsAffected() == 1, nil
+}
+
+// UnclaimUsage takes back a claim this transaction made and didn't use (the
+// route's breaker then refused the attempt): one attempt of amount on day.
+func (x *Tx) UnclaimUsage(ctx context.Context, bankMiddleware, rail string, day time.Time, amount int64) error {
+	if _, err := x.tx.Exec(ctx, `UPDATE route_usage_daily SET count = count - 1, amount = amount - $4
+		WHERE bank_middleware = $1 AND rail = $2 AND business_date = $3`, bankMiddleware, rail, day, amount); err != nil {
+		return fmt.Errorf("uncount route usage: %w", err)
+	}
+	return nil
 }
 
 // ReleaseUsage gives back the usage an attempt counted, once: when it

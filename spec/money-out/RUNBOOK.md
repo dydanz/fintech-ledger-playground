@@ -233,6 +233,22 @@ A transfer of a deferrable class (`standard`, `high_value` in the shipped `routi
 - **To send it sooner** over another route, there's nothing to force: a route is closed on purpose. If a window in `routing.yaml` is wrong, fix the file (reloaded within `MOM_ROUTING_RELOAD`); the next recheck (`MOM_DEFER_RECHECK`) uses it.
 - **To stop waiting** for a class, set `deferrable: false` for it: new transfers fail at once; transfers already waiting fail at their next recheck.
 
+## 3i. A route quota used up
+
+`transfer.quota` (panel "route quotas used up" in `money-out.json`, orchestrator O5.6) says a route's daily `quota` in `routing.yaml` (`bank_middlewares[].quota`: `daily_amount` and/or `daily_count`, per WIB business date) can't take another transfer. It's logged once per route and date by each instance's router (`step` `route`) and dispatcher (`step` `claim`). Its transfers go to their other routes; nothing fails unless no other route can take them (then `RAIL_UNAVAILABLE`, or a hard pin to it waits: §3d). `GET /routes/health` shows each route's `usage.today` against its `quota`.
+
+- **Expected near the end of a busy day**: the quota is the prefunded money at that bank. Nothing to do; the route comes back at midnight WIB, or as attempts that never reached the bank give their usage back.
+- **The bank account was topped up**: raise the route's `quota` in `routing.yaml` (reloaded within `MOM_ROUTING_RELOAD`); the next transfers use it.
+- **Too early in the day**: check that the quota matches the account's balance, and whether one client's volume moved there (`transfer.route` by `bank_middleware`).
+
+## 3j. Traffic spread over routes
+
+The engine v2 spreads transfers on purpose (orchestrator O5.6, `routing.yaml` `distribution`): no route keeps more than about `max_share` (70 % shipped) of a class's transfers while another healthy route exists; `exploration` (2 %) sends a few to healthy routes that aren't first, so their numbers stay fresh; a route back from degraded or down gets 5 %, 25 %, then 50 % of its transfers, a step per health window (`recovery_ramp`), before all of them. `transfer.route` carries `distribution` (`max_share`, `exploration`, `recovery_ramp`) on the transfers it moved; panel "share of each class's transfers by first route" in `money-out.json` shows the shares against `max_share`.
+
+- **A more expensive or slower route gets some traffic**: that's the point (the second-best route stays warm and measured). To change it, edit `distribution`; removing the section turns it off.
+- **A route far over `max_share` for long**: no other healthy route can take that class (check `GET /routes/health`).
+- **A client must always get one route**: give it a pin or prefer (§3d); the distribution never moves a transfer a client policy or a routing hint applies to.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

@@ -189,6 +189,13 @@ func TestQuotaCountsInClaimTx(t *testing.T) {
 	if got := snap.MonthCount("bmw-c", "BIFAST", time.Now()); got != n {
 		t.Fatalf("month count %d, want %d", got, n)
 	}
+	// And today's, for route_quota (O5.6); none on another date.
+	if c, a := snap.DayUsage("bmw-c", "BIFAST", time.Now()); c != n || a != total {
+		t.Fatalf("day usage %d (%d), want %d (%d)", c, a, n, total)
+	}
+	if c, a := snap.DayUsage("bmw-c", "BIFAST", time.Now().Add(48*time.Hour)); c != 0 || a != 0 {
+		t.Fatalf("day usage on another date %d (%d), want 0", c, a)
+	}
 }
 
 // The give-back happens once: an attempt already given back has nothing

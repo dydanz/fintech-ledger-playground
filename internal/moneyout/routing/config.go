@@ -46,6 +46,25 @@ type Config struct {
 	// middleware then rail, in Currency's minor units. Version 2 only. A
 	// route without one has no expected cost.
 	Pricing map[string]map[string]pricing.Schedule `yaml:"pricing"`
+	// Distribution (orchestrator T§9.6, O5.6): how the engine v2 spreads
+	// transfers after ordering them. Version 2 only; absent, it doesn't.
+	Distribution *Distribution `yaml:"distribution"`
+}
+
+// Distribution is routing.yaml's distribution section (T§9.6, O5.6). Each
+// zero value turns its part off.
+type Distribution struct {
+	// MaxShare is the most of the window's transfers among a decision's
+	// candidates that its first route may carry while another healthy one
+	// remains, in [0, 1]; 0 or 1 is no limit.
+	MaxShare float64 `yaml:"max_share"`
+	// Exploration is the share of transfers sent to a healthy route that
+	// isn't first, so every route keeps fresh measurements, in [0, 0.5].
+	Exploration float64 `yaml:"exploration"`
+	// RecoveryRamp is the share of its transfers a route that has just come
+	// back to healthy keeps, one step per health window, each in (0, 1),
+	// increasing; after the last step, all of them.
+	RecoveryRamp []float64 `yaml:"recovery_ramp"`
 }
 
 // PricingOf is the route's fee schedule; false when it has none or c is
@@ -127,6 +146,34 @@ type BankMiddleware struct {
 	// Limits are its bulkhead (orchestrator O5.3, T§9.5): optional in
 	// either version.
 	Limits *CallLimits `yaml:"limits"`
+	// Quota caps each rail's daily use (orchestrator O5.6, T§9.7): by rail,
+	// optional in either version.
+	Quota map[string]Quota `yaml:"quota"`
+}
+
+// Quota is a route's daily cap (T§9.7): attempts and their amount (in the
+// config's currency's minor units) on one WIB business date, counted in
+// route_usage_daily when an attempt is claimed and given back when it never
+// reached the bank. A zero value is no cap. Its main use is prefunded
+// liquidity: the money in the source account at that bank.
+type Quota struct {
+	DailyAmount int64 `yaml:"daily_amount" json:"daily_amount,omitempty"`
+	DailyCount  int64 `yaml:"daily_count" json:"daily_count,omitempty"`
+}
+
+// QuotaOf is the route's daily cap; false when it has none.
+func (c *Config) QuotaOf(bankMiddleware, rail string) (Quota, bool) {
+	if c == nil {
+		return Quota{}, false
+	}
+	q, ok := c.bmw(bankMiddleware).Quota[rail]
+	return q, ok && (q.DailyAmount > 0 || q.DailyCount > 0)
+}
+
+// Allows says whether one more attempt of amount fits under the cap, after
+// count attempts of used on the day.
+func (q Quota) Allows(count, used, amount int64) bool {
+	return (q.DailyCount <= 0 || count+1 <= q.DailyCount) && (q.DailyAmount <= 0 || used+amount <= q.DailyAmount)
 }
 
 // CallLimits bound the calls MOM makes to one bank middleware (orchestrator
@@ -224,12 +271,16 @@ type PolicyView interface {
 }
 
 // UsageView is how many transfers each route has carried this month
-// (route_usage_daily, orchestrator O3.1), for volume tiers. Like the
-// health, it comes from the instance's snapshot: routing never queries.
+// (route_usage_daily, orchestrator O3.1), for volume tiers, and today, for
+// quotas (O5.6). Like the health, it comes from the instance's snapshot:
+// routing never queries.
 type UsageView interface {
 	// MonthCount is the route's count in the WIB calendar month of at, up
 	// to the snapshot.
 	MonthCount(bankMiddleware, rail string, at time.Time) int64
+	// DayUsage is the route's count and amount on the WIB business date of
+	// at, up to the snapshot; 0 when the snapshot is of another date.
+	DayUsage(bankMiddleware, rail string, at time.Time) (count, amount int64)
 }
 
 // HealthView is each route's measured health, from the instance's health
@@ -253,6 +304,12 @@ type RouteHealth struct {
 	Bad      int64
 	Finals   int64         // attempts with a final status, for FinalP95
 	FinalP95 time.Duration // dispatch to final status, p95
+	// Since is when the route entered State; zero when unknown.
+	Since time.Time
+	// Recovered is true for a healthy route that came back from degraded
+	// or down (rather than never having left healthy): the recovery ramp
+	// reads it with Since (orchestrator O5.6).
+	Recovered bool
 }
 
 // DepFactory builds a filter that needs Deps.
@@ -474,6 +531,17 @@ func (c *Config) validate() error {
 		case b.Limits != nil && (b.Limits.Concurrency < 0 || b.Limits.RatePerS < 0 || b.Limits.Timeout < 0):
 			bad("%s: limits can't be negative", b.Name)
 		}
+		for _, rail := range slices.Sorted(maps.Keys(b.Quota)) {
+			q := b.Quota[rail]
+			switch {
+			case !slices.Contains(b.Rails, rail):
+				bad("%s: quota for rail %q, which it doesn't offer", b.Name, rail)
+			case q.DailyAmount < 0 || q.DailyCount < 0:
+				bad("%s: quota %s can't be negative", b.Name, rail)
+			case q.DailyAmount == 0 && q.DailyCount == 0:
+				bad("%s: quota %s needs daily_amount or daily_count", b.Name, rail)
+			}
+		}
 		names[b.Name] = true
 		for _, r := range b.Rails {
 			if !seen[r] {
@@ -532,8 +600,8 @@ func (c *Config) validate() error {
 		if len(c.Rules) == 0 {
 			bad("no rules")
 		}
-		if len(c.Filters) > 0 || len(c.Scorers) > 0 || c.Health != nil || c.Pricing != nil {
-			bad("filters, scorers, health and pricing need version 2")
+		if len(c.Filters) > 0 || len(c.Scorers) > 0 || c.Health != nil || c.Pricing != nil || c.Distribution != nil {
+			bad("filters, scorers, health, pricing and distribution need version 2")
 		}
 	}
 	once(c.Filters, "filter")
@@ -651,6 +719,22 @@ func (c *Config) validateV2(bad func(string, ...any)) {
 		}
 	}
 	c.validatePricing(bad)
+	if d := c.Distribution; d != nil {
+		if d.MaxShare < 0 || d.MaxShare > 1 || math.IsNaN(d.MaxShare) {
+			bad("distribution: max_share must be in [0, 1] (0 or 1: no limit)")
+		}
+		if d.Exploration < 0 || d.Exploration > 0.5 || math.IsNaN(d.Exploration) {
+			bad("distribution: exploration must be in [0, 0.5]")
+		}
+		prev := 0.0
+		for _, r := range d.RecoveryRamp {
+			if r <= prev || r >= 1 || math.IsNaN(r) {
+				bad("distribution: recovery_ramp steps must be in (0, 1) and increasing")
+				break
+			}
+			prev = r
+		}
+	}
 	if h := c.Health; h != nil {
 		switch {
 		case h.Window != 0 && h.Window < time.Minute:

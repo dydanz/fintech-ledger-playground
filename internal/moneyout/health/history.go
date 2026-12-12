@@ -75,6 +75,11 @@ func (v PastView) MonthCount(bankMiddleware, rail string, _ time.Time) int64 {
 	return v.month[Route{BankMiddleware: bankMiddleware, Rail: rail}]
 }
 
+// DayUsage is routing.UsageView: 0, since the view knows its day's usage
+// only from its start (route_usage_daily has days, not minutes), so a
+// replay doesn't apply quotas (orchestrator O5.6).
+func (v PastView) DayUsage(string, string, time.Time) (int64, int64) { return 0, 0 }
+
 // WithDrained is the view with routes drained (from a stored decision).
 func (v PastView) WithDrained(routes []Route) PastView {
 	v.drained = make(map[Route]bool, len(routes))
