@@ -33,6 +33,7 @@ const (
 	EventCoreAcknowledged     = "CoreAcknowledged"
 	EventBreakerChanged       = "BreakerChanged"
 	EventRouteHealthChanged   = "RouteHealthChanged" // a route's state or drain (orchestrator T§5.3), stream route
+	EventPolicyChanged        = "PolicyChanged"      // a client policy added or retired (orchestrator T§7.2), stream policy
 	EventReconExceptionRaised = "ReconExceptionRaised"
 )
 

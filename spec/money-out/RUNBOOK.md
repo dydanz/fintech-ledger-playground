@@ -167,6 +167,33 @@ MOM_ROUTING_MODE=v1 docker compose --profile money-out up -d money-out-middlewar
 - `shadow` is the way to watch the engine v2 again without letting it act: routing v1 decides, and `transfer.route` lines with `shadow_diff: true` show where the engine v2 would differ (panel "Orchestrator: shadow differences by first route" in `money-out.json`).
 - Drains apply in every mode. Breakers are the same in every mode.
 
+## 3d. A client's routing policy (an ad-hoc pin)
+
+**When a client asks for its payouts to go a certain way** ("payments uses only bank A for BIFAST until the end of the year"), add a policy (orchestrator O4.1, T§7). Every policy has an expiry, an actor and a reason, and is never deleted: it's retired.
+
+```bash
+docker compose run --rm money-out-middleware policy add --client payments --kind pin --mode hard \
+  --bank-middlewares bank-middleware-a --rails BIFAST --valid-until 2026-12-31 \
+  --by <your name> --reason "<why, 10-500 characters>"
+docker compose run --rm money-out-middleware policy list [--client payments] [--all] [--json]
+docker compose run --rm money-out-middleware policy retire <policy_id> --by <your name> --reason "<why, 10-500 characters>"
+```
+
+**What a policy says:**
+- `--kind`: `pin` (only these routes), `prefer` (these first) or `exclude` (never these). `exclude` beats `pin`, which beats `prefer`.
+- `--mode`, a pin's: `hard` never uses another route; `soft` uses others only when every pinned route is down.
+- `--on-unavailable`, a hard pin's, for when every pinned route is down: `defer` (the default: wait up to the class deadline, then fail and void) or `fail` (fail now).
+- `--bank-middlewares`, `--rails`: comma separated; leave one out for any. Both must name routes `routing.yaml` has.
+- `--valid-until` is required: a date (`2026-12-31` means through that WIB day) or an RFC 3339 time, at most `MOM_POLICY_MAX_DAYS` (90) days away. `--valid-from` (RFC 3339) schedules it; the default is now.
+- `--beneficiary-bank`, `--service-class`, `--amount-min`, `--amount-max` (minor units, inclusive) narrow which transfers it applies to.
+
+**Refused, with exit code 2** (and `transfer.policy_change` denied): a missing or short reason (`reason_required`); a bad value, an unknown route or an expiry in the past or too far ahead (`invalid_input`); a pin that **conflicts** with a live pin of the same client, whose dates and scope overlap but whose routes, mode or `--on-unavailable` differ (`conflict`; the message names the policy to retire first). Prefers and excludes add up and never conflict.
+
+**What happens next:**
+- The change is journaled as `PolicyChanged` (stream `policy`, with who and the reason text) and logged as `transfer.policy_change` (with `actor`, never the reason text).
+- Every MOM instance picks it up within about a second (`NOTIFY policy_changed`; at worst `MOM_POLICY_RELOAD`).
+- Routing applies policies from orchestrator O4.2. A policy never overrides the safety filters: a pinned rail out of its window, or a route whose breaker is open, is still not used.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

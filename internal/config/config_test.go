@@ -436,6 +436,28 @@ func TestLoadMoneyOutHealth(t *testing.T) {
 	}
 }
 
+// Client policies (orchestrator O4.1): reloaded every 5 s by default, and
+// at most 90 days ahead; both can be changed, and the cap stays 1-366.
+func TestLoadMoneyOutPolicies(t *testing.T) {
+	t.Setenv("MOM_DATABASE_URL", "postgres://x/money_out")
+	t.Setenv("MOM_CLIENTS", "ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21")
+	cfg, err := config.LoadMoneyOut()
+	if err != nil || cfg.PolicyReload != 5*time.Second || cfg.PolicyMaxDays != 90 {
+		t.Fatalf("defaults = %s %d, %v", cfg.PolicyReload, cfg.PolicyMaxDays, err)
+	}
+	t.Setenv("MOM_POLICY_RELOAD", "1s")
+	t.Setenv("MOM_POLICY_MAX_DAYS", "30")
+	if cfg, err = config.LoadMoneyOut(); err != nil || cfg.PolicyReload != time.Second || cfg.PolicyMaxDays != 30 {
+		t.Fatalf("overrides = %s %d, %v", cfg.PolicyReload, cfg.PolicyMaxDays, err)
+	}
+	for _, bad := range []string{"0", "367"} {
+		t.Setenv("MOM_POLICY_MAX_DAYS", bad)
+		if _, err := config.LoadMoneyOut(); err == nil || !strings.Contains(err.Error(), "MOM_POLICY_MAX_DAYS") {
+			t.Fatalf("MOM_POLICY_MAX_DAYS=%s: %v", bad, err)
+		}
+	}
+}
+
 // Dispatch (M4.2) is on when MOM_BANK_MIDDLEWARES names endpoints; then
 // MOM's signing key is required and the timings must fit together.
 func TestLoadMoneyOutDispatch(t *testing.T) {
