@@ -557,9 +557,11 @@ func (x *Tx) UpdateAttempt(ctx context.Context, a Attempt) error {
 	_, err := x.tx.Exec(ctx, `UPDATE attempts SET status = $3, reason = nullif($4, ''), retry_elsewhere = $5, reached_bank = $6,
 		bank_reference = nullif($7, ''), bank_raw_code = nullif($8, ''), next_inquiry_at = $9, inquiry_deadline = $10, updated_at = now(),
 		first_answer_at = coalesce(first_answer_at, $11), final_at = coalesce(final_at, $12),
-		unknown_at = coalesce(unknown_at, CASE WHEN $3 = 'UNKNOWN' THEN coalesce($13, now()) END)
+		unknown_at = coalesce(unknown_at, CASE WHEN $3 = 'UNKNOWN' THEN coalesce($13, now()) END),
+		actual_fee = $14, fee_currency = nullif($15, '')
 		WHERE transfer_id = $1 AND attempt_no = $2`, a.TransferID, a.AttemptNo, a.Status, a.Reason, a.RetryElsewhere, a.ReachedBank,
-		a.BankReference, a.BankRawCode, a.NextInquiryAt, a.InquiryDeadline, a.FirstAnswerAt, a.FinalAt, a.UnknownAt)
+		a.BankReference, a.BankRawCode, a.NextInquiryAt, a.InquiryDeadline, a.FirstAnswerAt, a.FinalAt, a.UnknownAt,
+		a.ActualFee, a.FeeCurrency)
 	if err != nil {
 		return fmt.Errorf("update attempt: %w", err)
 	}

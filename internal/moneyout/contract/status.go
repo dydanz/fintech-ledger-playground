@@ -79,6 +79,11 @@ type BankResult struct {
 	ReachedBank   bool   `json:"reached_bank"`
 	BankReference string `json:"bank_reference,omitempty"`
 	BankRawCode   string `json:"bank_raw_code,omitempty"`
+	// Fee is what the bank charged for the transfer, when the bank
+	// middleware knows it (orchestrator O3.2, T§6.3): optional and
+	// additive. Validate doesn't look at it: MOM ignores a fee it can't
+	// use (ParseFee, another currency) and still applies the status.
+	Fee *Amount `json:"fee,omitempty"`
 }
 
 var ErrInvalidResult = errors.New("contract: invalid bank result")

@@ -87,6 +87,7 @@ type report struct {
 	// or a refused connection): the attempt's first answer, if it has none
 	// (O1.3).
 	answered bool
+	fee      *ledger.Money // the bank's fee, in the transfer's currency (O3.2)
 }
 
 // note is a log line decided inside a transaction, written after it commits.
@@ -404,7 +405,14 @@ func (d *Dispatch) applyReport(ctx context.Context, transferID string, attemptNo
 				return err
 			}
 		}
+		// A reported fee is stored with whatever the answer does to the
+		// attempt; one MOM can't use is logged and ignored (O3.2).
+		var feeNote note
+		rep.fee, feeNote = reportedFee(t, a, rep.res)
 		changes, notes, err = d.apply(ctx, tx, &t, &a, rep)
+		if feeNote != nil {
+			notes = append(notes, feeNote)
+		}
 		return err
 	})
 	if err != nil {
@@ -415,6 +423,34 @@ func (d *Dispatch) applyReport(ctx context.Context, transferID string, attemptNo
 		n(ctx)
 	}
 	return nil
+}
+
+// reportedFee is the fee in res, when it is money in the transfer's
+// currency (T§6.3). Any other fee is ignored, with a note that says why;
+// the status applies either way.
+func reportedFee(t repository.Transfer, a repository.Attempt, res contract.BankResult) (*ledger.Money, note) {
+	if res.Fee == nil {
+		return nil, nil
+	}
+	reason := ""
+	m, err := contract.ParseFee(*res.Fee)
+	switch {
+	case res.Fee.Currency != t.Currency:
+		reason = "currency_mismatch"
+	case err != nil:
+		reason = "invalid_fee"
+	default:
+		return &m, nil
+	}
+	feeCurrency := res.Fee.Currency
+	if len(feeCurrency) > 3 {
+		feeCurrency = feeCurrency[:3] // a bank's free text never reaches the logs whole
+	}
+	return nil, func(ctx context.Context) {
+		logger.FromContext(ctx).WarnContext(ctx, "bank fee ignored", "event", "transfer.fee", "outcome", "denied", "reason", reason,
+			"transfer_id", t.ID, "attempt_no", a.AttemptNo, "bank_middleware", a.BankMiddleware, "rail", a.Rail,
+			"fee_currency", feeCurrency, "currency", t.Currency)
+	}
 }
 
 func terminal(s contract.Status) bool {
@@ -469,6 +505,9 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 		return nil, nil, nil // a bank event got here first; the synchronous answer is older
 	}
 	a.Reason, a.RetryElsewhere, a.ReachedBank, a.BankRawCode = string(res.Reason), res.RetryElsewhere, res.ReachedBank, res.BankRawCode
+	if rep.fee != nil {
+		a.ActualFee, a.FeeCurrency = &rep.fee.Amount, rep.fee.Currency
+	}
 	if res.Status == contract.StatusFailed && !res.ReachedBank && a.UsageDate != nil {
 		// Provably never sent: the route's usage is given back (planning
 		// change 6), so it uses up no volume tier or quota.
@@ -489,9 +528,13 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 	if res.BankReference != "" {
 		a.BankReference = res.BankReference
 	}
-	detail, _ := json.Marshal(map[string]any{"request_id": a.RequestID, "bank_middleware": a.BankMiddleware, "rail": a.Rail, "source": rep.src,
+	dm := map[string]any{"request_id": a.RequestID, "bank_middleware": a.BankMiddleware, "rail": a.Rail, "source": rep.src,
 		"status": res.Status, "reason": res.Reason, "retry_elsewhere": res.RetryElsewhere, "reached_bank": res.ReachedBank,
-		"bank_reference": res.BankReference, "bank_raw_code": res.BankRawCode})
+		"bank_reference": res.BankReference, "bank_raw_code": res.BankRawCode}
+	if rep.fee != nil {
+		dm["fee"] = rep.fee.Amount // the stored actual_fee, in the transfer's currency (O3.2)
+	}
+	detail, _ := json.Marshal(dm)
 	jp := contract.JournalPayload{AttemptNo: a.AttemptNo, Detail: detail}
 	schedule := func() {
 		if rep.src != fromEvent || a.NextInquiryAt == nil {

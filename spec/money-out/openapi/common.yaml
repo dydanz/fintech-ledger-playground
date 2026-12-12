@@ -55,6 +55,19 @@ components:
         reached_bank: {type: boolean, description: "false only when the request provably never reached the bank: MOM may then retry the same node"}
         bank_reference: {type: string}
         bank_raw_code: {type: string}
+        fee:
+          description: >-
+            What the bank charged for the transfer, when the bank middleware knows it (orchestrator O3.2, T§6.3).
+            Optional and additive. MOM stores it as the attempt's actual_fee; a fee that isn't money in the transfer's
+            currency is logged (transfer.fee) and ignored, and the status still applies.
+          allOf: [{$ref: '#/components/schemas/Fee'}]
+    Fee:
+      description: A fee on the wire. Like Amount, but it may be zero.
+      type: object
+      required: [value, currency]
+      properties:
+        value: {type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$', example: "2500.00"}
+        currency: {type: string, enum: [IDR]}
   securitySchemes:
     bearer:
       type: http
