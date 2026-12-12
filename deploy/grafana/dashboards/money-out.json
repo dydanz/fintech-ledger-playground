@@ -1481,6 +1481,42 @@
         }
       ],
       "description": "SLI-5 (T§3.1, orchestrator O3.1): the cost of succeeded transfers ÷ the expected cost of the cheapest route their routing decision kept. 100 % means every transfer went the cheapest way; above it, quality (risk, speed) or a failover chose a dearer route. Reported, no target. Only transfers routed by the engine v2 (decision v2) have a cheapest route."
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "Orchestrator: bank fees ignored (transfer.fee)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 185
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.fee\" [5m]))",
+          "legendFormat": "{{bank_middleware}} ignored: {{reason}}"
+        }
+      ],
+      "description": "Orchestrator O3.2 (T§6.3): a fee a bank middleware reported that MOM couldn't use: currency_mismatch (not the transfer's currency) or invalid_fee (not money). The fee is ignored and the status still applies; the transfer's cost falls back to the attempt's expected cost. Should be 0: anything here is a bank middleware's mapping bug."
     }
   ]
 }

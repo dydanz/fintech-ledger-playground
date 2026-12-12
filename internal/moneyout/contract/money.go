@@ -80,6 +80,20 @@ func (r MoneyRules) Format(m ledger.Money) string {
 	return whole + "." + (frac + "00")[:2]
 }
 
+// ParseFee parses a bank's reported fee under DefaultMoneyRules: money like
+// an amount, except that it may be zero ("0", "0.00").
+func ParseFee(a Amount) (ledger.Money, error) {
+	if zeroFee.MatchString(a.Value) {
+		if _, ok := DefaultMoneyRules.Exponents[a.Currency]; !ok {
+			return ledger.Money{}, fmt.Errorf("%w: currency %q is not accepted", ErrInvalidMoney, a.Currency)
+		}
+		return ledger.Money{Amount: 0, Currency: a.Currency}, nil
+	}
+	return DefaultMoneyRules.Parse(a.Value, a.Currency)
+}
+
+var zeroFee = regexp.MustCompile(`^0(\.0{1,2})?$`)
+
 // ParseMoney and FormatMoney use DefaultMoneyRules.
 func ParseMoney(value, currency string) (ledger.Money, error) {
 	return DefaultMoneyRules.Parse(value, currency)

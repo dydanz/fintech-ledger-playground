@@ -127,7 +127,11 @@ components:
                   transfer_id: {type: string, format: uuid}
                   request_id: {type: string, format: uuid}
                   bank_middleware: {type: string}
-                  result: {$ref: 'openapi/common.yaml#/components/schemas/BankResult'}
+                  result:
+                    description: >-
+                      The canonical result, with the bank's fee when the bank middleware knows it (orchestrator O3.2).
+                      MOM refuses unknown fields here, so a bank middleware reports a new field only once MOM accepts it.
+                    allOf: [{$ref: 'openapi/common.yaml#/components/schemas/BankResult'}]
                   reported_at: {type: string, format: date-time}
     JournalEvent:
       name: JournalEvent
