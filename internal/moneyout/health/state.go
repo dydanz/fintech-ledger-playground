@@ -7,8 +7,9 @@ import (
 )
 
 // State is a route's health (T§5.3), shared by every instance through
-// route_health (O2.2). Routing reads drains from it (route_drained); the
-// health gate acting on degraded comes in O5.1.
+// route_health (O2.2). Routing reads drains from it (route_drained) and
+// skips degraded and down routes while a better one remains (health_gate,
+// O5.1).
 type State string
 
 const (
@@ -26,6 +27,9 @@ type Thresholds struct {
 	UnknownAbove  float64       // or the UNKNOWN rate above this
 	LatencyAbove  time.Duration // or the first answer's p95 above this
 	RecoverMargin float64       // back to healthy only when success ≥ SuccessBelow + this, …
+	// Quarantine is how long a late event keeps its route degraded
+	// (health.late_event_quarantine, O5.1).
+	Quarantine time.Duration
 }
 
 // Recovery also needs the UNKNOWN rate at most UnknownAbove × unknownRecover,
@@ -37,7 +41,7 @@ const (
 )
 
 var DefaultThresholds = Thresholds{Window: 5 * time.Minute, MinCalls: 20, SuccessBelow: 0.97, UnknownAbove: 0.01,
-	LatencyAbove: 8 * time.Second, RecoverMargin: 0.01}
+	LatencyAbove: 8 * time.Second, RecoverMargin: 0.01, Quarantine: 30 * time.Minute}
 
 // Inputs are what a route's next state is decided from.
 type Inputs struct {
@@ -45,7 +49,21 @@ type Inputs struct {
 	BreakerOpen bool
 	Drained     bool // an operator drained it (route drain)
 	Maintenance bool // its bank is in a declared maintenance window
+	// Bank is the worst state its bank middleware's other routes show on
+	// evidence (O5.1): degraded on their own numbers with at least
+	// min_calls, or down by an open breaker; "" or healthy for none. A
+	// route with fewer than min_calls takes it (bank_degraded, bank_down).
+	Bank State
 }
+
+// Reasons of the states the bank's signal and a late event set (O5.1).
+const (
+	ReasonLateEvent    = "late_event"
+	ReasonBankDegraded = "bank_degraded"
+	ReasonBankDown     = "bank_down"
+)
+
+func bankReason(r string) bool { return r == ReasonBankDegraded || r == ReasonBankDown }
 
 // NextState is a route's state given its previous one (held since since),
 // its stats over the window and its breaker, and why ("" when unchanged).
@@ -75,6 +93,15 @@ func Next(prev State, prevReason string, since time.Time, in Inputs, th Threshol
 		return Down, down
 	}
 	s := in.Stats
+	if prev == Degraded && prevReason == ReasonLateEvent { // quarantined (O5.1)
+		if now.Sub(since) < th.Quarantine {
+			return Degraded, ""
+		}
+		if s.Calls < th.MinCalls {
+			return Healthy, "quarantine_ended"
+		}
+	}
+	orig := prev
 	wasDown := prev == Down
 	up := "breaker_closed"
 	switch prevReason {
@@ -82,11 +109,27 @@ func Next(prev State, prevReason string, since time.Time, in Inputs, th Threshol
 		up = "undrained"
 	case "maintenance":
 		up = "maintenance_ended"
+	case ReasonBankDegraded, ReasonBankDown:
+		up = "bank_recovered"
 	}
 	if wasDown {
 		prev = Healthy // what kept it down ended: judge the numbers afresh
 	}
 	if s.Calls < th.MinCalls {
+		switch in.Bank {
+		case Degraded, Down: // too few calls to judge: its bank's other routes speak for it
+			if orig == in.Bank {
+				return orig, ""
+			}
+			why := ReasonBankDegraded
+			if in.Bank == Down {
+				why = ReasonBankDown
+			}
+			return in.Bank, why
+		}
+		if bankReason(prevReason) {
+			return Healthy, "bank_recovered"
+		}
 		if wasDown {
 			return Healthy, up
 		}
@@ -145,6 +188,9 @@ func ThresholdsFrom(base Thresholds, h *routing.HealthConfig) Thresholds {
 	}
 	if h.RecoverMargin != nil {
 		base.RecoverMargin = *h.RecoverMargin
+	}
+	if h.LateEventQuarantine > 0 {
+		base.Quarantine = h.LateEventQuarantine
 	}
 	return base
 }

@@ -17,6 +17,7 @@ import (
 	"fintech-ledger-playground/internal/logger"
 	"fintech-ledger-playground/internal/moneyout/bmwclient"
 	"fintech-ledger-playground/internal/moneyout/contract"
+	"fintech-ledger-playground/internal/moneyout/health"
 	"fintech-ledger-playground/internal/moneyout/repository"
 	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/moneyout/transfer"
@@ -508,6 +509,9 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 			logger.FromContext(ctx).ErrorContext(ctx, "bank reports money moving on an attempt MOM had given up on", "event", "transfer.late_event",
 				"outcome", "failure", "reason", "possible_double_payment", "transfer_id", t.ID, "attempt_no", a.AttemptNo,
 				"current_attempt", t.CurrentAttempt, "bank_middleware", a.BankMiddleware, "status", string(res.Status), "state", string(state), "parked", parked)
+			// The route is quarantined as degraded (O5.1): routing skips it
+			// while a better one remains. A failed write is logged there.
+			_ = health.Quarantine(ctx, d.store, a.BankMiddleware, a.Rail, now)
 		}}, nil
 	}
 	if t.State == transfer.NeedsManualReview && (t.ReviewReason == "late_event" || t.ReviewReason == "recon" || !terminal(res.Status)) {

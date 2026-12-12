@@ -1188,7 +1188,7 @@
     {
       "id": 35,
       "type": "timeseries",
-      "title": "Orchestrator: route state changes by target state and reason (transfer.route_health; down by breaker_open is error level)",
+      "title": "Orchestrator: route state changes by target state and reason (transfer.route_health; down by breaker_open and late_event quarantine are error level)",
       "datasource": {
         "type": "loki",
         "uid": "loki"

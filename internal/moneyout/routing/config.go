@@ -78,6 +78,10 @@ type HealthConfig struct {
 	PriorWeight   float64       `yaml:"prior_weight"` // the declared SLA is worth this many calls (T§5.4)
 	Degraded      Degraded      `yaml:"degraded"`
 	RecoverMargin *float64      `yaml:"recover_margin"`
+	// LateEventQuarantine is how long a late event (a bank saying money
+	// moved on an attempt MOM had failed) keeps its route degraded
+	// (orchestrator O5.1, T§9); 0 is the default, 30 minutes.
+	LateEventQuarantine time.Duration `yaml:"late_event_quarantine"`
 }
 
 type Degraded struct {
@@ -628,6 +632,8 @@ func (c *Config) validateV2(bad func(string, ...any)) {
 			bad("health: degraded.latency_above can't be negative")
 		case h.RecoverMargin != nil && (*h.RecoverMargin < 0 || *h.RecoverMargin >= 0.5):
 			bad("health: recover_margin must be in [0, 0.5)")
+		case h.LateEventQuarantine < 0:
+			bad("health: late_event_quarantine can't be negative")
 		}
 	}
 }

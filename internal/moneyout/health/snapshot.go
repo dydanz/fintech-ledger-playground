@@ -152,8 +152,15 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 	}
 	var firstErr error
 	next := make(map[Route]RouteHealth, len(sums))
+	type pending struct {
+		h   RouteHealth
+		row repository.RouteHealthRow
+		in  Inputs
+	}
+	var order []Route
+	prep := map[Route]*pending{}
 	add := func(r Route) {
-		if _, ok := next[r]; ok {
+		if _, ok := prep[r]; ok {
 			return
 		}
 		var w, d Counts
@@ -171,6 +178,12 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 		h.BreakerOpen = s.breakers != nil && s.breakers.Open(r.BankMiddleware, r.Rail)
 		in := Inputs{Stats: h.Window, BreakerOpen: h.BreakerOpen, Drained: row.Drained(),
 			Maintenance: cfg != nil && cfg.InMaintenance(r.BankMiddleware, now)}
+		prep[r] = &pending{h: h, row: row, in: in}
+		order = append(order, r)
+	}
+	decide := func(r Route) {
+		p := prep[r]
+		h, row, in := p.h, p.row, p.in
 		if st, why := Next(State(row.State), row.Reason, row.Since, in, th, now); st != State(row.State) {
 			changed := row
 			changed.State, changed.Since, changed.Reason = string(st), now, why
@@ -205,9 +218,41 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 	for r := range usage { // counted this month, no longer configured
 		add(r)
 	}
+	bank := bankSignal(order, func(r Route) (State, string, Inputs, bool) {
+		p := prep[r]
+		st, why := Next(State(p.row.State), p.row.Reason, p.row.Since, p.in, th, now)
+		if why == "" {
+			why = p.row.Reason
+		}
+		return st, why, p.in, p.in.Stats.Calls >= th.MinCalls
+	})
+	for _, r := range order {
+		prep[r].in.Bank = bank[r.BankMiddleware]
+		decide(r)
+	}
 	s.view.Store(&next)
 	s.loadedAt.Store(&now)
 	return firstErr
+}
+
+// bankSignal is each bank middleware's worst state on evidence (O5.1): a
+// route down by its open breaker makes it down; a route with at least
+// min_calls that its own numbers make degraded makes it degraded. A state
+// the bank's signal or a late event set isn't evidence about the bank.
+// tentative is a route's next state without the signal, its reason, its
+// inputs, and whether it has min_calls.
+func bankSignal(routes []Route, tentative func(Route) (State, string, Inputs, bool)) map[string]State {
+	out := map[string]State{}
+	for _, r := range routes {
+		st, why, in, observed := tentative(r)
+		switch {
+		case in.BreakerOpen:
+			out[r.BankMiddleware] = Down
+		case observed && st == Degraded && !bankReason(why) && why != ReasonLateEvent && out[r.BankMiddleware] != Down:
+			out[r.BankMiddleware] = Degraded
+		}
+	}
+	return out
 }
 
 func counts(r repository.RouteStatsRow) Counts {
@@ -247,10 +292,29 @@ func (s *Snapshot) RunRefresh(ctx context.Context, every time.Duration) {
 
 // RouteHealth is routing.HealthView: the route's state, drain and window
 // stats, with the successes slower than target among its bad outcomes.
+//
+// A route that holds its bank's signal (bank_degraded, bank_down, O5.1) has
+// too few calls of its own: it is scored on its bank's observed routes
+// together (their calls and bad outcomes, the slowest p95), so its risk
+// prior moves with the bank.
 func (s *Snapshot) RouteHealth(bankMiddleware, rail string, target time.Duration) routing.RouteHealth {
 	h := s.Route(bankMiddleware, rail)
-	return routing.RouteHealth{State: string(h.State), Drained: h.Drained, Calls: h.Window.Calls,
+	out := routing.RouteHealth{State: string(h.State), Drained: h.Drained, Calls: h.Window.Calls,
 		Bad: h.Window.FailedCounted + h.Window.Unknown + slowSuccesses(h.win, target), Finals: h.Window.Finals, FinalP95: h.Window.FinalP95}
+	if !bankReason(h.StateReason) {
+		return out
+	}
+	min := s.Thresholds().MinCalls
+	for r, o := range *s.view.Load() {
+		if r.BankMiddleware != bankMiddleware || r.Rail == rail || o.Window.Calls < min {
+			continue
+		}
+		out.Calls += o.Window.Calls
+		out.Bad += o.Window.FailedCounted + o.Window.Unknown + slowSuccesses(o.win, target)
+		out.Finals += o.Window.Finals
+		out.FinalP95 = max(out.FinalP95, o.Window.FinalP95)
+	}
+	return out
 }
 
 // SnapshotAt is routing.HealthView's: when the view was loaded.
