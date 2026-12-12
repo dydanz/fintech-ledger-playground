@@ -63,8 +63,13 @@ func (e *denv) openA() {
 
 // P§5 #15 (MOM's part): A fails repeatedly → its breaker opens → a new
 // transfer goes straight to the next candidate, A is never called for it.
+// The breaker must still be open then: with breakerCfg's 300 ms cooldown, a
+// slow run (the whole integration suite at once) half-opened it before the
+// fourth transfer and A got the probe, so this test waits a minute.
 func TestBreakerOpensAndNewTransfersRouteAround(t *testing.T) {
-	e := newDispatchEnv(t, dopts{breaker: breakerCfg()})
+	cfg := breakerCfg()
+	cfg.Cooldown = time.Minute
+	e := newDispatchEnv(t, dopts{breaker: cfg})
 	e.banks["bmw-a"].answers = []contract.BankResult{railDown}
 	for i := 0; i < 3; i++ { // each fails once on A, then succeeds on C
 		id := e.receiveAt("022", "750965.00")
