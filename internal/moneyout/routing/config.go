@@ -124,6 +124,27 @@ type BankMiddleware struct {
 	// either version.
 	DeclaredSLA *DeclaredSLA  `yaml:"declared_sla"`
 	Maintenance []Maintenance `yaml:"maintenance"`
+	// Limits are its bulkhead (orchestrator O5.3, T§9.5): optional in
+	// either version.
+	Limits *CallLimits `yaml:"limits"`
+}
+
+// CallLimits bound the calls MOM makes to one bank middleware (orchestrator
+// O5.3, T§9.5), so a slow bank fills only its own pool. Each zero value is
+// "no own limit": the dispatcher's default concurrency, no rate limit,
+// MOM_BMW_TIMEOUT.
+type CallLimits struct {
+	Concurrency int           `yaml:"concurrency"` // transfer and inquiry calls in flight at once
+	RatePerS    float64       `yaml:"rate_per_s"`  // calls started per second (a token bucket, burst 1 s's worth)
+	Timeout     time.Duration `yaml:"timeout"`     // one call; a timeout is UNKNOWN and an inquiry, never a re-send
+}
+
+// CallLimits is name's bulkhead; zero for a name without one.
+func (c *Config) CallLimits(name string) CallLimits {
+	if b := c.bmw(name); b.Limits != nil {
+		return *b.Limits
+	}
+	return CallLimits{}
 }
 
 const (
@@ -190,6 +211,10 @@ type Deps struct {
 	Health   HealthView  // nil: no measurements, no drained route
 	Usage    UsageView   // nil: every route's month count is 0 (the base fee)
 	Policies PolicyView  // nil: no client policy applies (orchestrator O4.2)
+	// StaleDispatch is MOM_STALE_DISPATCH: a bank middleware's
+	// limits.timeout must be shorter, or an attempt still in its call would
+	// be inquired as interrupted (orchestrator O5.3). 0: not checked.
+	StaleDispatch time.Duration
 }
 
 // PolicyView is the client policies that apply to a transfer, from the
@@ -320,6 +345,12 @@ func ParseMode(b []byte, deps Deps, mode Mode) (*Chain, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	for _, bm := range cfg.BankMiddlewares {
+		if deps.StaleDispatch > 0 && bm.Limits != nil && bm.Limits.Timeout >= deps.StaleDispatch {
+			return nil, fmt.Errorf("routing: invalid configuration: %s: limits.timeout %s must be shorter than MOM_STALE_DISPATCH (%s)",
+				bm.Name, bm.Limits.Timeout, deps.StaleDispatch)
+		}
+	}
 	sum := sha256.Sum256(b)
 	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health, usage: deps.Usage, policies: deps.Policies}
 	registryMu.RLock()
@@ -440,6 +471,8 @@ func (c *Config) validate() error {
 			bad("%s: same_node_retries must be 0-10", b.Name)
 		case b.InquiryLookbackDays != nil && (*b.InquiryLookbackDays < 1 || *b.InquiryLookbackDays > 366):
 			bad("%s: inquiry_lookback_days must be 1-366", b.Name)
+		case b.Limits != nil && (b.Limits.Concurrency < 0 || b.Limits.RatePerS < 0 || b.Limits.Timeout < 0):
+			bad("%s: limits can't be negative", b.Name)
 		}
 		names[b.Name] = true
 		for _, r := range b.Rails {

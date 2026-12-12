@@ -44,6 +44,7 @@ services:
       MOM_INQUIRY_FOR: 10s
       MOM_HEALTH_INTERVAL: 1s   # drains and route health reach every instance's snapshot within 1s (orchestrator O2.4 e2e)
       MOM_DEFER_RECHECK: 1s     # a deferred transfer looks for its pinned route every second (orchestrator O4.3 e2e)
+      MOM_DISPATCH_WAIT: 200ms  # a dispatcher run stops waiting for slow calls after 200ms (orchestrator O5.3 e2e)
       MOM_RETRY_BASE: 200ms
       MOM_RETRY_MAX: 1s
       MOM_BREAKER_FAILURES: 4
@@ -81,6 +82,7 @@ services:
       MOM_INQUIRY_FOR: 10s
       MOM_HEALTH_INTERVAL: 1s   # drains and route health reach every instance's snapshot within 1s (orchestrator O2.4 e2e)
       MOM_DEFER_RECHECK: 1s     # a deferred transfer looks for its pinned route every second (orchestrator O4.3 e2e)
+      MOM_DISPATCH_WAIT: 200ms  # a dispatcher run stops waiting for slow calls after 200ms (orchestrator O5.3 e2e)
       MOM_RETRY_BASE: 200ms
       MOM_RETRY_MAX: 1s
       MOM_BREAKER_FAILURES: 4

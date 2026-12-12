@@ -60,6 +60,7 @@ func TestConfigV2Validation(t *testing.T) {
 		"declared sla":        {"availability: 99.5", "availability: 120", "declared_sla needs availability in (0, 100]"},
 		"health window":       {"window: 5m", "window: 30s", "window must be at least 1m"},
 		"health margin":       {"recover_margin: 0.01", "recover_margin: 0.7", "recover_margin must be in [0, 0.5)"},
+		"negative limits":     {"{name: bmw-c, rails: [BIFAST], declared_sla: {availability: 99.0, p95_final: 45s}}", "{name: bmw-c, rails: [BIFAST], limits: {concurrency: -1}}", "bmw-c: limits can't be negative"},
 		"quarantine":          {"recover_margin: 0.01", "recover_margin: 0.01, late_event_quarantine: -1m", "late_event_quarantine can't be negative"},
 		"health success":      {"success_below: 0.97", "success_below: 1.2", "success_below must be in [0, 1)"},
 	} {

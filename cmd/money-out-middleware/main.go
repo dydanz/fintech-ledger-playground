@@ -119,7 +119,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		return fmt.Errorf("client policies: %w", err)
 	}
 	routes, err = routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth,
-		Policies: policies})
+		Policies: policies, StaleDispatch: cfg.StaleDispatch})
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,8 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		client := bmwclient.New(signing.NewSigner(cfg.SigningKID, key), cfg.BankMiddlewares, &http.Client{Timeout: cfg.BMWTimeout})
 		bmwInquirer = client
 		dispatch = service.NewDispatch(store, routes, client, service.DispatchConfig{InquiryInterval: cfg.InquiryInterval,
-			InquiryFor: cfg.InquiryFor, StaleDispatch: cfg.StaleDispatch, RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, DeferRecheck: cfg.DeferRecheck}).
+			InquiryFor: cfg.InquiryFor, StaleDispatch: cfg.StaleDispatch, RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, DeferRecheck: cfg.DeferRecheck,
+			RunWait: cfg.DispatchWait}).
 			WithBreakers(breakers).WithMode(service.RoutingMode(cfg.RoutingMode))
 		jobs = append(jobs,
 			worker.Job{Name: "dispatcher", Interval: 200 * time.Millisecond, Run: dispatch.RunDispatch},

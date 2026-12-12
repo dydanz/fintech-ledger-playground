@@ -672,6 +672,7 @@ type MoneyOutConfig struct {
 	PolicyReload    time.Duration // MOM_POLICY_RELOAD: every instance rereads the client policies this often, and on each NOTIFY policy_changed (O4.1)
 	PolicyMaxDays   int           // MOM_POLICY_MAX_DAYS: a policy's valid_until is at most this many days away (T§7.1)
 	DeferRecheck    time.Duration // MOM_DEFER_RECHECK: a deferred transfer looks for a route again at least this often (O4.3)
+	DispatchWait    time.Duration // MOM_DISPATCH_WAIT: how long a dispatcher or inquiries run waits for its calls; the rest finish in the background (O5.3)
 
 	// Dispatch (M4.2): on when BankMiddlewares is set.
 	BankMiddlewares map[string]string // MOM_BANK_MIDDLEWARES: name=base URL, comma separated
@@ -780,6 +781,7 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		{&cfg.HealthWindow, "MOM_HEALTH_WINDOW", 5 * time.Minute},
 		{&cfg.PolicyReload, "MOM_POLICY_RELOAD", 5 * time.Second},
 		{&cfg.DeferRecheck, "MOM_DEFER_RECHECK", 30 * time.Second},
+		{&cfg.DispatchWait, "MOM_DISPATCH_WAIT", time.Second},
 		{&cfg.BMWTimeout, "MOM_BMW_TIMEOUT", 25 * time.Second},
 		{&cfg.InquiryInterval, "MOM_INQUIRY_INTERVAL", 5 * time.Second},
 		{&cfg.InquiryFor, "MOM_INQUIRY_FOR", 30 * time.Minute},

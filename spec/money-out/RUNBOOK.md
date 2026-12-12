@@ -217,6 +217,14 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
 - **`deadline_passed_open`**: an attempt was open at the deadline. MOM doesn't fail it, because the bank may be paying; it keeps inquiring, and the bank's answer finishes it (or, after `MOM_INQUIRY_FOR`, it's parked for review, §2). Nothing to do unless many pile up on one bank middleware: then look at that bank (§3e, §3a).
 - **`deadline_failed`** and **`no_time`**: the transfer failed (or didn't retry) rather than finish late; the core voided the debit, so the user has the money back. A burst on one route means its time to final has grown past the class's `deadline`.
 
+## 3g. A bank middleware without room for calls
+
+`transfer.bulkhead` (panel "bulkheads" in `money-out.json`, orchestrator O5.3) says a bank middleware had as many calls in flight as its `routing.yaml` `limits.concurrency` allows (`pool_full`, else 16), or spent its `limits.rate_per_s` (`rate_limited`). Its transfers wait for a free place, or go to their next route when waiting would make them late; transfers to the other banks aren't held. The event that ends it (`pool_available`) says how many calls were held back (`waited`) and for how long.
+
+- **Now and then, short**: a burst. Nothing to do.
+- **Often, or long**: the bank answers slowly (check `GET /routes/health`, §3e) or the limit is too low for the traffic. Raise `limits.concurrency` or `limits.rate_per_s` only if the bank allows it (a bank's rate limit is usually contractual); the file is reloaded within `MOM_ROUTING_RELOAD`. To move traffic off a slow bank now, drain its routes (§3a).
+- **Calls `timeout` after `limits.timeout`**: they're `UNKNOWN` and inquired, never re-sent. If the bank's normal answers take longer than the limit, raise it (it must stay below `MOM_STALE_DISPATCH`).
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

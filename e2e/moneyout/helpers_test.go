@@ -174,15 +174,16 @@ func simCalls(t *testing.T, bank string) map[string]int {
 }
 
 type attempt struct {
-	AttemptNo      int    `json:"attempt_no"`
-	BankMiddleware string `json:"bank_middleware"`
-	Rail           string `json:"rail"`
-	Status         string `json:"status"`
-	Reason         string `json:"reason"`
-	ReachedBank    bool   `json:"reached_bank"`
-	ExpectedCost   *int64 `json:"expected_cost"`
-	ActualFee      *int64 `json:"actual_fee"`
-	FeeCurrency    string `json:"fee_currency"`
+	AttemptNo      int       `json:"attempt_no"`
+	BankMiddleware string    `json:"bank_middleware"`
+	Rail           string    `json:"rail"`
+	Status         string    `json:"status"`
+	Reason         string    `json:"reason"`
+	ReachedBank    bool      `json:"reached_bank"`
+	ExpectedCost   *int64    `json:"expected_cost"`
+	ActualFee      *int64    `json:"actual_fee"`
+	FeeCurrency    string    `json:"fee_currency"`
+	CreatedAt      time.Time `json:"created_at"` // claimed by the dispatcher
 }
 
 type view struct {
@@ -196,6 +197,7 @@ type view struct {
 		ReviewReason      string          `json:"review_reason"`
 		Routing           json.RawMessage `json:"routing"`
 		Reroutes          json.RawMessage `json:"reroutes"`
+		CreatedAt         time.Time       `json:"created_at"` // received
 	} `json:"transfer"`
 	Attempts []attempt `json:"attempts"`
 }
