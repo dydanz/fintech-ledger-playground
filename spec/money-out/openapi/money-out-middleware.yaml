@@ -176,6 +176,7 @@ paths:
                     amount: {$ref: 'common.yaml#/components/schemas/Amount'}
                     bank_code: {type: string, pattern: '^[0-9]{3}$', description: "The beneficiary's bank"}
                     service_class: {type: string, enum: [instant, standard, high_value], description: "Default: derived from the amount by routing.yaml's service_classes, as at intake"}
+                    client_id: {type: string, pattern: '^[a-z0-9_-]{1,64}$', description: "The client whose live policies apply (money-out-middleware policy, orchestrator O4.2). Default: none"}
                 at: {type: string, format: date-time, description: "The routing time (rail windows, maintenance); default now"}
                 routing_yaml: {type: string, maxLength: 262144, description: "A candidate routing.yaml (version 2) to route with instead of the live one"}
       responses:

@@ -192,7 +192,10 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
 **What happens next:**
 - The change is journaled as `PolicyChanged` (stream `policy`, with who and the reason text) and logged as `transfer.policy_change` (with `actor`, never the reason text).
 - Every MOM instance picks it up within about a second (`NOTIFY policy_changed`; at worst `MOM_POLICY_RELOAD`).
-- Routing applies policies from orchestrator O4.2. A policy never overrides the safety filters: a pinned rail out of its window, or a route whose breaker is open, is still not used.
+- Routing applies it from the next transfer routed (`MOM_ROUTING_MODE=active` only; `v1` and `shadow` route as before, and `shadow` shows the policy in `routing_shadow`). A policy never overrides the safety filters: a pinned rail out of its window, a drained route or a route whose breaker is open is still not used.
+- The transfer's `routing` names the policies: a route a policy dropped has rule `client_policy`, reason `excluded`, `not_pinned` or `soft_pinned_elsewhere` and the `policies` ids; a route a pin or prefer favoured has them on its score. `transfer.route` and `transfer.reroute` carry `policies`.
+- A hard pin with none of its routes usable fails the transfer (`no_candidate`, `RAIL_UNAVAILABLE`, or `CUTOFF` out of the rail's window) until `--on-unavailable defer` lands (orchestrator O4.3).
+- To see what a policy does before a transfer meets it, add `"client_id"` to the transfer in `POST /routing/simulate` (§3b; `--replay` has no client, so it applies none).
 
 ## 4. Other alerts and stuck work
 

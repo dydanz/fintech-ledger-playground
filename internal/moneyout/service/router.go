@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"fintech-ledger-playground/internal/logger"
@@ -106,7 +107,7 @@ func (r *Router) route(ctx context.Context, id string) error {
 		amount, curr, class, client = t.Amount, t.Currency, t.ServiceClass, t.ClientID
 		now := r.now()
 		res, shadow = r.decide(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
-			ServiceClass: t.ServiceClass})
+			ServiceClass: t.ServiceClass, ClientID: t.ClientID})
 		stored, err := json.Marshal(res)
 		if err != nil {
 			return err
@@ -147,6 +148,9 @@ func (r *Router) route(ctx context.Context, id string) error {
 	}
 	attrs = append(attrs, "service_class", class, "client_id", client, "routing_mode", string(r.mode))
 	attrs = append(attrs, scoreAttrs("", res)...)
+	if ids := policiesOf(res); len(ids) > 0 {
+		attrs = append(attrs, "policies", ids)
+	}
 	if shadow != nil {
 		sc, sok := firstOf(*shadow)
 		ac, aok := firstOf(res)
@@ -155,6 +159,9 @@ func (r *Router) route(ctx context.Context, id string) error {
 			attrs = append(attrs, "shadow_bank_middleware", sc.BankMiddleware, "shadow_rail", sc.Rail)
 		}
 		attrs = append(attrs, scoreAttrs("shadow_", *shadow)...)
+		if ids := policiesOf(*shadow); len(ids) > 0 {
+			attrs = append(attrs, "shadow_policies", ids)
+		}
 	}
 	if len(res.Candidates) == 0 {
 		log.WarnContext(ctx, "transfer has no route; failed", append(attrs, "outcome", "denied", "reason", "no_candidate",
@@ -174,6 +181,27 @@ func firstOf(r routing.Result) (routing.Candidate, bool) {
 		return routing.Candidate{}, false
 	}
 	return r.Candidates[0], true
+}
+
+// policiesOf are the ids of the client policies a decision applied
+// (orchestrator O4.2): those that dropped a route (client_policy) and those
+// recorded on a kept route's score, each once, in the order first seen.
+func policiesOf(r routing.Result) []string {
+	var out []string
+	add := func(ids []string) {
+		for _, id := range ids {
+			if !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	for _, d := range r.Decisions {
+		add(d.Policies)
+	}
+	for _, s := range r.Scores {
+		add(s.Policies)
+	}
+	return out
 }
 
 // scoreAttrs are a decision v2's first route's score, risk and expected

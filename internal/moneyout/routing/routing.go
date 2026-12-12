@@ -18,6 +18,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"fintech-ledger-playground/internal/moneyout/policy"
 )
 
 // Request is what routing knows about a transfer.
@@ -35,6 +37,11 @@ type Request struct {
 	// mode, the routes the transfer already tried (orchestrator O2.4). Each
 	// is dropped first, as rule already_tried.
 	Exclude []Candidate
+	// ClientID is the transfer's client (origin.client_id, O1.1); "" for
+	// none. The engine v2 applies that client's policies (orchestrator O4.2).
+	ClientID string
+
+	policies []policy.Policy // the client's policies that apply, set by the chain (matchPolicies)
 }
 
 // Candidate is one way to send the transfer.
@@ -51,6 +58,9 @@ type Decision struct {
 	Rule           string `json:"rule"`
 	Kept           bool   `json:"kept"`
 	Reason         string `json:"reason"`
+	// Policies are the client policies that made the decision (client_policy,
+	// orchestrator O4.2), by id.
+	Policies []string `json:"policies,omitempty"`
 }
 
 // Filter is one filtering step of the chain (orchestrator T§8.2). It
@@ -152,9 +162,10 @@ type Chain struct {
 	// ordered by a hash of the transfer and the route. Under a version 1
 	// config, equal scores keep the configured order, which with the
 	// home_bank scorer alone reproduces routing v1 (Review Focus 5).
-	v2     bool
-	health HealthView // nil: none; read for the decision's health, risk and snapshot time
-	usage  UsageView  // nil: month counts are 0; read for each candidate's expected cost
+	v2       bool
+	health   HealthView // nil: none; read for the decision's health, risk and snapshot time
+	usage    UsageView  // nil: month counts are 0; read for each candidate's expected cost
+	policies PolicyView // nil: no client policy (orchestrator O4.2)
 }
 
 // step is one entry of a version 1 rules list: a filter, or a scorer named
@@ -193,6 +204,7 @@ func (c *Chain) Config() *Config { return c.cfg }
 // score and tie-break (T§8.1).
 func (c *Chain) Route(ctx context.Context, req Request) Result {
 	res := Result{ConfigVersion: c.version, RoutedAt: req.Now}
+	c.matchPolicies(&req)
 	var cands []Candidate
 	for _, rail := range c.cfg.RailOrder {
 		for _, b := range c.cfg.BankMiddlewares {
@@ -298,6 +310,7 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 			}
 		}
 		r.explain.Score = r.total
+		r.explain.Policies = namingPolicies(req, cand)
 		if c.v2 && c.health != nil {
 			h := c.health.RouteHealth(cand.BankMiddleware, cand.Rail, class.TargetP95)
 			risk := c.cfg.Risk(cand.BankMiddleware, h)

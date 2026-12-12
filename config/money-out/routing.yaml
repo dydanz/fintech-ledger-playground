@@ -116,8 +116,8 @@ health:
   recover_margin: 0.01
 
 # In order. Each is a registered filter class (internal/moneyout/routing).
-# health_gate and sla_feasible (O5.1, O5.2), client_policy (O4.2) and
-# route_quota (O5.6) are added by their phases.
+# health_gate and sla_feasible (O5.1, O5.2) and route_quota (O5.6) are
+# added by their phases.
 filters:
   - bmw_enabled            # the kill switch: add `enabled: false` to a bank middleware
   - rail_capability
@@ -125,5 +125,6 @@ filters:
   - rail_window
   - maintenance_window     # engine v2 only: a bank in its declared maintenance window is skipped
   - route_drained          # an operator's `route drain` skips the route (O2.2); inquiries continue. Routing v1 runs it too
+  - client_policy          # engine v2 only: a client's excludes and pins (`money-out-middleware policy`, O4.2); never overrides the filters around it
   - breaker_open           # an open circuit breaker skips the candidate (M4.3); the dispatcher checks again before each attempt
 scorers: [risk, speed, cost, preference]   # routing v1 runs only preference, as its home-bank sort
