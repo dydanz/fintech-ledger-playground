@@ -194,7 +194,10 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
 - Every MOM instance picks it up within about a second (`NOTIFY policy_changed`; at worst `MOM_POLICY_RELOAD`).
 - Routing applies it from the next transfer routed (`MOM_ROUTING_MODE=active` only; `v1` and `shadow` route as before, and `shadow` shows the policy in `routing_shadow`). A policy never overrides the safety filters: a pinned rail out of its window, a drained route or a route whose breaker is open is still not used.
 - The transfer's `routing` names the policies: a route a policy dropped has rule `client_policy`, reason `excluded`, `not_pinned` or `soft_pinned_elsewhere` and the `policies` ids; a route a pin or prefer favoured has them on its score. `transfer.route` and `transfer.reroute` carry `policies`.
-- A hard pin with none of its routes usable fails the transfer (`no_candidate`, `RAIL_UNAVAILABLE`, or `CUTOFF` out of the rail's window) until `--on-unavailable defer` lands (orchestrator O4.3).
+- **A hard pin with none of its routes usable** (orchestrator O4.3):
+  - `--on-unavailable defer` (the default): when a pinned route is only unusable for now (drained, in maintenance, out of its window, behind an open breaker), the transfer **waits** in `ROUTED` (`transfer.defer` `pin_unavailable`, journaled `TransferDeferred`). MOM looks again every `MOM_DEFER_RECHECK` (30 s); when a pinned route is back it's dispatched there (`transfer.reroute` `cause` `deferral_ended`). At the transfer's `sla_deadline` (the class's `deadline` after it was received: 15 min for `instant`) it fails `RAIL_UNAVAILABLE` (`CUTOFF` if a window was the cause) and the core voids the debit, so the money is back with the user. It never goes through another bank.
+  - `--on-unavailable fail`, or pinned routes that can never take the transfer (their rails don't take its amount or class): it fails at once (`transfer.route` `policy_unsatisfiable`).
+  - Alert `money-out-pin-unavailable` (ticket, per client) fires on both. Either wait for the bank, or, with the client's agreement, retire the pin: waiting transfers then take the best route at their next look.
 - To see what a policy does before a transfer meets it, add `"client_id"` to the transfer in `POST /routing/simulate` (§3b; `--replay` has no client, so it applies none).
 
 ## 4. Other alerts and stuck work

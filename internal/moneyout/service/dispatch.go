@@ -36,6 +36,7 @@ type DispatchConfig struct {
 	RetryMax        time.Duration
 	Concurrency     int // calls in flight per job run
 	Batch           int
+	DeferRecheck    time.Duration // a deferred transfer looks for a route again this often (MOM_DEFER_RECHECK, O4.3)
 }
 
 // Dispatch sends attempts, inquires open ones and applies bank events
@@ -65,6 +66,9 @@ func NewDispatch(store *repository.Store, routes RouteSource, bank BankClient, c
 	}
 	if cfg.Batch <= 0 {
 		cfg.Batch = 100
+	}
+	if cfg.DeferRecheck <= 0 {
+		cfg.DeferRecheck = defaultDeferRecheck
 	}
 	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now, mode: RoutingV1}
 }
@@ -162,6 +166,9 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 			return nil
 		}
 		cands := candidates(t)
+		// Its routes were used up when it came up: it was waiting for a
+		// hard pin's route (O4.3).
+		deferred := t.CandidateIndex >= len(cands)
 		// The breaker of each candidate decides, now (P§3.3): an open one is
 		// skipped for this new attempt.
 		var skipped []string
@@ -185,6 +192,14 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 			t.CandidateIndex, t.SameNodeRetries = idx, 0
 		}
 		if t.CandidateIndex >= len(cands) { // nothing left to try
+			if d.mode == RoutingActive && pinOf(t) != nil { // a hard pin may wait for its routes (O4.3)
+				ns, err := d.awaitPin(ctx, tx, &t, now, deferred, len(cands), func(c change, err error) error {
+					changes = append(changes, c)
+					return err
+				})
+				notes = append(notes, ns...)
+				return err
+			}
 			c, err := finish(ctx, tx, &t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: contract.ReasonRailUnavailable,
 				Attempts: t.CurrentAttempt})
 			changes = append(changes, c)
@@ -645,7 +660,7 @@ func (d *Dispatch) reroute(ctx context.Context, tx *repository.Tx, t *repository
 	if err := record(ctx, tx, t, contract.EventTransferRerouted, now, contract.JournalPayload{AttemptNo: a.AttemptNo, Detail: detail}); err != nil {
 		return nil, err
 	}
-	attrs := []any{"event", "transfer.reroute", "transfer_id", t.ID, "attempt_no", a.AttemptNo, "from_bank_middleware", a.BankMiddleware,
+	attrs := []any{"event", "transfer.reroute", "cause", "failover", "transfer_id", t.ID, "attempt_no", a.AttemptNo, "from_bank_middleware", a.BankMiddleware,
 		"from_rail", a.Rail, "result_reason", a.Reason, "service_class", t.ServiceClass, "client_id", t.ClientID,
 		"config_version", res.ConfigVersion}
 	if ids := policiesOf(res); len(ids) > 0 {

@@ -186,6 +186,8 @@ func TestSoftPinFallsBackOnlyWhenDown(t *testing.T) {
 // route leaves no candidate: it's never used, and nothing else is.
 func TestPinNeverBeatsSafetyFilters(t *testing.T) {
 	sat := time.Date(2026, 11, 28, 10, 0, 0, 0, wib)
+	satPin := pol("p", policy.Pin, policy.Hard, []string{"bmw-d"}, []string{"RTGS"}) // live on that Saturday
+	satPin.ValidFrom, satPin.CreatedAt, satPin.ValidUntil = sat.Add(-time.Hour), sat.Add(-time.Hour), sat.Add(time.Hour)
 	for _, tc := range []struct {
 		name   string
 		pin    policy.Policy
@@ -195,7 +197,7 @@ func TestPinNeverBeatsSafetyFilters(t *testing.T) {
 		h      fakeHealth
 		rule   string // the filter that drops the pinned route
 	}{
-		{"rail out of its window", pol("p", policy.Pin, policy.Hard, []string{"bmw-d"}, []string{"RTGS"}), 300_000_000, sat, nil, nil, "rail_window"},
+		{"rail out of its window", satPin, 300_000_000, sat, nil, nil, "rail_window"},
 		{"breaker open", pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, []string{"BIFAST"}), 750_965, midweek,
 			openBreakers{"bmw-a/BIFAST": true}, nil, "breaker_open"},
 		{"drained", pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, []string{"BIFAST"}), 750_965, midweek, nil,
@@ -214,6 +216,9 @@ func TestPinNeverBeatsSafetyFilters(t *testing.T) {
 			}
 			if by != tc.rule {
 				t.Fatalf("the pinned route was dropped by %q, want %q", by, tc.rule)
+			}
+			if res.Pin == nil || res.Pin.Policy != tc.pin.ID {
+				t.Fatalf("the pin wasn't applied: %+v", res.Pin)
 			}
 		})
 	}
@@ -304,5 +309,60 @@ func TestRoutingV1IgnoresPolicies(t *testing.T) {
 	}
 	if res := v1.Route(context.Background(), preq(750_965, midweek)); names(res.Candidates) == "bmw-c/BIFAST" {
 		t.Fatal("routing v1 applied the pin")
+	}
+}
+
+// O4.3: a decision v2 under a hard pin records it, and with no route left
+// says whether the transfer may wait (a pinned route was dropped by a filter
+// that can change) and what it fails with otherwise.
+func TestHardPinSaysWhetherToWait(t *testing.T) {
+	sat := time.Date(2026, 11, 28, 10, 0, 0, 0, wib)
+	failPin := pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, []string{"BIFAST"})
+	failPin.OnUnavailable = policy.Fail
+	satPin := pol("p", policy.Pin, policy.Hard, []string{"bmw-d"}, []string{"RTGS"})
+	satPin.ValidFrom, satPin.CreatedAt, satPin.ValidUntil = sat.Add(-time.Hour), sat.Add(-time.Hour), sat.Add(time.Hour)
+	for _, tc := range []struct {
+		name   string
+		pin    policy.Policy
+		amount int64
+		at     time.Time
+		br     openBreakers
+		h      fakeHealth
+		want   *routing.Pin // nil: no pin recorded
+		defers bool
+	}{
+		{"routes left: recorded, nothing to wait for", pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, nil), 750_965, midweek, nil, nil,
+			&routing.Pin{Policy: "p", OnUnavailable: "defer"}, false},
+		{"drained: may wait", pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, []string{"BIFAST"}), 750_965, midweek, nil,
+			fakeHealth{"bmw-a/BIFAST": {State: "down", Drained: true}}, &routing.Pin{Policy: "p", OnUnavailable: "defer", Wait: true, Reason: "RAIL_UNAVAILABLE"}, true},
+		{"breaker open: may wait", pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, []string{"BIFAST"}), 750_965, midweek,
+			openBreakers{"bmw-a/BIFAST": true}, nil, &routing.Pin{Policy: "p", OnUnavailable: "defer", Wait: true, Reason: "RAIL_UNAVAILABLE"}, true},
+		{"out of its window: may wait, a cut-off", satPin, 300_000_000, sat, nil, nil,
+			&routing.Pin{Policy: "p", OnUnavailable: "defer", Wait: true, Reason: "CUTOFF"}, true},
+		{"amount no pinned route takes: nothing to wait for", pol("p", policy.Pin, policy.Hard, []string{"bmw-c"}, nil), 300_000_000, midweek, nil, nil,
+			&routing.Pin{Policy: "p", OnUnavailable: "defer", Reason: "RAIL_UNAVAILABLE"}, false},
+		{"on_unavailable fail never defers", failPin, 750_965, midweek, openBreakers{"bmw-a/BIFAST": true}, nil,
+			&routing.Pin{Policy: "p", OnUnavailable: "fail", Wait: true, Reason: "RAIL_UNAVAILABLE"}, false},
+		{"a soft pin isn't one", pol("p", policy.Pin, policy.Soft, []string{"bmw-a"}, []string{"BIFAST"}), 750_965, midweek,
+			openBreakers{"bmw-a/BIFAST": true}, nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := policyChain(t, fakePolicies{tc.pin}, tc.br, tc.h).Route(context.Background(), preq(tc.amount, tc.at))
+			switch {
+			case (res.Pin == nil) != (tc.want == nil):
+				t.Fatalf("pin %+v, want %+v", res.Pin, tc.want)
+			case res.Pin != nil && *res.Pin != *tc.want:
+				t.Fatalf("pin %+v, want %+v", *res.Pin, *tc.want)
+			case res.Defers() != tc.defers:
+				t.Fatalf("Defers() = %v, want %v (candidates %s)", res.Defers(), tc.defers, names(res.Candidates))
+			}
+		})
+	}
+	v1, err := routing.ParseMode([]byte(v2p), routing.Deps{Policies: fakePolicies{pol("p", policy.Pin, policy.Hard, []string{"bmw-a"}, nil)}}, routing.ModeV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := v1.Route(context.Background(), preq(750_965, midweek)); res.Pin != nil {
+		t.Fatalf("routing v1 recorded a pin: %+v", res.Pin)
 	}
 }

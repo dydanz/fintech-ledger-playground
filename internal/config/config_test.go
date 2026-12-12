@@ -442,13 +442,14 @@ func TestLoadMoneyOutPolicies(t *testing.T) {
 	t.Setenv("MOM_DATABASE_URL", "postgres://x/money_out")
 	t.Setenv("MOM_CLIENTS", "ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21")
 	cfg, err := config.LoadMoneyOut()
-	if err != nil || cfg.PolicyReload != 5*time.Second || cfg.PolicyMaxDays != 90 {
-		t.Fatalf("defaults = %s %d, %v", cfg.PolicyReload, cfg.PolicyMaxDays, err)
+	if err != nil || cfg.PolicyReload != 5*time.Second || cfg.PolicyMaxDays != 90 || cfg.DeferRecheck != 30*time.Second {
+		t.Fatalf("defaults = %s %d %s, %v", cfg.PolicyReload, cfg.PolicyMaxDays, cfg.DeferRecheck, err)
 	}
 	t.Setenv("MOM_POLICY_RELOAD", "1s")
 	t.Setenv("MOM_POLICY_MAX_DAYS", "30")
-	if cfg, err = config.LoadMoneyOut(); err != nil || cfg.PolicyReload != time.Second || cfg.PolicyMaxDays != 30 {
-		t.Fatalf("overrides = %s %d, %v", cfg.PolicyReload, cfg.PolicyMaxDays, err)
+	t.Setenv("MOM_DEFER_RECHECK", "2s")
+	if cfg, err = config.LoadMoneyOut(); err != nil || cfg.PolicyReload != time.Second || cfg.PolicyMaxDays != 30 || cfg.DeferRecheck != 2*time.Second {
+		t.Fatalf("overrides = %s %d %s, %v", cfg.PolicyReload, cfg.PolicyMaxDays, cfg.DeferRecheck, err)
 	}
 	for _, bad := range []string{"0", "367"} {
 		t.Setenv("MOM_POLICY_MAX_DAYS", bad)

@@ -1553,6 +1553,60 @@
         }
       ],
       "description": "Orchestrator O4.1 (T§7.2, §11.2): client routing policies added and retired by `money-out-middleware policy add|retire`, by outcome. success: changed (or a retire of a retired policy, changed=false); denied: the operator must correct it (invalid_input, reason_required, conflict with a live pin, not_found); failure: pg_error, nothing changed. Who is in each line's actor; why is only in the PolicyChanged journal event. The CLI is a one-off container, so a line may be missing if it exits before Alloy collects it; client_policies and the journal are the durable record."
+    },
+    {
+      "id": 44,
+      "type": "timeseries",
+      "title": "Orchestrator: hard pin deferrals (transfer.defer, policy_unsatisfiable)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 193
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.defer\" [5m]))",
+          "legendFormat": "defer {{outcome}} {{reason}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.reroute\" and cause=\"deferral_ended\" [5m]))",
+          "legendFormat": "route back (deferral_ended)"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and reason=\"policy_unsatisfiable\" [5m]))",
+          "legendFormat": "failed at routing (policy_unsatisfiable)"
+        }
+      ],
+      "description": "Orchestrator O4.3 (T§9.4, §11.2): transfers under a client's hard pin with no usable route. defer success pin_unavailable: started waiting in ROUTED (journaled TransferDeferred); route back: a pinned route returned and the transfer was dispatched; defer failure deadline: failed RAIL_UNAVAILABLE (or CUTOFF) at its sla_deadline, the core voids the debit; defer failure unsatisfiable: its pinned routes can no longer take it; policy_unsatisfiable: failed at routing (on_unavailable fail, or no pinned route can ever take it). Alert money-out-pin-unavailable, by client."
     }
   ]
 }

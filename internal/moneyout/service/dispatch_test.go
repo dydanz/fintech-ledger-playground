@@ -129,6 +129,9 @@ type dopts struct {
 	mode   service.RoutingMode
 	// policies are the client policies both chains get (orchestrator O4.2).
 	policies routing.PolicyView
+	// deferRecheck is MOM_DEFER_RECHECK for the router and the dispatcher
+	// (orchestrator O4.3); 0: the default.
+	deferRecheck time.Duration
 }
 
 func newDispatchEnv(t *testing.T, o dopts) *denv {
@@ -178,6 +181,9 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	var src service.RouteSource = staticRoutes{c}
 	if o.routes != "" {
 		deps := routing.Deps{Health: o.health, Policies: o.policies}
+		if e.breakers != nil { // the file lists breaker_open itself
+			deps.Breakers = e.breakers
+		}
 		v1, err := routing.ParseMode([]byte(o.routes), deps, routing.ModeV1)
 		if err != nil {
 			t.Fatal(err)
@@ -193,10 +199,10 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	}
 	client := bmwclient.New(signing.NewSigner("mom-1", priv), e.urls, &http.Client{Timeout: o.timeout})
 	e.client = client
-	e.router = service.NewRouter(e.store, src, time.Now).WithMode(o.mode)
+	e.router = service.NewRouter(e.store, src, time.Now).WithMode(o.mode).WithDeferRecheck(o.deferRecheck)
 	e.src, e.mode = src, o.mode
 	e.dcfg = service.DispatchConfig{InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
-		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8}
+		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8, DeferRecheck: o.deferRecheck}
 	e.dispatch = service.NewDispatch(e.store, src, client, e.dcfg).WithMode(o.mode)
 	if e.breakers != nil {
 		e.dispatch.WithBreakers(e.breakers)

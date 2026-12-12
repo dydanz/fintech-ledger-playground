@@ -42,17 +42,30 @@ type RouterStore interface {
 
 // Router is the job that routes RECEIVED transfers (P§3.1): RECEIVED →
 // ROUTED with the decision stored on the transfer, or, when no candidate is
-// left, on to FAILED with the core's result in the same transaction.
+// left, on to FAILED with the core's result in the same transaction; or,
+// under a hard pin that says defer, ROUTED and waiting for a pinned route
+// (orchestrator O4.3).
 type Router struct {
-	store  RouterStore
-	routes RouteSource
-	now    func() time.Time
-	batch  int
-	mode   RoutingMode
+	store   RouterStore
+	routes  RouteSource
+	now     func() time.Time
+	batch   int
+	mode    RoutingMode
+	recheck time.Duration
 }
 
 func NewRouter(store RouterStore, routes RouteSource, now func() time.Time) *Router {
-	return &Router{store: store, routes: routes, now: now, batch: 100, mode: RoutingV1}
+	return &Router{store: store, routes: routes, now: now, batch: 100, mode: RoutingV1, recheck: defaultDeferRecheck}
+}
+
+// WithDeferRecheck sets how often a deferred transfer looks for a route
+// again (MOM_DEFER_RECHECK, O4.3); its first recheck is this long after it's
+// routed.
+func (r *Router) WithDeferRecheck(d time.Duration) *Router {
+	if d > 0 {
+		r.recheck = d
+	}
+	return r
 }
 
 // WithMode sets which engine acts (MOM_ROUTING_MODE; v1 by default).
@@ -94,6 +107,7 @@ func (r *Router) route(ctx context.Context, id string) error {
 		res     routing.Result
 		shadow  *routing.Result
 		changes []change
+		notes   []note
 		amount  int64
 		curr    string
 		class   string
@@ -133,7 +147,12 @@ func (r *Router) route(ctx context.Context, id string) error {
 		if len(res.Candidates) > 0 {
 			return nil
 		}
-		c, err = finish(ctx, tx, &t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: contract.Reason(res.NoCandidateReason())})
+		if canDefer(t, res, now) { // a hard pin waits for its routes (O4.3)
+			n, err := deferTransfer(ctx, tx, &t, now, r.recheck, res, true)
+			notes = append(notes, n)
+			return err
+		}
+		c, err = finish(ctx, tx, &t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: pinReason(res)})
 		changes = append(changes, c)
 		return err
 	})
@@ -163,15 +182,26 @@ func (r *Router) route(ctx context.Context, id string) error {
 			attrs = append(attrs, "shadow_policies", ids)
 		}
 	}
-	if len(res.Candidates) == 0 {
+	switch {
+	case len(res.Candidates) == 0 && len(notes) > 0:
+		log.WarnContext(ctx, "transfer has no route yet; deferred", append(attrs, "outcome", "denied", "reason", "deferred",
+			"config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
+	case len(res.Candidates) == 0 && res.Pin != nil:
+		log.WarnContext(ctx, "transfer's hard pin leaves no route; failed", append(attrs, "outcome", "denied", "reason", "policy_unsatisfiable",
+			"result_reason", string(pinReason(res)), "on_unavailable", res.Pin.OnUnavailable, "config_version", res.ConfigVersion,
+			"amount", amount, "currency", curr)...)
+	case len(res.Candidates) == 0:
 		log.WarnContext(ctx, "transfer has no route; failed", append(attrs, "outcome", "denied", "reason", "no_candidate",
 			"result_reason", res.NoCandidateReason(), "config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
-	} else {
+	default:
 		first := res.Candidates[0]
 		log.InfoContext(ctx, "transfer routed", append(attrs, "outcome", "success", "candidates", len(res.Candidates),
 			"bank_middleware", first.BankMiddleware, "rail", first.Rail, "config_version", res.ConfigVersion)...)
 	}
 	logChanges(ctx, changes)
+	for _, n := range notes {
+		n(ctx)
+	}
 	return nil
 }
 

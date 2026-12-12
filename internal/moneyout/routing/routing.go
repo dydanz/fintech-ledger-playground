@@ -130,7 +130,37 @@ type Result struct {
 	Scores        []CandidateScore `json:"scores,omitempty"`
 	SnapshotAt    *time.Time       `json:"snapshot_at,omitempty"` // the health snapshot scored against (O2.2)
 	RoutedAt      time.Time        `json:"routed_at"`
+	// Pin is the hard pin the decision applied, if any (orchestrator O4.3).
+	Pin *Pin `json:"pin,omitempty"`
 }
+
+// Pin is a hard pin a decision v2 applied (T§7.1): with no route left, it
+// says whether the transfer may wait for a pinned route (on_unavailable
+// defer, O4.3) and what it fails with if not.
+type Pin struct {
+	Policy        string `json:"policy"`
+	OnUnavailable string `json:"on_unavailable"`
+	// Wait, only with no route left: a route the pin names was dropped by a
+	// filter whose answer changes with time or an operator (a rail window,
+	// maintenance, a drain, an open breaker, the kill switch), so a pinned
+	// route may come back. False when every pinned route can never take
+	// this transfer (its rail, amount or class).
+	Wait bool `json:"wait,omitempty"`
+	// Reason, only with no route left: the result reason to fail with,
+	// CUTOFF when a rail window dropped a pinned route, else
+	// RAIL_UNAVAILABLE.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Defers says whether a decision with no route left may wait for its hard
+// pin's routes (on_unavailable defer, and one of them may come back).
+func (r Result) Defers() bool {
+	return len(r.Candidates) == 0 && r.Pin != nil && r.Pin.Wait && r.Pin.OnUnavailable == string(policy.Defer)
+}
+
+// transient are the filters whose drop may be undone by time or an
+// operator: a hard pin waits for a route they dropped (O4.3).
+var transient = map[string]bool{RuleWindow: true, RuleMaintenance: true, RuleDrained: true, "breaker_open": true, "bmw_enabled": true}
 
 // RuleWindow is the rule whose drops make an empty result a cut-off.
 const RuleWindow = "rail_window"
@@ -262,6 +292,7 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 	if res.Candidates == nil {
 		res.Candidates = []Candidate{}
 	}
+	res.Pin = hardPin(req, res)
 	return res
 }
 
@@ -409,4 +440,31 @@ func filter(rule string, in []Candidate, keep func(Candidate) (bool, string)) ([
 		ds = append(ds, Decision{BankMiddleware: c.BankMiddleware, Rail: c.Rail, Rule: rule, Reason: reason})
 	}
 	return out, ds
+}
+
+// hardPin is the decision's hard pin (the first by precedence, T§7.1;
+// overlapping hard pins can't disagree, O4.1's conflict check), with, when
+// no route is left, whether a pinned route may come back.
+func hardPin(req Request, res Result) *Pin {
+	for _, p := range req.policies {
+		if p.Kind != policy.Pin || p.Mode != policy.Hard {
+			continue
+		}
+		pin := &Pin{Policy: p.ID, OnUnavailable: string(p.OnUnavailable)}
+		if len(res.Candidates) > 0 {
+			return pin
+		}
+		pin.Reason = "RAIL_UNAVAILABLE"
+		for _, d := range res.Decisions {
+			if d.Kept || !p.Names(d.BankMiddleware, d.Rail) || !transient[d.Rule] {
+				continue
+			}
+			pin.Wait = true
+			if d.Rule == RuleWindow {
+				pin.Reason = "CUTOFF"
+			}
+		}
+		return pin
+	}
+	return nil
 }

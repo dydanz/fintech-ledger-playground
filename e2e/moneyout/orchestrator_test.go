@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -277,3 +279,142 @@ func TestOrch_10_BankCFeeRecorded(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// addPolicy runs `money-out-middleware policy add` the way the RUNBOOK
+// does (§3d) and returns the new policy's id; it's retired when t ends.
+func addPolicy(t *testing.T, args ...string) string {
+	t.Helper()
+	args = append([]string{"compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "policy", "add"}, args...)
+	args = append(args, "--valid-until", time.Now().Add(48*time.Hour).Format("2006-01-02"), "--by", "e2e-operator")
+	out, err := exec.Command("docker", args...).CombinedOutput()
+	m := regexp.MustCompile(`(?m)^added ([0-9a-f-]{36}):`).FindSubmatch(out)
+	if err != nil || m == nil {
+		t.Fatalf("policy add: %v\n%s", err, out)
+	}
+	id := string(m[1])
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "policy", "retire", id,
+			"--by", "e2e-cleanup", "--reason", "e2e scenario finished").Run()
+	})
+	time.Sleep(500 * time.Millisecond) // NOTIFY policy_changed reaches every instance's cache well within this
+	return id
+}
+
+// fundedAccount opens a customer account with balance IDR in the core.
+func fundedAccount(t *testing.T, balance int64) string {
+	t.Helper()
+	user := strings.Split(psql(t, "auth", "INSERT INTO users (email, password_hash) VALUES ('e2e-"+uuid.NewString()[:8]+"@x.io', 'x') RETURNING id"), "\n")[0]
+	_, b := call(t, http.MethodPost, ledgerURL+"/internal/v1/accounts", onbTok, "open-"+user, map[string]any{"user_id": user})
+	acct := b["account"].(map[string]any)["id"].(string)
+	if code, b := call(t, http.MethodPost, ledgerURL+"/internal/v1/accounts/"+acct+"/credits", payTok, "credit-"+user,
+		map[string]any{"amount": balance, "currency": "IDR"}); code != http.StatusCreated {
+		t.Fatalf("credit: %d %v", code, b)
+	}
+	return acct
+}
+
+// T§14 #19, orchestrator O4.3: client payments has a hard pin to bank C
+// (on_unavailable defer, the default) and C is drained. A payout of that
+// client waits in ROUTED, never going to another bank; at its deadline it
+// fails RAIL_UNAVAILABLE with one result, and the core voids the debit, so
+// the money is back. Routing v1 doesn't apply policies: there it's paid
+// through A.
+func TestOrch_04_HardPinBankDownDefersThenFails(t *testing.T) {
+	clean(t)
+	acct := fundedAccount(t, 5_000_000)
+	pin := addPolicy(t, "--client", "payments", "--kind", "pin", "--mode", "hard", "--bank-middlewares", "bank-middleware-c",
+		"--rails", "BIFAST", "--reason", "e2e: payments contracted with bank C only")
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", "undrain",
+			"bank-middleware-c/BIFAST", "--by", "e2e-cleanup", "--reason", "e2e scenario finished").Run()
+		waitDrained(t, "bank-middleware-c/BIFAST", false)
+	})
+	route(t, "drain", "bank-middleware-c/BIFAST", "e2e: bank C down for the pinned client")
+	waitDrained(t, "bank-middleware-c/BIFAST", true)
+
+	id := uuid.NewString()
+	if code, b := call(t, http.MethodPost, payoutURL+"/internal/v1/payouts", payTok, "", map[string]any{"transfer_id": id, "account_id": acct,
+		"amount": 1_000_000, "currency": "IDR", "beneficiary": map[string]any{"bank_code": "022", "account_no": "0201245681"}}); code != http.StatusCreated {
+		t.Fatalf("payout: %d %v", code, b)
+	}
+	if routingMode != "active" {
+		v := wait(t, id, 40, "SUCCEEDED", "FAILED")
+		if v.Transfer.State != "SUCCEEDED" || !slices.Equal(who(v), []string{"a:SUCCEEDED"}) {
+			t.Fatalf("%s mode ignores policies: %s %v, want paid through A", routingMode, v.Transfer.State, who(v))
+		}
+		return
+	}
+	v := wait(t, id, 30, "ROUTED", "SUCCEEDED", "FAILED")
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+		if _, v = transferOf(t, id); v.Transfer.State != "ROUTED" || len(v.Attempts) != 0 {
+			t.Fatalf("while C is drained: %s, attempts %v; want ROUTED and none", v.Transfer.State, who(v))
+		}
+	}
+	var dec struct {
+		Pin *struct {
+			Policy string
+			Wait   bool
+		}
+	}
+	if err := json.Unmarshal(v.Transfer.Routing, &dec); err != nil || dec.Pin == nil || dec.Pin.Policy != pin || !dec.Pin.Wait {
+		t.Fatalf("the decision doesn't record the waiting pin %s: %s", pin, v.Transfer.Routing)
+	}
+	psql(t, "money_out", "UPDATE transfers SET sla_deadline = now() + interval '2 seconds' WHERE transfer_id = '"+id+"'")
+	v = wait(t, id, 20, "FAILED", "SUCCEEDED")
+	if v.Transfer.State != "FAILED" || len(v.Attempts) != 0 {
+		t.Fatalf("at the deadline: %s, attempts %v; want FAILED, none", v.Transfer.State, who(v))
+	}
+	if r := oneResult(t, id, "FAILED"); r.Reason != contract.ReasonRailUnavailable {
+		t.Fatalf("result reason %s, want RAIL_UNAVAILABLE", r.Reason)
+	}
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end) && v.Transfer.CoreAck != "done"; time.Sleep(250 * time.Millisecond) {
+		_, v = transferOf(t, id)
+	}
+	if v.Transfer.CoreAck != "done" || v.Transfer.CoreAckEntry != "VOID" {
+		t.Fatalf("core_ack %s %s, want done VOID", v.Transfer.CoreAck, v.Transfer.CoreAckEntry)
+	}
+	if e := psql(t, "auth", "SELECT string_agg(type || ':' || status, ',' ORDER BY created_at) FROM ledger.transactions WHERE reference = '"+id+"'"); e != "DEBIT:VOIDED,VOID:SETTLED" {
+		t.Fatalf("core entries %s, want the debit voided", e)
+	}
+	if bal, _ := strconv.ParseInt(psql(t, "auth", "SELECT balance FROM ledger.ledgers WHERE account_id = '"+acct+"'"), 10, 64); bal != 5_000_000 {
+		t.Fatalf("balance %d, want the 5,000,000 back", bal)
+	}
+}
+
+// T§14 #20, orchestrator O4.2/O4.3: a soft pin to bank C sends its client's
+// transfers to C while C is up, and to another bank once C is drained.
+func TestOrch_05_SoftPinFallsBack(t *testing.T) {
+	clean(t)
+	addPolicy(t, "--client", "e2e-soft", "--kind", "pin", "--mode", "soft", "--bank-middlewares", "bank-middleware-c",
+		"--reason", "e2e: prefer bank C, others when it is down")
+	undrainOnFailure(t, "bank-middleware-c/BIFAST")
+	send := func() view {
+		id := uuid.NewString()
+		cmd := command(t, id, "1000000.00", "022")
+		var p contract.TransferRequested
+		if err := cmd.DecodePayload(&p); err != nil {
+			t.Fatal(err)
+		}
+		p.Origin = &contract.Origin{ClientID: "e2e-soft"}
+		cmd, err := contract.NewEvent(cmd.EventType, cmd.StreamType, id, 1, time.Now(), cmd.TraceID, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		produce(t, cmd)
+		return wait(t, id, 40, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
+	}
+	first, upWant := "c:SUCCEEDED", "a:SUCCEEDED"
+	if routingMode != "active" {
+		first = "a:SUCCEEDED" // routing v1 applies no policy
+	}
+	if v := send(); v.Transfer.State != "SUCCEEDED" || !slices.Equal(who(v), []string{first}) {
+		t.Fatalf("with C up: %s %v, want %s", v.Transfer.State, who(v), first)
+	}
+	route(t, "drain", "bank-middleware-c/BIFAST", "e2e: bank C down, the soft pin falls back")
+	waitDrained(t, "bank-middleware-c/BIFAST", true)
+	if v := send(); v.Transfer.State != "SUCCEEDED" || !slices.Equal(who(v), []string{upWant}) {
+		t.Fatalf("with C drained: %s %v, want %s", v.Transfer.State, who(v), upWant)
+	}
+	route(t, "undrain", "bank-middleware-c/BIFAST", "e2e: bank C back after the soft pin scenario")
+	waitDrained(t, "bank-middleware-c/BIFAST", false)
+}
