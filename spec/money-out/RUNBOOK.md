@@ -202,6 +202,14 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
 
 **A one-off hint instead of a policy** (orchestrator O4.4): a client that only wants to nudge one payout can send `routing_hint: {prefer_bank_middleware: ...}` on it, once it's listed in payout-adapter's `PAYOUT_ROUTE_HINT_CLIENTS` (restart payout-adapter to change it). A hint is soft: it never overrides a drain, a breaker or the client's own policies. `GET /transfers/{id}` shows it as `routing_hint`, and the decision's scores show reason `hint`. Simulate it with `"routing_hint": {"prefer_bank_middleware": ...}` on the transfer. Anything that must hold is a policy (above).
 
+## 3e. A degraded or quarantined route
+
+`GET /routes/health` shows each route's `state` and `state_reason`. In `MOM_ROUTING_MODE=active`, routing's `health_gate` sends new transfers to a healthy route while one remains, so a `degraded` route gets traffic only when every candidate is degraded or worse (orchestrator O5.1).
+
+- **`high_latency`, `low_success`, `high_unknown`**: the route's own numbers over `health.window`. It comes back by itself once they recover (with `recover_margin`); nothing to do but find out why the bank is slow or failing.
+- **`bank_degraded`, `bank_down`**: the route has too few calls of its own, and another route of the same bank middleware is degraded or has its breaker open. It follows that route back (`bank_recovered`).
+- **`late_event`** (error level, after a `money-out-late-event` alert): a bank reported money moved on an attempt MOM had given up on. The route stays degraded for `health.late_event_quarantine` (30 min) and then is judged on its numbers again (`quarantine_ended`). Handle the transfer first (§2). To keep the route out for longer, drain it (§3a); to put it back sooner there's no command: the quarantine is meant to outlast the investigation.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

@@ -120,8 +120,74 @@ func TestThresholdsFrom(t *testing.T) {
 	got := health.ThresholdsFrom(base, &routing.HealthConfig{Window: 10 * time.Minute, MinCalls: 5,
 		Degraded: routing.Degraded{UnknownAbove: &zero, LatencyAbove: 3 * time.Second}, RecoverMargin: &margin})
 	want := health.Thresholds{Window: 10 * time.Minute, MinCalls: 5, SuccessBelow: base.SuccessBelow, UnknownAbove: 0,
-		LatencyAbove: 3 * time.Second, RecoverMargin: 0.02}
+		LatencyAbove: 3 * time.Second, RecoverMargin: 0.02, Quarantine: base.Quarantine}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if q := health.ThresholdsFrom(base, &routing.HealthConfig{LateEventQuarantine: time.Hour}).Quarantine; q != time.Hour {
+		t.Fatalf("late_event_quarantine: %s, want 1h", q)
+	}
+}
+
+// O5.1: a route with fewer than min_calls takes its bank middleware's
+// signal (bank_degraded, bank_down) and comes back with it
+// (bank_recovered); one with enough calls is judged on its own numbers.
+func TestBankSignalState(t *testing.T) {
+	th := health.DefaultThresholds
+	now := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	few := health.Stats{Calls: 3, Succeeded: 3}
+	few.Derive()
+	type step struct {
+		prev   health.State
+		reason string
+		in     health.Inputs
+		want   health.State
+		why    string
+	}
+	for name, s := range map[string]step{
+		"bank degraded":       {health.Healthy, "", health.Inputs{Stats: few, Bank: health.Degraded}, health.Degraded, "bank_degraded"},
+		"bank down":           {health.Healthy, "", health.Inputs{Stats: few, Bank: health.Down}, health.Down, "bank_down"},
+		"still degraded":      {health.Degraded, "bank_degraded", health.Inputs{Stats: few, Bank: health.Degraded}, health.Degraded, ""},
+		"still down":          {health.Down, "bank_down", health.Inputs{Stats: few, Bank: health.Down}, health.Down, ""},
+		"down to degraded":    {health.Down, "bank_down", health.Inputs{Stats: few, Bank: health.Degraded}, health.Degraded, "bank_degraded"},
+		"bank back":           {health.Degraded, "bank_degraded", health.Inputs{Stats: few}, health.Healthy, "bank_recovered"},
+		"bank back from down": {health.Down, "bank_down", health.Inputs{Stats: few}, health.Healthy, "bank_recovered"},
+		"own numbers decide":  {health.Healthy, "", health.Inputs{Stats: stats(0.999), Bank: health.Degraded}, health.Healthy, ""},
+		"no bank signal":      {health.Healthy, "", health.Inputs{Stats: few}, health.Healthy, ""},
+		"drained first":       {health.Healthy, "", health.Inputs{Stats: few, Bank: health.Degraded, Drained: true}, health.Down, "drained"},
+	} {
+		got, why := health.Next(s.prev, s.reason, now.Add(-time.Hour), s.in, th, now)
+		if got != s.want || why != s.why {
+			t.Errorf("%s: %s %q, want %s %q", name, got, why, s.want, s.why)
+		}
+	}
+}
+
+// O5.1: a late event's quarantine keeps the route degraded for
+// late_event_quarantine whatever its numbers say, then the numbers decide
+// (too few calls: back to healthy, quarantine_ended).
+func TestQuarantineState(t *testing.T) {
+	th := health.DefaultThresholds
+	th.Quarantine = 30 * time.Minute
+	now := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	few := health.Stats{Calls: 3, Succeeded: 3}
+	few.Derive()
+	for name, tc := range map[string]struct {
+		age  time.Duration
+		in   health.Inputs
+		want health.State
+		why  string
+	}{
+		"inside, good numbers": {10 * time.Minute, health.Inputs{Stats: stats(0.999)}, health.Degraded, ""},
+		"inside, few calls":    {29 * time.Minute, health.Inputs{Stats: few}, health.Degraded, ""},
+		"after, few calls":     {31 * time.Minute, health.Inputs{Stats: few}, health.Healthy, "quarantine_ended"},
+		"after, good numbers":  {31 * time.Minute, health.Inputs{Stats: stats(0.999)}, health.Healthy, "recovered"},
+		"after, bad numbers":   {31 * time.Minute, health.Inputs{Stats: stats(0.90)}, health.Degraded, ""},
+		"breaker opens":        {10 * time.Minute, health.Inputs{Stats: few, BreakerOpen: true}, health.Down, "breaker_open"},
+	} {
+		got, why := health.Next(health.Degraded, "late_event", now.Add(-tc.age), tc.in, th, now)
+		if got != tc.want || why != tc.why {
+			t.Errorf("%s: %s %q, want %s %q", name, got, why, tc.want, tc.why)
+		}
 	}
 }
