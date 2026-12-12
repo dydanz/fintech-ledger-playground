@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sync/errgroup"
 
 	"fintech-ledger-playground/internal/ledger"
 	"fintech-ledger-playground/internal/logger"
@@ -35,9 +34,13 @@ type DispatchConfig struct {
 	StaleDispatch   time.Duration // a DISPATCHING attempt this old was interrupted: inquire it
 	RetryBase       time.Duration // same-node retry backoff: base × 2^n, with jitter
 	RetryMax        time.Duration
-	Concurrency     int // calls in flight per job run
+	Concurrency     int // calls in flight per bank middleware without its own limits.concurrency (O5.3)
 	Batch           int
 	DeferRecheck    time.Duration // a deferred transfer looks for a route again this often (MOM_DEFER_RECHECK, O4.3)
+	// RunWait is how long a dispatcher or inquiries run waits for its calls
+	// (MOM_DISPATCH_WAIT, O5.3); the rest finish in the background. 0: it
+	// waits for all of them.
+	RunWait time.Duration
 }
 
 // Dispatch sends attempts, inquires open ones and applies bank events
@@ -51,6 +54,7 @@ type Dispatch struct {
 	now    func() time.Time
 	brk    *Breakers // nil: no breakers (every candidate allowed)
 	mode   RoutingMode
+	pools  *pools // per bank middleware: calls in flight and rate (O5.3)
 }
 
 // WithMode sets MOM_ROUTING_MODE (v1 by default). In active mode a failover
@@ -71,7 +75,7 @@ func NewDispatch(store *repository.Store, routes RouteSource, bank BankClient, c
 	if cfg.DeferRecheck <= 0 {
 		cfg.DeferRecheck = defaultDeferRecheck
 	}
-	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now, mode: RoutingV1}
+	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now, mode: RoutingV1, pools: newPools(time.Now)}
 }
 
 type source string
@@ -104,12 +108,9 @@ func (d *Dispatch) RunDispatch(ctx context.Context) error {
 	if err != nil {
 		return d.pgError(ctx, "transfer.dispatch", "", err)
 	}
-	var g errgroup.Group // no shared cancel: one failure doesn't abandon calls in flight
-	g.SetLimit(d.cfg.Concurrency)
-	for _, id := range ids {
-		g.Go(func() error { return d.dispatchOne(ctx, id) })
-	}
-	return g.Wait()
+	// Each in its bank middleware's pool; one failure doesn't abandon calls
+	// in flight, and a slow bank doesn't hold the run (O5.3).
+	return d.runAll(ctx, len(ids), func(i int) error { return d.dispatchOne(ctx, ids[i]) })
 }
 
 func (d *Dispatch) pgError(ctx context.Context, event, id string, err error) error {
@@ -154,6 +155,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		notes   []note
 		started bool
 		probe   bool
+		slot    string // the bank middleware whose pool holds this call (O5.3)
 	)
 	err := d.store.InTx(ctx, func(tx *repository.Tx) error {
 		var ok bool
@@ -181,27 +183,53 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 			notes = append(notes, n...)
 			return err
 		}
-		// The breaker of each candidate decides, now (P§3.3): an open one is
-		// skipped for this new attempt.
-		var skipped []string
-		idx := t.CandidateIndex
-		for ; idx < len(cands) && d.brk != nil; idx++ {
-			dec, ns, err := d.brk.allowTx(ctx, tx, cands[idx].BankMiddleware, cands[idx].Rail)
-			notes = append(notes, ns...)
-			if err != nil {
-				return err
+		// Its bank middleware's pool (O5.3), then the breaker of each
+		// candidate decide, now (P§3.3): an open one is skipped for this new
+		// attempt. A full pool keeps the transfer for a later run, unless
+		// waiting would break its deadline: then the next route with room.
+		var skipped, full []string
+		idx, waitAt := t.CandidateIndex, -1
+		for ; idx < len(cands); idx++ {
+			c := cands[idx]
+			if !d.take(ctx, c.BankMiddleware) {
+				if waitAt < 0 {
+					waitAt = idx
+				}
+				if d.fits(t, c, now.Add(poolRetry)) {
+					idx = waitAt
+					break
+				}
+				full = append(full, c.BankMiddleware+"/"+c.Rail)
+				continue
 			}
-			if dec.Allowed {
+			if d.brk != nil {
+				dec, ns, err := d.brk.allowTx(ctx, tx, c.BankMiddleware, c.Rail)
+				notes = append(notes, ns...)
+				if err != nil {
+					d.pools.give(c.BankMiddleware)
+					return err
+				}
+				if !dec.Allowed {
+					d.pools.give(c.BankMiddleware)
+					skipped = append(skipped, c.BankMiddleware+"/"+c.Rail)
+					continue
+				}
 				probe = dec.Probe
-				break
 			}
-			skipped = append(skipped, cands[idx].BankMiddleware+"/"+cands[idx].Rail)
+			slot = c.BankMiddleware
+			break
+		}
+		if slot == "" && waitAt >= 0 { // only full pools, or none with room left: wait for one
+			idx = waitAt
 		}
 		if idx != t.CandidateIndex {
 			if err := tx.SetDispatchPlan(ctx, t.ID, idx, 0, nil); err != nil {
 				return err
 			}
 			t.CandidateIndex, t.SameNodeRetries = idx, 0
+		}
+		if slot == "" && waitAt >= 0 {
+			return nil // a pool frees within a call: a later run
 		}
 		if t.CandidateIndex >= len(cands) { // nothing left to try
 			if d.mode == RoutingActive && pinOf(t) != nil { // a hard pin may wait for its routes (O4.3)
@@ -248,6 +276,9 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		if len(skipped) > 0 {
 			info["skipped_open_breakers"] = skipped
 		}
+		if len(full) > 0 {
+			info["skipped_full_pools"] = full
+		}
 		if probe {
 			info["breaker_probe"] = true
 		}
@@ -257,6 +288,9 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		started = err == nil
 		return err
 	})
+	if slot != "" && (err != nil || !started) {
+		d.pools.give(slot)
+	}
 	if err != nil {
 		return d.pgError(ctx, "transfer.dispatch", id, err)
 	}
@@ -267,9 +301,12 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 	if !started {
 		return nil
 	}
+	defer d.pools.give(slot)
 	req := contract.TransferRequest{RequestID: a.RequestID, TransferID: t.ID, AttemptNo: a.AttemptNo, AttemptSeq: a.AttemptSeq, Rail: a.Rail,
 		Amount: contract.AmountOf(ledger.Money{Amount: t.Amount, Currency: t.Currency}), Beneficiary: contract.Beneficiary{BankCode: t.BankCode, AccountNo: t.AccountNo}}
-	out := d.bank.Transfer(ctx, a.BankMiddleware, req)
+	call, cancel := d.callCtx(ctx, a.BankMiddleware)
+	out := d.bank.Transfer(call, a.BankMiddleware, req)
+	cancel()
 	logCall(ctx, "transfer.dispatch", a, out)
 	if ctx.Err() != nil { // stopping: the attempt may have been sent; the inquiry job resolves it
 		return nil
@@ -322,12 +359,7 @@ func (d *Dispatch) RunInquiries(ctx context.Context) error {
 	if err != nil {
 		return d.pgError(ctx, "transfer.inquiry", "", err)
 	}
-	var g errgroup.Group
-	g.SetLimit(d.cfg.Concurrency)
-	for _, ref := range refs {
-		g.Go(func() error { return d.inquireOne(ctx, ref) })
-	}
-	return g.Wait()
+	return d.runAll(ctx, len(refs), func(i int) error { return d.inquireOne(ctx, refs[i]) })
 }
 
 func (d *Dispatch) inquireOne(ctx context.Context, ref repository.AttemptRef) error {
@@ -335,6 +367,7 @@ func (d *Dispatch) inquireOne(ctx context.Context, ref repository.AttemptRef) er
 		a       repository.Attempt
 		changes []change
 		ask     bool
+		slot    string // the bank middleware whose pool holds this call (O5.3)
 	)
 	err := d.store.InTx(ctx, func(tx *repository.Tx) error {
 		t, ok, err := tx.TryLockTransfer(ctx, ref.TransferID)
@@ -357,11 +390,18 @@ func (d *Dispatch) inquireOne(ctx context.Context, ref repository.AttemptRef) er
 			changes = append(changes, c)
 			return err
 		}
+		if !d.take(ctx, a.BankMiddleware) {
+			return nil // its bank middleware's pool is full (O5.3): still due, a later run
+		}
+		slot = a.BankMiddleware
 		claim := now.Add(d.cfg.StaleDispatch) // a second inquirer skips it while this call is out
 		a.NextInquiryAt = &claim
 		ask = true
 		return tx.UpdateAttempt(ctx, a)
 	})
+	if slot != "" && (err != nil || !ask) {
+		d.pools.give(slot)
+	}
 	if err != nil {
 		return d.pgError(ctx, "transfer.inquiry", ref.TransferID, err)
 	}
@@ -373,7 +413,10 @@ func (d *Dispatch) inquireOne(ctx context.Context, ref repository.AttemptRef) er
 	if !ask {
 		return nil
 	}
-	out := d.bank.Inquire(ctx, a.BankMiddleware, a.Inquiry())
+	call, cancel := d.callCtx(ctx, a.BankMiddleware)
+	out := d.bank.Inquire(call, a.BankMiddleware, a.Inquiry())
+	cancel()
+	d.pools.give(slot)
 	logCall(ctx, "transfer.inquiry", a, out)
 	if ctx.Err() != nil {
 		return nil

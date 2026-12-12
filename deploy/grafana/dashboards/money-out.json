@@ -1652,6 +1652,51 @@
         }
       ],
       "description": "Orchestrator O5.2 (T§9.2, §11.2): no_time: a same-node retry, failover or deferral that couldn't finish by the transfer's sla_deadline wasn't started; deadline_failed: the deadline passed with no attempt open, the transfer failed and the core voids the debit; deadline_passed_open: the deadline passed while an attempt was open, the transfer is NOT failed (the bank may be paying) and is still inquired, logged once per transfer; pg_error (error level): the overdue transfers couldn't be read."
+    },
+    {
+      "id": 46,
+      "type": "timeseries",
+      "title": "Orchestrator: bulkheads (transfer.bulkhead, bank middlewares without room for calls)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 201
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.bulkhead\" and outcome=\"failure\" [5m]))",
+          "legendFormat": "no room on {{bank_middleware}} ({{reason}})"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware) (sum_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.bulkhead\" and outcome=\"success\" | unwrap waited [5m]))",
+          "legendFormat": "calls held back on {{bank_middleware}}"
+        }
+      ],
+      "description": "Orchestrator O5.3 (T§9.5): each bank middleware has its own pool of calls in flight (routing.yaml limits.concurrency, else 16) and optional rate (limits.rate_per_s), shared by transfers and status inquiries. no room: a time when a call to it couldn't be made (pool_full or rate_limited), logged once when it starts; its transfers wait for a later run, or take the next route when waiting would break their sla_deadline; other banks' transfers aren't delayed. calls held back: how many takes were refused during each such time, logged when it ends (pool_available). A bank often at its limit is slow or the limit is low."
     }
   ]
 }

@@ -28,10 +28,15 @@ rail_order: [INTRABANK, BIFAST, RTOL, SKNBI, RTGS]
 # reconciliation's status inquiries (P§3.7); same_node_retries defaults to 2.
 # declared_sla is the prior of the risk and speed scorers (T§5.2, §5.4);
 # maintenance is in WIB, a close before the open runs past midnight.
+# limits is the bank middleware's bulkhead (O5.3, T§9.5): calls in flight
+# (transfers and inquiries together; 16 without), calls started per second
+# (none without), and one call's timeout below MOM_BMW_TIMEOUT (it must be
+# below MOM_STALE_DISPATCH).
 bank_middlewares:
   - name: bank-middleware-a
     rails: [BIFAST, RTOL]          # (A): S:A shows only channel BIFAST
     declared_sla: {availability: 99.5, p95_final: 10s}              # (A)
+    limits: {concurrency: 20, rate_per_s: 50, timeout: 15s}          # (A): T§10.3's example; BIFAST answers in seconds
     maintenance: [{weekday: SUN, open: "23:00", close: "01:00"}]    # (A): Sunday night, past midnight
   - name: bank-middleware-b
     rails: [INTRABANK]             # S:B's transfer has no beneficiary bank code: only to its own bank (BMW-B README; narrows T§11.4's draft)
@@ -40,6 +45,7 @@ bank_middlewares:
   - name: bank-middleware-c
     rails: [BIFAST]                # (A): S:C has no rail field
     declared_sla: {availability: 99.0, p95_final: 45s}              # (A): async, ACK-1, ACK-2, execute
+    limits: {concurrency: 10, rate_per_s: 20}                       # (A): T§10.3's example
   - name: bank-middleware-d
     rails: [BIFAST, SKNBI, RTGS]   # explicit in S:D
     declared_sla: {availability: 99.5, p95_final: 15s}              # (A)

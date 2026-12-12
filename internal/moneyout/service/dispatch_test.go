@@ -132,6 +132,9 @@ type dopts struct {
 	// deferRecheck is MOM_DEFER_RECHECK for the router and the dispatcher
 	// (orchestrator O4.3); 0: the default.
 	deferRecheck time.Duration
+	// runWait is DispatchConfig.RunWait (O5.3); 0: a run waits for all its
+	// calls, as the other tests expect.
+	runWait time.Duration
 }
 
 func newDispatchEnv(t *testing.T, o dopts) *denv {
@@ -202,7 +205,7 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	e.router = service.NewRouter(e.store, src, time.Now).WithMode(o.mode).WithDeferRecheck(o.deferRecheck)
 	e.src, e.mode = src, o.mode
 	e.dcfg = service.DispatchConfig{InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
-		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8, DeferRecheck: o.deferRecheck}
+		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8, DeferRecheck: o.deferRecheck, RunWait: o.runWait}
 	e.dispatch = service.NewDispatch(e.store, src, client, e.dcfg).WithMode(o.mode)
 	if e.breakers != nil {
 		e.dispatch.WithBreakers(e.breakers)
@@ -450,6 +453,12 @@ func TestConcurrentDispatchersDispatchOnce(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	// The env's pool for bmw-a holds 8 calls (O5.3): the rest wait for a
+	// later run, which drive makes.
+	for _, id := range ids {
+		e.drive(id, transfer.Succeeded)
+		e.oneResult(id, contract.StatusSucceeded, "", "bmw-a")
+	}
 	per := map[string]int{}
 	for _, req := range e.banks["bmw-a"].transfers {
 		per[req.TransferID]++
@@ -458,8 +467,6 @@ func TestConcurrentDispatchersDispatchOnce(t *testing.T) {
 		if per[id] != 1 {
 			t.Fatalf("%s dispatched %d times", id, per[id])
 		}
-		e.drive(id, transfer.Succeeded)
-		e.oneResult(id, contract.StatusSucceeded, "", "bmw-a")
 	}
 }
 
