@@ -112,16 +112,17 @@ func (r *Router) route(ctx context.Context, id string) error {
 		curr    string
 		class   string
 		client  string
+		hint    string
 	)
 	err := r.store.InTx(ctx, func(tx *repository.Tx) error {
 		t, ok, err := tx.TryLockTransfer(ctx, id)
 		if err != nil || !ok || t.State != transfer.Received {
 			return err
 		}
-		amount, curr, class, client = t.Amount, t.Currency, t.ServiceClass, t.ClientID
+		amount, curr, class, client, hint = t.Amount, t.Currency, t.ServiceClass, t.ClientID, t.RoutingHint
 		now := r.now()
 		res, shadow = r.decide(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
-			ServiceClass: t.ServiceClass, ClientID: t.ClientID})
+			ServiceClass: t.ServiceClass, ClientID: t.ClientID, Hint: t.RoutingHint})
 		stored, err := json.Marshal(res)
 		if err != nil {
 			return err
@@ -169,6 +170,9 @@ func (r *Router) route(ctx context.Context, id string) error {
 	attrs = append(attrs, scoreAttrs("", res)...)
 	if ids := policiesOf(res); len(ids) > 0 {
 		attrs = append(attrs, "policies", ids)
+	}
+	if hint != "" {
+		attrs = append(attrs, "routing_hint", hint)
 	}
 	if shadow != nil {
 		sc, sok := firstOf(*shadow)

@@ -366,3 +366,56 @@ func TestHardPinSaysWhetherToWait(t *testing.T) {
 		t.Fatalf("routing v1 recorded a pin: %+v", res.Pin)
 	}
 }
+
+// hreq is preq with a one-off hint for bmw.
+func hreq(amount int64, at time.Time, bmw string) routing.Request {
+	r := preq(amount, at)
+	r.Hint = bmw
+	return r
+}
+
+// O4.4, T§7.3, Q8: a one-off hint is soft. It gives the hinted bank
+// middleware's routes the preference component (reason hint), which moves
+// them up by its weight; it never brings back a route a filter dropped (a
+// drain, an open breaker, the client's exclude or hard pin), and the
+// client's own policies come first. Routing v1 ignores it.
+func TestHintIsSoft(t *testing.T) {
+	ctx := context.Background()
+	res := policyChain(t, nil, nil, nil).Route(ctx, hreq(750_965, midweek, "bmw-c"))
+	if len(res.Candidates) < 2 || res.Candidates[0] != (routing.Candidate{BankMiddleware: "bmw-c", Rail: "BIFAST"}) {
+		t.Fatalf("hinted: %s, want bmw-c/BIFAST first, the others kept", names(res.Candidates))
+	}
+	if s := routeScore(res, "bmw-c/BIFAST"); s.Components["preference"] != 1 || s.Reasons["preference"] != "hint" {
+		t.Fatalf("bmw-c/BIFAST score %+v", s)
+	}
+	if s := routeScore(res, "bmw-a/BIFAST"); s.Components["preference"] != 0 {
+		t.Fatalf("bmw-a/BIFAST score %+v", s)
+	}
+	for name, tc := range map[string]struct {
+		ps fakePolicies
+		br openBreakers
+		h  fakeHealth
+	}{
+		"drained":            {h: fakeHealth{"bmw-c/BIFAST": {State: "down", Drained: true}}},
+		"breaker open":       {br: openBreakers{"bmw-c/BIFAST": true}},
+		"excluded":           {ps: fakePolicies{pol("ex", policy.Exclude, "", []string{"bmw-c"}, nil)}},
+		"hard pin elsewhere": {ps: fakePolicies{pol("pin", policy.Pin, policy.Hard, []string{"bmw-d"}, nil)}},
+	} {
+		res := policyChain(t, tc.ps, tc.br, tc.h).Route(ctx, hreq(750_965, midweek, "bmw-c"))
+		if len(res.Candidates) == 0 || strings.Contains(names(res.Candidates), "bmw-c/") {
+			t.Fatalf("%s: candidates %s, want routes and never bmw-c", name, names(res.Candidates))
+		}
+	}
+	// The client's prefer is its preference reason, before the hint.
+	res = policyChain(t, fakePolicies{pol("pref", policy.Prefer, "", []string{"bmw-c"}, nil)}, nil, nil).Route(ctx, hreq(750_965, midweek, "bmw-c"))
+	if s := routeScore(res, "bmw-c/BIFAST"); s.Reasons["preference"] != "client_prefer" {
+		t.Fatalf("with a prefer: %+v", s)
+	}
+	v1, err := routing.ParseMode([]byte(v2p), routing.Deps{}, routing.ModeV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := v1.Route(ctx, preq(750_965, midweek)), v1.Route(ctx, hreq(750_965, midweek, "bmw-c")); names(a.Candidates) != names(b.Candidates) {
+		t.Fatalf("routing v1 moved for a hint: %s, then %s", names(a.Candidates), names(b.Candidates))
+	}
+}

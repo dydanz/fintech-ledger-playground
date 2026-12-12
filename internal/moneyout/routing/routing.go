@@ -40,6 +40,10 @@ type Request struct {
 	// ClientID is the transfer's client (origin.client_id, O1.1); "" for
 	// none. The engine v2 applies that client's policies (orchestrator O4.2).
 	ClientID string
+	// Hint is the bank middleware the caller prefers for this transfer
+	// (origin.routing_hint, orchestrator O4.4, T§7.3); "" for none. Soft:
+	// the preference scorer reads it after the client's policies.
+	Hint string
 
 	policies []policy.Policy // the client's policies that apply, set by the chain (matchPolicies)
 }

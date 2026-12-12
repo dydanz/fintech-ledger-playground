@@ -126,7 +126,7 @@ func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repositor
 		}
 	}
 	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
-		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID})
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint})
 	if len(res.Candidates) > 0 {
 		cause := "no_route_left"
 		if deferred {

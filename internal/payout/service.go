@@ -3,6 +3,8 @@ package payout
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"time"
 
 	"fintech-ledger-playground/internal/logger"
@@ -15,6 +17,7 @@ type Config struct {
 	FirstRetry     time.Duration // when the resume job first retries a new payout: after the request path's own attempt
 	BatchSize      int           // payouts per resume run
 	InFlightMaxAge time.Duration // money in flight longer than this is an error (S4)
+	HintClients    []string      // PAYOUT_ROUTE_HINT_CLIENTS: the clients that may send a routing_hint (O4.4, T§7.3)
 }
 
 // Service records payouts, debits them through ledger-api, and emits one
@@ -44,6 +47,10 @@ func (s *Service) Request(ctx context.Context, r Request) (Payout, bool, error) 
 	base := []any{"event", "payout.request", "client_id", r.ClientID}
 	if uuidPattern.MatchString(r.TransferID) { // never log a caller's malformed identifier
 		base = append(base, "transfer_id", r.TransferID)
+	}
+	if r.HintGiven && !slices.Contains(s.cfg.HintClients, r.ClientID) { // a hint is granted, never assumed (Q8)
+		log.WarnContext(ctx, "payout refused", append(base, "outcome", "denied", "reason", "invalid_input", "routing_hint_granted", false)...)
+		return Payout{}, false, fmt.Errorf("%w: routing_hint is not granted to this client", ErrInvalid)
 	}
 	if err := r.Validate(); err != nil {
 		log.WarnContext(ctx, "payout refused", append(base, "outcome", "denied", "reason", "invalid_input")...)

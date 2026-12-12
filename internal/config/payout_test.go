@@ -87,3 +87,20 @@ func TestParsePayoutClientsNamesItsVariable(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// PAYOUT_ROUTE_HINT_CLIENTS (orchestrator O4.4): none by default; each must
+// be a client in PAYOUT_CLIENTS.
+func TestLoadPayoutHintClients(t *testing.T) {
+	setPayoutEnv(t)
+	if cfg, err := config.LoadPayout(); err != nil || len(cfg.HintClients) != 0 {
+		t.Fatalf("default = %v, %v; want none", cfg.HintClients, err)
+	}
+	t.Setenv("PAYOUT_ROUTE_HINT_CLIENTS", "payments")
+	if cfg, err := config.LoadPayout(); err != nil || len(cfg.HintClients) != 1 || cfg.HintClients[0] != "payments" {
+		t.Fatalf("payments = %v, %v", cfg.HintClients, err)
+	}
+	t.Setenv("PAYOUT_ROUTE_HINT_CLIENTS", "payments,refunds")
+	if _, err := config.LoadPayout(); err == nil || !strings.Contains(err.Error(), `PAYOUT_ROUTE_HINT_CLIENTS: "refunds"`) {
+		t.Fatalf("unknown client: %v", err)
+	}
+}

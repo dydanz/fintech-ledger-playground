@@ -86,7 +86,7 @@ components:
                         type: object
                         additionalProperties: false
                         required: [prefer_bank_middleware]
-                        description: "Soft preference for one transfer; accepted from O1, acted on from O4"
+                        description: "Soft preference for one transfer (orchestrator O4.4): MOM stores it on the transfer, and its engine v2 gives that bank middleware's routes the preference score at routing and at every re-scoring; it never brings back a route a filter dropped. payout-adapter sends it only for a client in PAYOUT_ROUTE_HINT_CLIENTS"
                         properties:
                           prefer_bank_middleware: {type: string, pattern: '^[a-z0-9-]{1,64}$'}
     TransferSucceeded:

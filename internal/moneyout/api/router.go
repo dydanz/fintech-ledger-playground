@@ -116,6 +116,7 @@ type transferView struct {
 	CurrentAttempt    int                  `json:"current_attempt"`
 	ReviewReason      string               `json:"review_reason,omitempty"` // why NEEDS_MANUAL_REVIEW
 	ClientID          string               `json:"client_id,omitempty"`     // origin.client_id (O1.1)
+	RoutingHint       string               `json:"routing_hint,omitempty"`  // origin.routing_hint's bank middleware (O4.4)
 	ServiceClass      string               `json:"service_class"`           // asked for, or derived from the amount
 	SLADeadline       *time.Time           `json:"sla_deadline,omitempty"`  // nil for a transfer from before O1
 	Routing           json.RawMessage      `json:"routing,omitempty"`
@@ -169,7 +170,7 @@ func (h *handlers) getTransfer(c *gin.Context) {
 		Amount:      contract.AmountOf(ledger.Money{Amount: t.Amount, Currency: t.Currency}),
 		Beneficiary: contract.Beneficiary{BankCode: t.BankCode, AccountNo: t.AccountNo}, CoreTransactionID: t.CoreTransactionID,
 		CoreAck: t.CoreAck, CoreAckEntry: t.CoreAckEntry, CoreAckTxID: t.CoreAckTransactionID, CoreAckedAt: t.CoreAckedAt,
-		CurrentAttempt: t.CurrentAttempt, ReviewReason: t.ReviewReason, ClientID: t.ClientID, ServiceClass: t.ServiceClass,
+		CurrentAttempt: t.CurrentAttempt, ReviewReason: t.ReviewReason, ClientID: t.ClientID, RoutingHint: t.RoutingHint, ServiceClass: t.ServiceClass,
 		SLADeadline: t.SLADeadline, Routing: t.Routing, RoutingShadow: t.RoutingShadow, RoutingMode: t.RoutingMode, Reroutes: t.Reroutes, RequestedAt: t.RequestedAt,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	views := make([]attemptView, 0, len(attempts))

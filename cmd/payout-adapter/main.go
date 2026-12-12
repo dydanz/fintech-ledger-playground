@@ -69,7 +69,7 @@ func run(cfg config.PayoutConfig, log *slog.Logger) error {
 	store := payout.NewStore(db).WithNotifier(notifier)
 	svc := payout.NewService(store, payout.NewHTTPLedger(cfg.LedgerURL, cfg.LedgerToken, cfg.LedgerTimeout), payout.Config{
 		RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, FirstRetry: cfg.LedgerTimeout + cfg.RetryBase,
-		InFlightMaxAge: cfg.InFlightMaxAge})
+		InFlightMaxAge: cfg.InFlightMaxAge, HintClients: cfg.HintClients})
 
 	producer, err := kafka.NewProducer(cfg.KafkaBrokers, contract.TopicCommands)
 	if err != nil {

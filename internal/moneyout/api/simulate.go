@@ -37,11 +37,12 @@ var simBankCode = regexp.MustCompile(`^[0-9]{3}$`)
 
 type simulateRequest struct {
 	Transfer struct {
-		TransferID   string          `json:"transfer_id"` // only for the tie-break hash; "" is fine
-		Amount       contract.Amount `json:"amount"`
-		BankCode     string          `json:"bank_code"`
-		ServiceClass string          `json:"service_class"` // "": derived from the amount, as at intake
-		ClientID     string          `json:"client_id"`     // the client whose policies apply (O4.2); "": none
+		TransferID   string                `json:"transfer_id"` // only for the tie-break hash; "" is fine
+		Amount       contract.Amount       `json:"amount"`
+		BankCode     string                `json:"bank_code"`
+		ServiceClass string                `json:"service_class"` // "": derived from the amount, as at intake
+		ClientID     string                `json:"client_id"`     // the client whose policies apply (O4.2); "": none
+		RoutingHint  *contract.RoutingHint `json:"routing_hint"`  // a one-off soft hint (O4.4); null: none
 	} `json:"transfer"`
 	At          *time.Time `json:"at"`           // default now
 	RoutingYAML string     `json:"routing_yaml"` // default the live file
@@ -98,7 +99,7 @@ func (h *handlers) simulate(c *gin.Context) {
 	}
 	res := chain.Route(c.Request.Context(), routing.Request{TransferID: req.Transfer.TransferID, Amount: money.Amount,
 		Currency: money.Currency, BankCode: req.Transfer.BankCode, Now: at, ServiceClass: req.Transfer.ServiceClass,
-		ClientID: req.Transfer.ClientID})
+		ClientID: req.Transfer.ClientID, Hint: hintOf(req.Transfer.RoutingHint)})
 	c.JSON(http.StatusOK, simulateResponse{Config: which, At: at, Decision: res})
 }
 
@@ -112,4 +113,13 @@ func problems(err error) []string {
 		}
 	}
 	return out
+}
+
+// hintOf is the bank middleware a simulated transfer's routing_hint names,
+// "" without one (O4.4).
+func hintOf(h *contract.RoutingHint) string {
+	if h == nil {
+		return ""
+	}
+	return h.PreferBankMiddleware
 }
