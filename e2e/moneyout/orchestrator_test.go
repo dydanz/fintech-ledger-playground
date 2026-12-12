@@ -238,3 +238,42 @@ func TestOrch_03_CheaperHealthyRouteWins(t *testing.T) {
 		t.Fatalf("instant transfer: %v, expected_cost %v", w, inst.Attempts[0].ExpectedCost)
 	}
 }
+
+// O3.3 (orchestrator T§6.3): bank C's simulator charges fee_amt 2,500 on
+// top of the amount and states it in ACK-2; bank-middleware-c reports it as
+// the result's fee, and MOM records it as the attempt's actual_fee. Banks
+// A, B and D state no fee: their attempts keep only the expected cost.
+func TestOrch_10_BankCFeeRecorded(t *testing.T) {
+	clean(t)
+	for _, c := range []struct {
+		name, amount, bank string
+		prep               func()
+		bmw                string
+		fee                *int64
+	}{
+		{"A", "1000000.00", "022", nil, "bank-middleware-a", nil},
+		{"B", "1000000.00", "014", nil, "bank-middleware-b", nil},
+		{"C", "1000000.00", "022", func() { toC(t) }, "bank-middleware-c", ptr(int64(2500))},
+		{"D", "300000000.00", "008", nil, "bank-middleware-d", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clean(t)
+			if c.prep != nil {
+				c.prep()
+			}
+			_, v := send(t, c.amount, c.bank, 40, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
+			last := v.Attempts[len(v.Attempts)-1]
+			if v.Transfer.State != "SUCCEEDED" || last.BankMiddleware != c.bmw {
+				t.Fatalf("%s: %s, attempts %v", c.name, v.Transfer.State, who(v))
+			}
+			switch {
+			case c.fee == nil && (last.ActualFee != nil || last.FeeCurrency != ""):
+				t.Fatalf("%s reported a fee: %d %s", c.bmw, *last.ActualFee, last.FeeCurrency)
+			case c.fee != nil && (last.ActualFee == nil || *last.ActualFee != *c.fee || last.FeeCurrency != "IDR"):
+				t.Fatalf("%s actual_fee = %v %q, want %d IDR", c.bmw, last.ActualFee, last.FeeCurrency, *c.fee)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

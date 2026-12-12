@@ -96,6 +96,7 @@ type opts struct {
 	transport        http.RoundTripper
 	bankURL          string // a scripted bank instead of the simulator
 	recordedWebhooks *webhooks
+	fee              *int64 // the simulator's fee_amt; 2,500 when nil
 }
 
 // webhooks records what the bank sent the BMW, for replays.
@@ -168,7 +169,11 @@ func newEnv(t *testing.T, o opts) *env {
 		if err != nil {
 			t.Fatal(err)
 		}
-		simc.Register(r, s, simc.Config{APIKey: apiKey, AAASecret: aaaSecret, Fee: 2500, AckTTL: o.ackTTL, ExecTTL: o.execTTL,
+		fee := int64(2500)
+		if o.fee != nil {
+			fee = *o.fee
+		}
+		simc.Register(r, s, simc.Config{APIKey: apiKey, AAASecret: aaaSecret, Fee: fee, AckTTL: o.ackTTL, ExecTTL: o.execTTL,
 			WebhookDelay: o.webhookDelay})
 		e.sim = httptest.NewServer(r)
 		t.Cleanup(e.sim.Close)
@@ -918,3 +923,72 @@ func TestAck2ReasonBeatsPolledFailed(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Orchestrator O3.3 (T§6.3): S:C states its fee (fee_amt) in ACK-2, and
+// debits it on top of the amount. The BMW reports it as the canonical
+// result's fee on SUCCEEDED, whether execute or the status poll settles it;
+// never on a status that moved no money.
+func TestStubCReportsFee(t *testing.T) {
+	fee := contract.Amount{Value: "2500.00", Currency: "IDR"} // simc's Fee in newEnv
+	t.Run("execute settles", func(t *testing.T) {
+		e := std(t)
+		if got := e.bank.Transfer(e.ctx, e.bifast()); got.Fee != nil {
+			t.Fatalf("ACCEPTED with a fee: %+v", got.Fee)
+		}
+		if p := e.next(); p.Status != contract.StatusProcessing || p.Fee != nil {
+			t.Fatalf("PROCESSING report = %+v", p)
+		}
+		s := e.next()
+		want(t, s, contract.StatusSucceeded, "", false, true, "SETTLED")
+		if s.Fee == nil || *s.Fee != fee {
+			t.Fatalf("SUCCEEDED fee = %+v, want %+v", s.Fee, fee)
+		}
+	})
+	t.Run("the poll settles", func(t *testing.T) {
+		e := std(t)
+		e.fault(`{"match":{"step":"execute"},"action":"pending_then_success","polls":2}`)
+		want(t, e.bank.Transfer(e.ctx, e.bifast()), contract.StatusAccepted, "", false, true, "")
+		want(t, e.next(), contract.StatusProcessing, "", false, true, "")
+		s := e.next()
+		want(t, s, contract.StatusSucceeded, "", false, true, "SETTLED")
+		if s.Fee == nil || *s.Fee != fee {
+			t.Fatalf("SUCCEEDED by the poll: fee = %+v, want %+v", s.Fee, fee)
+		}
+	})
+	t.Run("a zero fee is a fee", func(t *testing.T) {
+		zero := int64(0)
+		e := newEnv(t, opts{fee: &zero})
+		want(t, e.bank.Transfer(e.ctx, e.bifast()), contract.StatusAccepted, "", false, true, "")
+		e.next()
+		if s := e.next(); s.Status != contract.StatusSucceeded || s.Fee == nil || *s.Fee != (contract.Amount{Value: "0.00", Currency: "IDR"}) {
+			t.Fatalf("SUCCEEDED with fee_amt 0 = %+v", s)
+		}
+	})
+	t.Run("a negative fee_amt is not reported", func(t *testing.T) {
+		neg := int64(-1)
+		e := newEnv(t, opts{fee: &neg})
+		want(t, e.bank.Transfer(e.ctx, e.bifast()), contract.StatusAccepted, "", false, true, "")
+		e.next()
+		if s := e.next(); s.Status != contract.StatusSucceeded || s.Fee != nil {
+			t.Fatalf("SUCCEEDED with fee_amt -1 = %+v", s)
+		}
+	})
+	t.Run("a failure after execute has none", func(t *testing.T) {
+		e := std(t)
+		e.fault(`{"match":{"step":"execute"},"action":"pending_then_fail","polls":2}`)
+		want(t, e.bank.Transfer(e.ctx, e.bifast()), contract.StatusAccepted, "", false, true, "")
+		want(t, e.next(), contract.StatusProcessing, "", false, true, "")
+		if f := e.next(); f.Status != contract.StatusFailed || f.Fee != nil {
+			t.Fatalf("FAILED by the poll = %+v", f)
+		}
+	})
+	t.Run("a refusal has none", func(t *testing.T) {
+		e := std(t)
+		e.fault(`{"match":{"step":"ack-2"},"action":"status","code":"ACCT_INVALID"}`)
+		want(t, e.bank.Transfer(e.ctx, e.bifast()), contract.StatusAccepted, "", false, true, "")
+		want(t, e.next(), contract.StatusProcessing, "", false, true, "")
+		if f := e.next(); f.Status != contract.StatusFailed || f.Fee != nil {
+			t.Fatalf("FAILED report = %+v", f)
+		}
+	})
+}
