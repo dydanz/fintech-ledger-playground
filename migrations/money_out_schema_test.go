@@ -223,3 +223,40 @@ func TestReroutesMigration(t *testing.T) {
 	pgtest.ExecMigration(t, pool, "money_out/011_reroutes.down.sql")
 	pgtest.ExecMigration(t, pool, "money_out/011_reroutes.up.sql")
 }
+
+// 012 (orchestrator O3.1): attempts' costs are never negative, a fee comes
+// with its currency, usage counts never go below 0; down and up
+// round-trip.
+func TestCostMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewFrom(t, "migrations/money_out")
+	var id string
+	if err := pool.QueryRow(ctx, `INSERT INTO transfers (transfer_id, payload_hash, amount, currency, bank_code, account_no, state, requested_at)
+		VALUES (gen_random_uuid(), 'h', 100, 'IDR', '014', '0201245681', 'RECEIVED', now()) RETURNING transfer_id::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	attempt := `INSERT INTO attempts (transfer_id, attempt_no, request_id, bank_middleware, rail, status, expected_cost, actual_fee, fee_currency, usage_date)
+		VALUES ($1, $2, gen_random_uuid(), 'bank-middleware-c', 'BIFAST', 'SUCCEEDED', $3, $4, $5, current_date)`
+	if _, err := pool.Exec(ctx, attempt, id, 1, 2500, 2500, "IDR"); err != nil {
+		t.Fatalf("an attempt with costs: %v", err)
+	}
+	if _, err := pool.Exec(ctx, attempt, id, 2, nil, nil, nil); err != nil {
+		t.Fatalf("an attempt without costs: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO route_usage_daily VALUES ('bank-middleware-a', 'BIFAST', current_date, 1, 100)`); err != nil {
+		t.Fatal(err)
+	}
+	for name, sql := range map[string]string{
+		"negative expected cost": `UPDATE attempts SET expected_cost = -1 WHERE attempt_no = 1`,
+		"fee without currency":   `UPDATE attempts SET fee_currency = NULL WHERE attempt_no = 1`,
+		"currency without fee":   `UPDATE attempts SET fee_currency = 'IDR' WHERE attempt_no = 2`,
+		"bad currency":           `UPDATE attempts SET fee_currency = 'idr' WHERE attempt_no = 1`,
+		"usage below 0":          `UPDATE route_usage_daily SET count = count - 2`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err == nil || !strings.Contains(err.Error(), "check constraint") {
+			t.Errorf("%s: %v, want a check violation", name, err)
+		}
+	}
+	pgtest.ExecMigration(t, pool, "money_out/012_cost.down.sql")
+	pgtest.ExecMigration(t, pool, "money_out/012_cost.up.sql")
+}

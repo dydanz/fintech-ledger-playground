@@ -18,10 +18,11 @@ type History struct {
 	store *repository.Store
 	th    Thresholds
 	cache map[time.Time]map[Route]Counts
+	month map[string]map[Route]int64 // by WIB date: the month's counts before it
 }
 
 func NewHistory(store *repository.Store, th Thresholds) *History {
-	return &History{store: store, th: th, cache: map[time.Time]map[Route]Counts{}}
+	return &History{store: store, th: th, cache: map[time.Time]map[Route]Counts{}, month: map[string]map[Route]int64{}}
 }
 
 // At is the route health at t, to the minute: each route's counts over the
@@ -40,7 +41,23 @@ func (h *History) At(ctx context.Context, t time.Time) (PastView, error) {
 		}
 		h.cache[end] = win
 	}
-	return PastView{at: t, th: h.th, win: win}, nil
+	day := t.In(wib)
+	key := day.Format(time.DateOnly)
+	month, ok := h.month[key]
+	if !ok {
+		month = map[Route]int64{}
+		if day.Day() > 1 { // the month's days before this one: a volume tier as it stood that morning
+			us, err := h.store.SumRouteUsage(ctx, day.AddDate(0, 0, 1-day.Day()), day.AddDate(0, 0, -1))
+			if err != nil {
+				return PastView{}, err
+			}
+			for _, u := range us {
+				month[Route{BankMiddleware: u.BankMiddleware, Rail: u.Rail}] = u.Count
+			}
+		}
+		h.month[key] = month
+	}
+	return PastView{at: t, th: h.th, win: win, month: month}, nil
 }
 
 // PastView is a routing.HealthView of one past moment.
@@ -49,6 +66,13 @@ type PastView struct {
 	th      Thresholds
 	win     map[Route]Counts
 	drained map[Route]bool
+	month   map[Route]int64
+}
+
+// MonthCount is routing.UsageView: the route's count in the month up to the
+// start of the view's WIB day (route_usage_daily has days, not minutes).
+func (v PastView) MonthCount(bankMiddleware, rail string, _ time.Time) int64 {
+	return v.month[Route{BankMiddleware: bankMiddleware, Rail: rail}]
 }
 
 // WithDrained is the view with routes drained (from a stored decision).

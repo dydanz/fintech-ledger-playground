@@ -11,6 +11,7 @@ import (
 	"fintech-ledger-playground/internal/moneyout/breaker"
 	"fintech-ledger-playground/internal/moneyout/contract"
 	"fintech-ledger-playground/internal/moneyout/health"
+	"fintech-ledger-playground/internal/moneyout/pricing"
 	"fintech-ledger-playground/internal/moneyout/repository"
 )
 
@@ -58,12 +59,17 @@ type routeHealthView struct {
 	DrainedAt      *time.Time `json:"drained_at,omitempty"`
 	Window         statsView  `json:"window"`
 	Day            statsView  `json:"day"`
+	// Usage and Pricing (orchestrator O3.1): route_usage_daily today and
+	// this month (WIB), and the route's fee schedule (absent: unpriced).
+	Usage   health.Usage      `json:"usage"`
+	Pricing *pricing.Schedule `json:"pricing,omitempty"`
 }
 
 // GET /routes/health (orchestrator T§11.1, O1.4): every route's state, its
 // breaker, and its rates and latencies over MOM_HEALTH_WINDOW and 24 hours,
-// from this instance's snapshot, and whether an operator drained it (O2.2).
-// Cost, quota and the declared SLA come in later phases.
+// from this instance's snapshot, whether an operator drained it (O2.2), and
+// its usage and fee schedule (O3.1). Quotas and the declared SLA come in
+// later phases.
 func (h *handlers) routesHealth(c *gin.Context) {
 	breakers := map[[2]string]string{}
 	if h.breakers != nil {
@@ -81,7 +87,7 @@ func (h *handlers) routesHealth(c *gin.Context) {
 	out := make([]routeHealthView, 0, len(all))
 	for _, r := range all {
 		v := routeHealthView{BankMiddleware: r.BankMiddleware, Rail: r.Rail, State: string(r.State), StateReason: r.StateReason,
-			Breaker: string(breaker.Closed), Window: statsOf(r.Window), Day: statsOf(r.Day)}
+			Breaker: string(breaker.Closed), Window: statsOf(r.Window), Day: statsOf(r.Day), Usage: r.Usage, Pricing: r.Pricing}
 		if !r.StateSince.IsZero() {
 			v.StateSince = &r.StateSince
 		}
@@ -116,7 +122,7 @@ func parseInstant(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// GET /sla?class=&from=&to= (T§11.1, O1.4): SLI-1 to SLI-4 of the transfers
+// GET /sla?class=&from=&to= (T§11.1, O1.4): SLI-1 to SLI-5 (O3.1) of the transfers
 // received in [from, to), per class, with the routes each class used.
 // from and to are RFC 3339 or a date (UTC midnight); by default the last
 // 24 hours.

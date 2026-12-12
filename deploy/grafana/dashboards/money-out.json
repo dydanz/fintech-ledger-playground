@@ -1407,6 +1407,80 @@
         }
       ],
       "description": "MOM_ROUTING_MODE=active (orchestrator O2.4, T§8.4): at each failover the engine v2 ranks the routes the transfer hasn't tried again, with the health of that moment. By the failed route and the new first route; no_candidate: nothing left, the transfer failed with the attempt's reason. Empty in v1 and shadow mode."
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "Orchestrator: cost per transfer by class (transfer.state_change SUCCEEDED cost, IDR)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 177
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg by (service_class) (avg_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" and to_state=\"SUCCEEDED\" and cost!=\"\" | unwrap cost [5m]))",
+          "legendFormat": "{{service_class}}"
+        }
+      ],
+      "description": "Orchestrator O3.1 (T§6): what each succeeded transfer cost, per class: the fee its bank reported (O3.2), else the expected cost of the attempt that succeeded, from routing.yaml's pricing (illustrative prices, (A)). Nothing is charged or booked (Q5). GET /sla has the same per class and per route."
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Orchestrator: SLI-5 cost efficiency by class (cost ÷ cheapest eligible route)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 177
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class) (sum_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" and to_state=\"SUCCEEDED\" and cost!=\"\" and cheapest_cost!=\"\" | unwrap cost [5m])) / sum by (service_class) (sum_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" and to_state=\"SUCCEEDED\" and cost!=\"\" and cheapest_cost!=\"\" | unwrap cheapest_cost [5m]))",
+          "legendFormat": "{{service_class}}"
+        }
+      ],
+      "description": "SLI-5 (T§3.1, orchestrator O3.1): the cost of succeeded transfers ÷ the expected cost of the cheapest route their routing decision kept. 100 % means every transfer went the cheapest way; above it, quality (risk, speed) or a failover chose a dearer route. Reported, no target. Only transfers routed by the engine v2 (decision v2) have a cheapest route."
     }
   ]
 }

@@ -73,6 +73,9 @@ paths:
                         bank_raw_code: {type: string}
                         created_at: {type: string, format: date-time}
                         updated_at: {type: string, format: date-time}
+                        expected_cost: {type: integer, minimum: 0, description: "Orchestrator O3.1: the route's expected fee in the transfer's currency's minor units, from routing.yaml's pricing when the attempt was claimed; absent for an unpriced route"}
+                        actual_fee: {type: integer, minimum: 0, description: "The fee the bank reported (O3.2); absent until one does"}
+                        fee_currency: {type: string, pattern: '^[A-Z]{3}$', description: "actual_fee's currency; absent with it"}
         "401": {$ref: '#/components/responses/Error'}
         "404": {$ref: '#/components/responses/Error'}
   /bank-middlewares/health:
@@ -138,6 +141,13 @@ paths:
                         breaker: {type: string, enum: [CLOSED, OPEN, HALF_OPEN]}
                         window: {$ref: '#/components/schemas/RouteStats'}
                         day: {$ref: '#/components/schemas/RouteStats'}
+                        usage:
+                          type: object
+                          description: "Orchestrator O3.1: the attempts counted on the route (route_usage_daily) today and this month to date, WIB business dates; an attempt that never reached the bank is given back. Volume tiers read the month's count"
+                          properties:
+                            today: {$ref: '#/components/schemas/RouteUsage'}
+                            month: {$ref: '#/components/schemas/RouteUsage'}
+                        pricing: {$ref: '#/components/schemas/FeeSchedule'}
         "401": {$ref: '#/components/responses/Error'}
   /routing/simulate:
     post:
@@ -193,12 +203,13 @@ paths:
   /sla:
     get:
       operationId: getSLA
-      summary: SLI-1 to SLI-4 per service class (orchestrator O1.4)
+      summary: SLI-1 to SLI-5 per service class (orchestrator O1.4, O3.1)
       description: >-
         Over the transfers received in [from, to), per class: decision latency (received to first dispatch), time
         to final status and its attainment against the class's target, the success ratio without beneficiary
-        refusals, the share parked for manual review, and the routes the class used. single_bank_middleware is set
-        when all of a class's attempts went to one bank middleware (TRD §3.3).
+        refusals, the share parked for manual review, cost and cost efficiency (SLI-5), and the routes the class
+        used. single_bank_middleware is set when all of a class's attempts went to one bank middleware (TRD §3.3).
+        Costs are in the transfers' currency's minor units.
       parameters:
         - {name: class, in: query, schema: {type: string, enum: [instant, standard, high_value]}, description: "One class; all by default"}
         - {name: from, in: query, schema: {type: string}, description: "RFC 3339 time or a date (UTC midnight); default to minus 24 hours"}
@@ -235,6 +246,11 @@ paths:
                         success_ratio: {type: [number, "null"], description: "SLI-3: succeeded ÷ (terminal − beneficiary_refusals)"}
                         reviewed: {type: integer}
                         ambiguity_ratio: {type: [number, "null"], description: "SLI-4: reviewed ÷ transfers"}
+                        costed: {type: integer, description: "Succeeded transfers whose cost and cheapest eligible route are both known (routed by the engine v2, on priced routes)"}
+                        cost: {type: integer, description: "Their cost: the fee the bank reported, else the expected cost of the attempt that succeeded"}
+                        cheapest_cost: {type: integer, description: "The expected cost of the cheapest route each one's decision v2 kept"}
+                        avg_cost: {type: [number, "null"], description: "cost ÷ costed"}
+                        cost_efficiency: {type: [number, "null"], description: "SLI-5: cost ÷ cheapest_cost (1 is the cheapest way every time)"}
                         single_bank_middleware: {type: string}
                         routes:
                           type: array
@@ -245,6 +261,7 @@ paths:
                               rail: {$ref: 'common.yaml#/components/schemas/Rail'}
                               attempts: {type: integer}
                               succeeded: {type: integer}
+                              cost: {type: integer, description: "What the route's succeeded attempts cost (reported fee, else expected cost)"}
         "400": {$ref: '#/components/responses/Error'}
         "401": {$ref: '#/components/responses/Error'}
   /reconciliation/{date}:
@@ -329,6 +346,34 @@ paths:
     get: {operationId: getReadiness, summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
 components:
   schemas:
+    RouteUsage:
+      type: object
+      properties:
+        count: {type: integer, minimum: 0}
+        amount: {type: integer, minimum: 0, description: "Sum of the counted transfers' amounts, minor units"}
+    Fee:
+      type: object
+      description: "Exactly one of flat or percent_bp; min and max (0: no bound) clamp a percentage"
+      properties:
+        flat: {type: integer, minimum: 0, description: "Minor units"}
+        percent_bp: {type: integer, minimum: 0, maximum: 10000, description: "Basis points of the amount, rounded down to the minor unit"}
+        min: {type: integer, minimum: 0}
+        max: {type: integer, minimum: 0}
+    FeeSchedule:
+      description: "Orchestrator O3.1 (TRD §6.1): routing.yaml's pricing for the route; absent when unpriced. All prices are illustrative"
+      allOf:
+        - {$ref: '#/components/schemas/Fee'}
+        - type: object
+          properties:
+            tiers:
+              type: array
+              description: "Replace the fee once the route's count this month reaches from_month_count (ascending)"
+              items:
+                allOf:
+                  - {$ref: '#/components/schemas/Fee'}
+                  - type: object
+                    properties:
+                      from_month_count: {type: integer, minimum: 1}
     RouteStats:
       type: object
       properties:

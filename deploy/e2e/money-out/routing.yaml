@@ -72,9 +72,8 @@ windows: {}
 # class's SLI-2 target (accepted 2026-12-10, Orchestrator Baseline §6).
 # The engine v2 reads the rest: rails (the class uses only these), weights
 # over the scorers (summing to 1), max_risk (health_gate, O5.1), inquiry
-# (O5.4), deferrable (O4.3). The cost scorer arrives in O3: until then its
-# share (T§8.3's suggested start) goes to preference for instant and
-# high_value, and to risk for standard.
+# (O5.4), deferrable (O4.3). The weights are T§8.3's suggested start:
+# instant and high_value weigh cost lightly, standard heavily (O3.1).
 service_classes:
   instant:
     match: {max: 250000000}
@@ -83,14 +82,14 @@ service_classes:
     deadline: 15m
     max_risk: 0.05
     inquiry: [2s, 3s, 5s, 10s, 30s, 1m]
-    weights: {risk: 0.5, speed: 0.3, preference: 0.2}
+    weights: {risk: 0.5, speed: 0.3, cost: 0.1, preference: 0.1}
   standard:
     rails: [SKNBI, BIFAST]
     target_p95: 4h
     deadline: 8h                                                    # (A): T§10.3's "15:00" arrives with the time budget (O5.2)
     max_risk: 0.10
     deferrable: true
-    weights: {risk: 0.85, speed: 0.05, preference: 0.1}
+    weights: {risk: 0.35, speed: 0.05, cost: 0.5, preference: 0.1}
   high_value:
     match: {min: 250000001}
     rails: [RTGS, SKNBI]
@@ -98,10 +97,25 @@ service_classes:
     deadline: 30m                                                   # (A): T§10.3's window_close arrives with O5.2
     max_risk: 0.02
     deferrable: true
-    weights: {risk: 0.6, speed: 0.2, preference: 0.2}
+    weights: {risk: 0.6, speed: 0.2, cost: 0.1, preference: 0.1}
 
 # The route state's thresholds (T§5.3, §5.4). health.window overrides
 # MOM_HEALTH_WINDOW. These are the built-in defaults.
+# What each route is expected to charge per transfer (orchestrator T§6.1,
+# O3.1), in IDR (minor units = rupiah): flat, percent_bp (basis points of
+# the amount, rounded down) with min and max, and tiers by this month's
+# count on the route (route_usage_daily). Used to choose routes (the cost
+# scorer) and recorded on each attempt; nothing is charged or booked (Q5).
+# Every price is (A): no stub contract states one.
+pricing:
+  bank-middleware-a: {BIFAST: {flat: 2500}, RTOL: {flat: 6500}}
+  bank-middleware-b: {INTRABANK: {flat: 0}}                           # (A): transfers inside the bank
+  bank-middleware-c: {BIFAST: {flat: 2500, tiers: [{from_month_count: 100000, flat: 1500}]}}
+  bank-middleware-d:
+    BIFAST: {flat: 2500}
+    SKNBI: {flat: 1000}                                   # e2e: the cheapest standard route (shipped: 2900)
+    RTGS: {percent_bp: 1, min: 25000, max: 100000}
+
 health:
   window: 5m
   min_calls: 1000000                                                # e2e: speed stays the declared p95 (shipped: 20)
@@ -120,4 +134,4 @@ filters:
   - maintenance_window     # engine v2 only: a bank in its declared maintenance window is skipped
   - route_drained          # an operator's `route drain` skips the route (O2.2); inquiries continue. Routing v1 runs it too
   - breaker_open           # an open circuit breaker skips the candidate (M4.3); the dispatcher checks again before each attempt
-scorers: [risk, speed, preference]   # routing v1 runs only preference, as its home-bank sort
+scorers: [risk, speed, cost, preference]   # routing v1 runs only preference, as its home-bank sort

@@ -149,7 +149,7 @@ jq -n --rawfile y new-routing.yaml '{transfer: {amount: {value: "1000000.00", cu
 ```
 Leave out `routing_yaml` to ask the live config, and `at` for now. A candidate that doesn't validate gets `400 invalid_config` with every problem in `problems`.
 
-**A whole day, replayed:** that day's routed transfers (WIB business date) through the live `MOM_ROUTING_FILE` and the candidate, each at its own routing time, with the route health of that minute rebuilt from `route_stats` (kept 30 days) and the drains its stored decision recorded. It prints how many first routes change, from which route to which, and each route's count under both configs.
+**A whole day, replayed:** that day's routed transfers (WIB business date) through the live `MOM_ROUTING_FILE` and the candidate, each at its own routing time, with the route health of that minute rebuilt from `route_stats` (kept 30 days) and the drains its stored decision recorded. It prints how many first routes change, from which route to which, each route's count under both configs, and with the engine v2 the expected cost of the first routes under both (orchestrator O3.1: a price change shows what it would have cost; volume tiers use each route's month count up to that day).
 ```bash
 docker compose run --rm -v "$PWD/new-routing.yaml:/tmp/new.yaml:ro" money-out-middleware routing simulate --file /tmp/new.yaml --replay 2026-12-10
 ```

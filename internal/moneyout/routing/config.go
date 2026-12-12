@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"fintech-ledger-playground/internal/moneyout/pricing"
 )
 
 // The rails MOM knows (P§2.3). Which bank middleware offers which is config.
@@ -38,6 +41,31 @@ type Config struct {
 	Filters []string      `yaml:"filters"`
 	Scorers []string      `yaml:"scorers"`
 	Health  *HealthConfig `yaml:"health"`
+	// Pricing (orchestrator T§6.1, O3.1): each route's fee schedule, by bank
+	// middleware then rail, in Currency's minor units. Version 2 only. A
+	// route without one has no expected cost.
+	Pricing map[string]map[string]pricing.Schedule `yaml:"pricing"`
+}
+
+// PricingOf is the route's fee schedule; false when it has none or c is
+// nil.
+func (c *Config) PricingOf(bankMiddleware, rail string) (pricing.Schedule, bool) {
+	if c == nil {
+		return pricing.Schedule{}, false
+	}
+	s, ok := c.Pricing[bankMiddleware][rail]
+	return s, ok
+}
+
+// ExpectedCost is what the route is expected to charge for amount when
+// monthCount transfers have used it this month (T§6.1), and whether the
+// route is priced.
+func (c *Config) ExpectedCost(bankMiddleware, rail string, amount, monthCount int64) (int64, bool) {
+	s, ok := c.Pricing[bankMiddleware][rail]
+	if !ok {
+		return 0, false
+	}
+	return s.Expected(amount, monthCount), true
 }
 
 // HealthConfig is routing.yaml's health section (T§5.3, §5.4, §10.3). Every
@@ -155,6 +183,16 @@ type BreakerView interface {
 type Deps struct {
 	Breakers BreakerView // nil: no breaker is open
 	Health   HealthView  // nil: no measurements, no drained route
+	Usage    UsageView   // nil: every route's month count is 0 (the base fee)
+}
+
+// UsageView is how many transfers each route has carried this month
+// (route_usage_daily, orchestrator O3.1), for volume tiers. Like the
+// health, it comes from the instance's snapshot: routing never queries.
+type UsageView interface {
+	// MonthCount is the route's count in the WIB calendar month of at, up
+	// to the snapshot.
+	MonthCount(bankMiddleware, rail string, at time.Time) int64
 }
 
 // HealthView is each route's measured health, from the instance's health
@@ -271,7 +309,7 @@ func ParseMode(b []byte, deps Deps, mode Mode) (*Chain, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(b)
-	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health}
+	c := &Chain{cfg: &cfg, version: hex.EncodeToString(sum[:])[:12], health: deps.Health, usage: deps.Usage}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	if cfg.Version == 2 && mode == ModeV2 {
@@ -449,8 +487,8 @@ func (c *Config) validate() error {
 		if len(c.Rules) == 0 {
 			bad("no rules")
 		}
-		if len(c.Filters) > 0 || len(c.Scorers) > 0 || c.Health != nil {
-			bad("filters, scorers and health need version 2")
+		if len(c.Filters) > 0 || len(c.Scorers) > 0 || c.Health != nil || c.Pricing != nil {
+			bad("filters, scorers, health and pricing need version 2")
 		}
 	}
 	once(c.Filters, "filter")
@@ -567,6 +605,7 @@ func (c *Config) validateV2(bad func(string, ...any)) {
 			prev = d
 		}
 	}
+	c.validatePricing(bad)
 	if h := c.Health; h != nil {
 		switch {
 		case h.Window != 0 && h.Window < time.Minute:
@@ -586,6 +625,37 @@ func (c *Config) validateV2(bad func(string, ...any)) {
 }
 
 func seenRail(order []string, r string) bool { return slices.Contains(order, r) }
+
+// validatePricing checks that every priced route exists and that each
+// schedule prices every transfer (T§10.3).
+func (c *Config) validatePricing(bad func(string, ...any)) {
+	for _, name := range slices.Sorted(maps.Keys(c.Pricing)) {
+		b := c.bmw(name)
+		if b.Name == "" {
+			bad("pricing: no bank middleware %q", name)
+			continue
+		}
+		for _, rail := range slices.Sorted(maps.Keys(c.Pricing[name])) {
+			if !slices.Contains(b.Rails, rail) {
+				bad("pricing: %s has no rail %q", name, rail)
+			}
+			if err := c.Pricing[name][rail].Validate(); err != nil {
+				for _, e := range splitJoined(err) {
+					bad("pricing: %s %s: %v", name, rail, e)
+				}
+			}
+		}
+	}
+}
+
+// splitJoined lists the errors an errors.Join holds, so each is its own
+// problem.
+func splitJoined(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	return []error{err}
+}
 
 func (c *Config) bmw(name string) BankMiddleware {
 	for _, b := range c.BankMiddlewares {

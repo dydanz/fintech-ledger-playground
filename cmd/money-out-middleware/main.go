@@ -106,7 +106,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	routeHealth := health.NewSnapshot(store, func() *routing.Config { return routes.Chain().Config() }, breakers, th)
 
 	// No routing, no start: there's no previous chain to fall back on.
-	routes, err = routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers, Health: routeHealth})
+	routes, err = routing.NewWatcher(ctx, cfg.RoutingFile, routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth})
 	if err != nil {
 		return err
 	}
@@ -231,7 +231,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 	}
 	router, err := moapi.NewRouter(moapi.Deps{Logger: log, Transfers: store, TrustedProxies: cfg.TrustedProxies, Clients: cfg.Clients,
 		Breakers: breakers, Pairs: pairs, Recon: store, Health: routeHealth, SLA: store,
-		Simulator: &moapi.Simulator{Routes: routes, Deps: routing.Deps{Breakers: breakers, Health: routeHealth}},
+		Simulator: &moapi.Simulator{Routes: routes, Deps: routing.Deps{Breakers: breakers, Health: routeHealth, Usage: routeHealth}},
 		Ready:     func(ctx context.Context) error { return errors.Join(db.Ping(ctx), consumer.Ping(ctx)) }})
 	if err != nil {
 		return err

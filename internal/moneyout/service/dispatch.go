@@ -193,6 +193,14 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		next, deadline := now.Add(d.cfg.StaleDispatch), now.Add(d.cfg.InquiryFor)
 		a = repository.Attempt{TransferID: t.ID, AttemptNo: t.CurrentAttempt + 1, RequestID: uuid.Must(uuid.NewV7()).String(),
 			BankMiddleware: cand.BankMiddleware, Rail: cand.Rail, Status: "DISPATCHING", NextInquiryAt: &next, InquiryDeadline: &deadline}
+		// The route's daily usage counts this attempt in this transaction
+		// (T§9.7), and its expected cost is priced on the month's count
+		// before it (T§6.1, orchestrator O3.1).
+		day, before, err := tx.ClaimUsage(ctx, a.BankMiddleware, a.Rail, t.Amount, now)
+		if err != nil {
+			return err
+		}
+		a.UsageDate, a.ExpectedCost = &day, d.expectedCost(t, cand, before)
 		if a.AttemptSeq, err = tx.InsertAttempt(ctx, a); err != nil {
 			return err
 		}
@@ -245,10 +253,29 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		answered: out.Reason == "ok"})
 }
 
+// expectedCost is the route's fee for the transfer under routing.yaml's
+// pricing (orchestrator O3.1), or nil: unpriced, or another currency.
+func (d *Dispatch) expectedCost(t repository.Transfer, c routing.Candidate, monthCount int64) *int64 {
+	if d.routes == nil {
+		return nil
+	}
+	ch := d.routes.Chain()
+	if ch == nil || ch.Config().Currency != t.Currency {
+		return nil
+	}
+	if cost, ok := ch.Config().ExpectedCost(c.BankMiddleware, c.Rail, t.Amount, monthCount); ok {
+		return &cost
+	}
+	return nil
+}
+
 func logCall(ctx context.Context, event string, a repository.Attempt, out bmwclient.Outcome) {
 	attrs := []any{"event", event, "transfer_id", a.TransferID, "request_id", a.RequestID, "attempt_no", a.AttemptNo,
 		"bank_middleware", a.BankMiddleware, "rail", a.Rail, "status", string(out.Result.Status), "result_reason", string(out.Result.Reason),
 		"reached_bank", out.Result.ReachedBank, "http_status", out.HTTPStatus, "duration_ms", out.Duration.Milliseconds()}
+	if a.ExpectedCost != nil {
+		attrs = append(attrs, "expected_cost", *a.ExpectedCost)
+	}
 	log := logger.FromContext(ctx)
 	if out.Reason == "ok" {
 		log.InfoContext(ctx, "bank middleware answered", append(attrs, "outcome", "success")...)
@@ -442,6 +469,14 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 		return nil, nil, nil // a bank event got here first; the synchronous answer is older
 	}
 	a.Reason, a.RetryElsewhere, a.ReachedBank, a.BankRawCode = string(res.Reason), res.RetryElsewhere, res.ReachedBank, res.BankRawCode
+	if res.Status == contract.StatusFailed && !res.ReachedBank && a.UsageDate != nil {
+		// Provably never sent: the route's usage is given back (planning
+		// change 6), so it uses up no volume tier or quota.
+		if _, err := tx.ReleaseUsage(ctx, a.TransferID, a.AttemptNo, t.Amount); err != nil {
+			return nil, nil, err
+		}
+		a.UsageDate = nil
+	}
 	if rep.answered && a.FirstAnswerAt == nil {
 		a.FirstAnswerAt = &now
 	}

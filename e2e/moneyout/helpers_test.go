@@ -180,6 +180,7 @@ type attempt struct {
 	Status         string `json:"status"`
 	Reason         string `json:"reason"`
 	ReachedBank    bool   `json:"reached_bank"`
+	ExpectedCost   *int64 `json:"expected_cost"`
 }
 
 type view struct {

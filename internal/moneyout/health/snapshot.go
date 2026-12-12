@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fintech-ledger-playground/internal/logger"
+	"fintech-ledger-playground/internal/moneyout/pricing"
 	"fintech-ledger-playground/internal/moneyout/repository"
 	"fintech-ledger-playground/internal/moneyout/routing"
 	"fintech-ledger-playground/internal/startup"
@@ -36,9 +37,29 @@ type RouteHealth struct {
 	DrainedAt   time.Time `json:"drained_at,omitzero"`
 	Window      Stats     `json:"window"` // over Thresholds.Window
 	Day         Stats     `json:"day"`    // over Period
-	win         Counts    // the window's counts, for the risk's slow successes
-	version     int64     // route_health's version, for compare-and-set
+	// Usage is route_usage_daily for today and the month to date, WIB
+	// business dates (orchestrator O3.1): what volume tiers and quotas read.
+	Usage Usage `json:"usage"`
+	// Pricing is the route's fee schedule in the live routing.yaml (nil:
+	// unpriced).
+	Pricing *pricing.Schedule `json:"pricing,omitempty"`
+	win     Counts            // the window's counts, for the risk's slow successes
+	version int64             // route_health's version, for compare-and-set
 }
+
+// Usage is a route's counted attempts and their amount (minor units).
+type Usage struct {
+	Today UsageCount `json:"today"`
+	Month UsageCount `json:"month"`
+}
+
+type UsageCount struct {
+	Count  int64 `json:"count"`
+	Amount int64 `json:"amount"`
+}
+
+// wib is the zone of MOM's business dates (P§3.7).
+var wib = time.FixedZone("WIB", 7*60*60)
 
 // Snapshot is one instance's view of every route's health, refreshed from
 // route_stats and route_health (like the breakers' view, breakers.RunRefresh).
@@ -101,6 +122,26 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	today := now.In(wib)
+	month, err := s.store.SumRouteUsage(ctx, today.AddDate(0, 0, 1-today.Day()), today)
+	if err != nil {
+		return err
+	}
+	day, err := s.store.SumRouteUsage(ctx, today, today)
+	if err != nil {
+		return err
+	}
+	usage := map[Route]Usage{}
+	for _, u := range month {
+		x := usage[Route{u.BankMiddleware, u.Rail}]
+		x.Month = UsageCount{u.Count, u.Amount}
+		usage[Route{u.BankMiddleware, u.Rail}] = x
+	}
+	for _, u := range day {
+		x := usage[Route{u.BankMiddleware, u.Rail}]
+		x.Today = UsageCount{u.Count, u.Amount}
+		usage[Route{u.BankMiddleware, u.Rail}] = x
+	}
 	rows := make(map[Route]repository.RouteHealthRow, len(stored))
 	for _, r := range stored {
 		rows[Route{r.BankMiddleware, r.Rail}] = r
@@ -123,7 +164,10 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 		if !ok {
 			row = repository.RouteHealthRow{BankMiddleware: r.BankMiddleware, Rail: r.Rail, State: string(Healthy), Since: now}
 		}
-		h := RouteHealth{Route: r, Window: StatsOf(w), Day: StatsOf(d), win: w}
+		h := RouteHealth{Route: r, Window: StatsOf(w), Day: StatsOf(d), win: w, Usage: usage[r]}
+		if p, ok := cfg.PricingOf(r.BankMiddleware, r.Rail); ok {
+			h.Pricing = &p
+		}
 		h.BreakerOpen = s.breakers != nil && s.breakers.Open(r.BankMiddleware, r.Rail)
 		in := Inputs{Stats: h.Window, BreakerOpen: h.BreakerOpen, Drained: row.Drained(),
 			Maintenance: cfg != nil && cfg.InMaintenance(r.BankMiddleware, now)}
@@ -156,6 +200,9 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 		add(Route{BankMiddleware: k[0], Rail: k[1]})
 	}
 	for r := range rows { // drained or down, without traffic or config
+		add(r)
+	}
+	for r := range usage { // counted this month, no longer configured
 		add(r)
 	}
 	s.view.Store(&next)
@@ -208,6 +255,17 @@ func (s *Snapshot) RouteHealth(bankMiddleware, rail string, target time.Duration
 
 // SnapshotAt is routing.HealthView's: when the view was loaded.
 func (s *Snapshot) SnapshotAt() time.Time { return s.LoadedAt() }
+
+// MonthCount is routing.UsageView (orchestrator O3.1): the route's count
+// this WIB month as of the last refresh, 0 when at is in another month
+// than the refresh (just past midnight on the 1st).
+func (s *Snapshot) MonthCount(bankMiddleware, rail string, at time.Time) int64 {
+	loaded := s.LoadedAt().In(wib)
+	if a := at.In(wib); a.Year() != loaded.Year() || a.Month() != loaded.Month() {
+		return 0
+	}
+	return (*s.view.Load())[Route{bankMiddleware, rail}].Usage.Month.Count
+}
 
 // slowSuccesses estimates the successes slower than target: the finals in
 // buckets that start at or above target, times the share of finals that
