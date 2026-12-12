@@ -614,7 +614,13 @@ func (d *Dispatch) apply(ctx context.Context, tx *repository.Tx, t *repository.T
 	jp := contract.JournalPayload{AttemptNo: a.AttemptNo, Detail: detail}
 	schedule := func() {
 		if rep.src != fromEvent || a.NextInquiryAt == nil {
-			next := now.Add(d.cfg.InquiryInterval)
+			// The class's inquiry schedule from the first answer (O5.4,
+			// T§9.3), else every MOM_INQUIRY_INTERVAL.
+			from := now
+			if a.FirstAnswerAt != nil {
+				from = *a.FirstAnswerAt
+			}
+			next := d.routes.Chain().Config().NextInquiry(t.ServiceClass, from, now, d.cfg.InquiryInterval)
 			a.NextInquiryAt = &next
 		}
 	}

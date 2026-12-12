@@ -132,3 +132,25 @@ func (c *Config) validateClasses(bad func(string, ...any)) {
 		bad("service_classes: amounts above %d have no class", last.max)
 	}
 }
+
+// NextInquiry is when an open attempt of a transfer of class is next
+// inquired, after an answer at now (orchestrator O5.4, T§9.3). With the
+// class's inquiry schedule, the delays add up from from (the attempt's first
+// answer), the last one repeated, and the first point after now is next:
+// an inquiry that ran late doesn't push the later ones back. Without one
+// (version 1, or a class that has none), now + def (MOM_INQUIRY_INTERVAL),
+// as before. MOM_INQUIRY_FOR still ends inquiries.
+func (c *Config) NextInquiry(class string, from, now time.Time, def time.Duration) time.Time {
+	sc, ok := c.Class(class)
+	if !ok || len(sc.Inquiry) == 0 {
+		return now.Add(def)
+	}
+	at := from
+	for _, d := range sc.Inquiry {
+		if at = at.Add(d); at.After(now) {
+			return at
+		}
+	}
+	last := sc.Inquiry[len(sc.Inquiry)-1]
+	return at.Add((now.Sub(at)/last + 1) * last)
+}

@@ -155,12 +155,14 @@ sequenceDiagram
     Note over A: no answer within BMW_BANK_TIMEOUT
     A-->>M: UNKNOWN (reached_bank: true)
     M->>M: UNKNOWN; next_inquiry_at, inquiry_deadline
-    loop every MOM_INQUIRY_INTERVAL until MOM_INQUIRY_FOR
+    loop the class's inquiry schedule (else every MOM_INQUIRY_INTERVAL) until MOM_INQUIRY_FOR
         M->>A: POST /internal/v1/transfers/status
         A-->>M: UNKNOWN / PROCESSING / SUCCEEDED / FAILED
     end
     M->>M: SUCCEEDED (or FAILED, or NEEDS_MANUAL_REVIEW at the deadline)
 ```
+
+**Inquiries follow the transfer's class** (orchestrator O5.4, T§9.3). A class's `inquiry` list in `routing.yaml` (e.g. `instant: [2s, 3s, 5s, 10s, 30s, 1m]`) gives the delays between inquiries, added up from the attempt's first answer, the last one repeated: most ambiguous answers resolve within seconds, so the first inquiries come fast and later ones back off to spare a struggling bank. The next inquiry is the first point of that grid after the latest answer, so one that ran late (a full pool, O5.3) doesn't push the rest back. A class without a list, or a version 1 file, inquires every `MOM_INQUIRY_INTERVAL` as before. `MOM_INQUIRY_FOR` still ends inquiries. In every routing mode.
 
 **`UNKNOWN` never fails over:** the money may have moved (P§3.3). Only the bank that has the attempt can answer, and the inquiry never consults a breaker.
 
