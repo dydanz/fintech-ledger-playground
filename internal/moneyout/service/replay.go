@@ -35,6 +35,12 @@ type ReplayReport struct {
 	Changes          map[string]int `json:"changes"`         // "<live first> → <candidate first>"
 	LiveFirst        map[string]int `json:"live_first"`      // first route → transfers
 	CandidateFirst   map[string]int `json:"candidate_first"` // first route → transfers
+	// Expected cost of the first routes (orchestrator O3.1), engine v2 only:
+	// summed over the transfers whose first route is priced under both
+	// configs (Priced of them), in routing.yaml's currency's minor units.
+	Priced                int   `json:"priced"`
+	LiveExpectedCost      int64 `json:"live_expected_cost"`
+	CandidateExpectedCost int64 `json:"candidate_expected_cost"`
 }
 
 // noRoute names an empty decision in a report.
@@ -48,6 +54,9 @@ func (p *pastHealth) RouteHealth(bmw, rail string, target time.Duration) routing
 	return p.v.RouteHealth(bmw, rail, target)
 }
 func (p *pastHealth) SnapshotAt() time.Time { return p.v.SnapshotAt() }
+func (p *pastHealth) MonthCount(bmw, rail string, at time.Time) int64 {
+	return p.v.MonthCount(bmw, rail, at)
+}
 
 // Replay routes a day's routed transfers again, through the live and the
 // candidate config, each transfer at its own routing time, with the route
@@ -57,7 +66,7 @@ func (p *pastHealth) SnapshotAt() time.Time { return p.v.SnapshotAt() }
 // error with every problem.
 func Replay(ctx context.Context, store *repository.Store, in ReplayInput) (ReplayReport, error) {
 	past := &pastHealth{}
-	deps := routing.Deps{Health: past}
+	deps := routing.Deps{Health: past, Usage: past}
 	live, err := routing.ParseMode(in.Live, deps, in.Mode)
 	if err != nil {
 		return ReplayReport{}, fmt.Errorf("live config: %w", err)
@@ -97,7 +106,13 @@ func Replay(ctx context.Context, store *repository.Store, in ReplayInput) (Repla
 		past.v = v.WithDrained(drainedIn(t))
 		req := routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: at,
 			ServiceClass: t.ServiceClass}
-		a, b := firstName(live.Route(ctx, req)), firstName(cand.Route(ctx, req))
+		lr, cr := live.Route(ctx, req), cand.Route(ctx, req)
+		a, b := firstName(lr), firstName(cr)
+		if lc, cc := firstCost(lr), firstCost(cr); lc != nil && cc != nil {
+			rep.Priced++
+			rep.LiveExpectedCost += *lc
+			rep.CandidateExpectedCost += *cc
+		}
 		rep.Transfers++
 		rep.LiveFirst[a]++
 		rep.CandidateFirst[b]++
@@ -127,6 +142,14 @@ func drainedIn(t repository.Transfer) []health.Route {
 	return out
 }
 
+// firstCost is the first candidate's expected cost in a decision v2.
+func firstCost(r routing.Result) *int64 {
+	if len(r.Scores) == 0 {
+		return nil
+	}
+	return r.Scores[0].ExpectedCost
+}
+
 func firstName(r routing.Result) string {
 	if c, ok := firstOf(r); ok {
 		return c.BankMiddleware + "/" + c.Rail
@@ -154,6 +177,10 @@ func (r ReplayReport) Text() string {
 	}
 	for k, n := range r.CandidateFirst {
 		routes[k] += n
+	}
+	if r.Priced > 0 {
+		fmt.Fprintf(&b, "expected cost of the first routes (%d priced transfers): live %d, candidate %d, change %+d\n",
+			r.Priced, r.LiveExpectedCost, r.CandidateExpectedCost, r.CandidateExpectedCost-r.LiveExpectedCost)
 	}
 	fmt.Fprintf(&b, "first routes: %-46s %8s %10s\n", "", "live", "candidate")
 	for _, k := range sortedByCount(routes) {

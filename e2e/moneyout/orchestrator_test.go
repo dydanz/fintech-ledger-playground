@@ -185,3 +185,56 @@ func TestOrch_02_FailoverGoesToBestRouteNow(t *testing.T) {
 	route(t, "undrain", "bank-middleware-c/BIFAST", "e2e: C's maintenance over")
 	waitDrained(t, "bank-middleware-c/BIFAST", false)
 }
+
+// O3.1 (orchestrator T§6.2): with routes equally healthy, the cheaper one
+// gets the transfer. The e2e routing.yaml prices D's SKNBI at 1,000 and
+// every BIFAST route at 2,500; the standard class weighs cost at 0.5. A
+// standard transfer goes to D/SKNBI in active mode, although A/BIFAST
+// leads on risk and speed; an instant one, which weighs cost at 0.1 and
+// can't use SKNBI, stays on A. Routing v1 has no cost: A in v1 and shadow.
+// Every attempt records the route's expected cost either way.
+func TestOrch_03_CheaperHealthyRouteWins(t *testing.T) {
+	clean(t)
+	id := uuid.NewString()
+	cmd := command(t, id, "1000000.00", "022")
+	var p contract.TransferRequested
+	if err := cmd.DecodePayload(&p); err != nil {
+		t.Fatal(err)
+	}
+	p.Origin = &contract.Origin{ClientID: "e2e", ServiceClass: "standard"}
+	cmd, err := contract.NewEvent(cmd.EventType, cmd.StreamType, id, 1, time.Now(), cmd.TraceID, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	produce(t, cmd)
+	v := wait(t, id, 30, "SUCCEEDED", "FAILED")
+	want, cost := "d:SUCCEEDED", int64(1000)
+	if routingMode != "active" {
+		want, cost = "a:SUCCEEDED", 2500
+	}
+	if w := who(v); len(w) != 1 || w[0] != want || v.Attempts[0].Rail != map[bool]string{true: "SKNBI", false: "BIFAST"}[routingMode == "active"] {
+		t.Fatalf("standard transfer in %s mode: %v (%s), want %s", routingMode, w, v.Attempts[0].Rail, want)
+	}
+	if ec := v.Attempts[0].ExpectedCost; ec == nil || *ec != cost {
+		t.Fatalf("expected_cost %v, want %d", ec, cost)
+	}
+	if routingMode == "active" {
+		var r struct {
+			Scores []struct {
+				BankMiddleware string             `json:"bank_middleware"`
+				Rail           string             `json:"rail"`
+				ExpectedCost   *int64             `json:"expected_cost"`
+				Components     map[string]float64 `json:"components"`
+			} `json:"scores"`
+		}
+		_ = json.Unmarshal(v.Transfer.Routing, &r)
+		if len(r.Scores) < 2 || r.Scores[0].Rail != "SKNBI" || r.Scores[0].Components["cost"] != 1 || r.Scores[1].ExpectedCost == nil ||
+			*r.Scores[1].ExpectedCost != 2500 || r.Scores[1].Components["cost"] != 0 {
+			t.Fatalf("decision scores = %s", v.Transfer.Routing)
+		}
+	}
+	_, inst := send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED")
+	if w := who(inst); len(w) != 1 || w[0] != "a:SUCCEEDED" || inst.Attempts[0].ExpectedCost == nil || *inst.Attempts[0].ExpectedCost != 2500 {
+		t.Fatalf("instant transfer: %v, expected_cost %v", w, inst.Attempts[0].ExpectedCost)
+	}
+}

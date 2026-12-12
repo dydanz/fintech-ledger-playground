@@ -102,6 +102,14 @@ type Attempt struct {
 	FirstAnswerAt *time.Time
 	UnknownAt     *time.Time
 	FinalAt       *time.Time
+	// Cost (orchestrator O3.1): the route's expected fee when the attempt
+	// was claimed (nil: unpriced), the fee the bank reported (O3.2), and the
+	// WIB business date the attempt was counted on in route_usage_daily
+	// (nil: not counted, or given back).
+	ExpectedCost *int64
+	ActualFee    *int64
+	FeeCurrency  string
+	UsageDate    *time.Time
 }
 
 // Inquiry is the status inquiry for the attempt, naming it as it was sent.
@@ -205,13 +213,15 @@ func (s *Store) GetTransfer(ctx context.Context, id string) (Transfer, []Attempt
 
 const attemptColumns = `transfer_id::text, attempt_no, request_id::text, bank_middleware, rail, status, coalesce(reason, ''),
 	retry_elsewhere, reached_bank, coalesce(bank_reference, ''), coalesce(bank_raw_code, ''), created_at, updated_at,
-	next_inquiry_at, inquiry_deadline, coalesce(attempt_seq, 0), first_answer_at, unknown_at, final_at`
+	next_inquiry_at, inquiry_deadline, coalesce(attempt_seq, 0), first_answer_at, unknown_at, final_at,
+	expected_cost, actual_fee, coalesce(fee_currency, ''), usage_date`
 
 func scanAttempt(row pgx.Row) (Attempt, error) {
 	var a Attempt
 	err := row.Scan(&a.TransferID, &a.AttemptNo, &a.RequestID, &a.BankMiddleware, &a.Rail, &a.Status, &a.Reason,
 		&a.RetryElsewhere, &a.ReachedBank, &a.BankReference, &a.BankRawCode, &a.CreatedAt, &a.UpdatedAt,
-		&a.NextInquiryAt, &a.InquiryDeadline, &a.AttemptSeq, &a.FirstAnswerAt, &a.UnknownAt, &a.FinalAt)
+		&a.NextInquiryAt, &a.InquiryDeadline, &a.AttemptSeq, &a.FirstAnswerAt, &a.UnknownAt, &a.FinalAt,
+		&a.ExpectedCost, &a.ActualFee, &a.FeeCurrency, &a.UsageDate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Attempt{}, ErrNotFound
 	}
@@ -310,8 +320,9 @@ func (x *Tx) Record(ctx context.Context, id string, version int64, ev contract.E
 // P§3.2).
 func (x *Tx) InsertAttempt(ctx context.Context, a Attempt) (int64, error) {
 	var seq int64
-	err := x.tx.QueryRow(ctx, `INSERT INTO attempts (transfer_id, attempt_no, request_id, bank_middleware, rail, status)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING attempt_seq`, a.TransferID, a.AttemptNo, a.RequestID, a.BankMiddleware, a.Rail, a.Status).Scan(&seq)
+	err := x.tx.QueryRow(ctx, `INSERT INTO attempts (transfer_id, attempt_no, request_id, bank_middleware, rail, status, expected_cost, usage_date)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING attempt_seq`, a.TransferID, a.AttemptNo, a.RequestID, a.BankMiddleware, a.Rail, a.Status,
+		a.ExpectedCost, a.UsageDate).Scan(&seq)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == "attempts_one_open" {
 		return 0, ErrAttemptOpen

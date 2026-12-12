@@ -1,6 +1,9 @@
 package routing
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // The scorers of T§8.3.
 func init() {
@@ -10,6 +13,7 @@ func init() {
 	RegisterScorer("preference", func(c *Config, _ Deps) (Scorer, error) { return homeBankScorer{c, "preference"}, nil })
 	RegisterScorer("risk", func(c *Config, d Deps) (Scorer, error) { return riskScorer{c, d.Health}, nil })
 	RegisterScorer("speed", func(c *Config, d Deps) (Scorer, error) { return speedScorer{c, d.Health}, nil })
+	RegisterScorer("cost", func(c *Config, d Deps) (Scorer, error) { return costScorer{c, d.Health, d.Usage}, nil })
 }
 
 // The priors when routing.yaml doesn't say (T§5.4): the declared SLA is
@@ -118,4 +122,77 @@ func (s homeBankScorer) Score(_ context.Context, req Request, c Candidate) (Comp
 		return 1, "home_bank_preferred"
 	}
 	return 0, ""
+}
+
+// costScorer is T§8.3's cost component: 1 − (cost − min) / (max − min) over
+// the candidates of one decision, 1 for each when they cost the same. Cost
+// comes after quality (T§6.2): a route whose risk is above the class's
+// max_risk gets 0 and doesn't count towards min and max, unless every
+// route is above it (the gate never empties the field). A route without
+// pricing gets 0 (reason unpriced) when others are priced.
+type costScorer struct {
+	cfg   *Config
+	view  HealthView
+	usage UsageView
+}
+
+func (costScorer) Name() string { return "cost" }
+
+// Score is the component of c on its own: 1 if it is priced.
+func (s costScorer) Score(ctx context.Context, req Request, c Candidate) (Component, string) {
+	comps, reasons := s.ScoreSet(ctx, req, []Candidate{c})
+	return comps[0], reasons[0]
+}
+
+func (s costScorer) ScoreSet(_ context.Context, req Request, cands []Candidate) ([]Component, []string) {
+	_, sc := s.cfg.ClassOf(req)
+	comps, reasons := make([]Component, len(cands)), make([]string, len(cands))
+	costs, priced, risky := make([]int64, len(cands)), make([]bool, len(cands)), make([]bool, len(cands))
+	allRisky := true
+	for i, c := range cands {
+		costs[i], priced[i] = s.cfg.ExpectedCost(c.BankMiddleware, c.Rail, req.Amount, monthCount(s.usage, c, req.Now))
+		if sc.MaxRisk > 0 {
+			var h RouteHealth
+			if s.view != nil {
+				h = s.view.RouteHealth(c.BankMiddleware, c.Rail, sc.TargetP95)
+			}
+			risky[i] = s.cfg.Risk(c.BankMiddleware, h) > sc.MaxRisk
+		}
+		allRisky = allRisky && risky[i]
+	}
+	lo, hi, any := int64(0), int64(0), false
+	for i := range cands {
+		if !priced[i] || (risky[i] && !allRisky) {
+			continue
+		}
+		if !any || costs[i] < lo {
+			lo = costs[i]
+		}
+		if !any || costs[i] > hi {
+			hi = costs[i]
+		}
+		any = true
+	}
+	for i := range cands {
+		switch {
+		case !priced[i] && any:
+			reasons[i] = "unpriced"
+		case !priced[i]: // nothing eligible is priced: cost doesn't separate them
+			comps[i], reasons[i] = 1, "unpriced"
+		case risky[i] && !allRisky:
+			reasons[i] = "above_max_risk"
+		case hi == lo:
+			comps[i] = 1
+		default:
+			comps[i] = Component(1 - float64(costs[i]-lo)/float64(hi-lo))
+		}
+	}
+	return comps, reasons
+}
+
+func monthCount(u UsageView, c Candidate, at time.Time) int64 {
+	if u == nil {
+		return 0
+	}
+	return u.MonthCount(c.BankMiddleware, c.Rail, at)
 }

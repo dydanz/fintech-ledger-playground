@@ -140,6 +140,11 @@ type attemptView struct {
 	BankRawCode    string    `json:"bank_raw_code,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+	// Cost (orchestrator O3.1): the route's expected fee when the attempt
+	// was claimed, and the fee the bank reported (O3.2), in minor units.
+	ExpectedCost *int64 `json:"expected_cost,omitempty"`
+	ActualFee    *int64 `json:"actual_fee,omitempty"`
+	FeeCurrency  string `json:"fee_currency,omitempty"`
 }
 
 // GET /transfers/:transfer_id: the current state, the attempts and the
@@ -171,7 +176,8 @@ func (h *handlers) getTransfer(c *gin.Context) {
 	for _, a := range attempts {
 		views = append(views, attemptView{AttemptNo: a.AttemptNo, RequestID: a.RequestID, BankMiddleware: a.BankMiddleware,
 			Rail: a.Rail, Status: a.Status, Reason: a.Reason, RetryElsewhere: a.RetryElsewhere, ReachedBank: a.ReachedBank,
-			BankReference: a.BankReference, BankRawCode: a.BankRawCode, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt})
+			BankReference: a.BankReference, BankRawCode: a.BankRawCode, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+			ExpectedCost: a.ExpectedCost, ActualFee: a.ActualFee, FeeCurrency: a.FeeCurrency})
 	}
 	c.JSON(http.StatusOK, gin.H{"transfer": view, "attempts": views})
 }

@@ -109,6 +109,9 @@ type denv struct {
 	dispatch *service.Dispatch
 	breakers *service.Breakers
 	client   *bmwclient.Client // signed calls to the bank middlewares (reconciliation's inquiries too)
+	src      service.RouteSource
+	dcfg     service.DispatchConfig
+	mode     service.RoutingMode
 }
 
 type dopts struct {
@@ -189,9 +192,10 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	client := bmwclient.New(signing.NewSigner("mom-1", priv), e.urls, &http.Client{Timeout: o.timeout})
 	e.client = client
 	e.router = service.NewRouter(e.store, src, time.Now).WithMode(o.mode)
-	e.dispatch = service.NewDispatch(e.store, src, client, service.DispatchConfig{
-		InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
-		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8}).WithMode(o.mode)
+	e.src, e.mode = src, o.mode
+	e.dcfg = service.DispatchConfig{InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
+		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8}
+	e.dispatch = service.NewDispatch(e.store, src, client, e.dcfg).WithMode(o.mode)
 	if e.breakers != nil {
 		e.dispatch.WithBreakers(e.breakers)
 	}

@@ -45,7 +45,7 @@ func TestConfigV2Validation(t *testing.T) {
 		"rules in v2":         {"scorers: [risk, speed, preference]", "scorers: [risk, speed, preference]\nrules: [bmw_enabled]", "not rules"},
 		"no filters":          {"filters: [bmw_enabled, rail_capability, amount_rail_limits, rail_window, maintenance_window, route_drained, breaker_open]", "", "no filters"},
 		"unknown filter":      {"breaker_open]", "breaker_open, health_gate]", `unknown filter "health_gate"`},
-		"unknown scorer":      {"scorers: [risk, speed, preference]", "scorers: [risk, speed, preference, cost]", `unknown scorer "cost"`},
+		"unknown scorer":      {"scorers: [risk, speed, preference]", "scorers: [risk, speed, preference, fee]", `unknown scorer "fee"`},
 		"scorer twice":        {"scorers: [risk, speed, preference]", "scorers: [risk, speed, risk]", `scorer "risk" listed twice`},
 		"weights not 1":       {"weights: {risk: 0.5, speed: 0.3, preference: 0.2}", "weights: {risk: 0.5, speed: 0.3, preference: 0.3}", "weights sum to 1.1000"},
 		"weight not a scorer": {"weights: {risk: 1}", "weights: {risk: 0.5, cost: 0.5}", `weight for "cost"`},

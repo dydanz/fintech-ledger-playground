@@ -176,8 +176,9 @@ func firstOf(r routing.Result) (routing.Candidate, bool) {
 	return r.Candidates[0], true
 }
 
-// scoreAttrs are a decision v2's first route's score and risk (T§11.2),
-// prefixed; none for a decision v1, which has no scores.
+// scoreAttrs are a decision v2's first route's score, risk and expected
+// cost (T§11.2, O3.1), prefixed; none for a decision v1, which has no
+// scores.
 func scoreAttrs(prefix string, r routing.Result) []any {
 	if len(r.Scores) == 0 {
 		return nil
@@ -185,6 +186,9 @@ func scoreAttrs(prefix string, r routing.Result) []any {
 	out := []any{prefix + "score", r.Scores[0].Score}
 	if r.Scores[0].Risk != nil {
 		out = append(out, prefix+"risk", *r.Scores[0].Risk)
+	}
+	if r.Scores[0].ExpectedCost != nil {
+		out = append(out, prefix+"expected_cost", *r.Scores[0].ExpectedCost)
 	}
 	return out
 }

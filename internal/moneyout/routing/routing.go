@@ -78,6 +78,15 @@ type Scorer interface {
 	Score(ctx context.Context, req Request, cand Candidate) (Component, string)
 }
 
+// SetScorer is a Scorer whose components depend on the other candidates
+// of the same decision: the cost scorer's normalisation over min and max
+// (T§8.3). The chain calls ScoreSet once per decision, with the candidates
+// that survived the filters; Score scores one candidate alone.
+type SetScorer interface {
+	Scorer
+	ScoreSet(ctx context.Context, req Request, cands []Candidate) ([]Component, []string)
+}
+
 // ReasonScoreOutOfRange replaces a scorer's reason when its component isn't
 // a number in [0, 1]: the component counts as 0.
 const ReasonScoreOutOfRange = "score_out_of_range"
@@ -145,6 +154,7 @@ type Chain struct {
 	// home_bank scorer alone reproduces routing v1 (Review Focus 5).
 	v2     bool
 	health HealthView // nil: none; read for the decision's health, risk and snapshot time
+	usage  UsageView  // nil: month counts are 0; read for each candidate's expected cost
 }
 
 // step is one entry of a version 1 rules list: a filter, or a scorer named
@@ -207,8 +217,9 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 			continue
 		}
 		comps := map[Candidate]Component{}
-		for _, cand := range cands {
-			comp, reason := score(ctx, s.scorer, req, cand)
+		all, why := scoreAll(ctx, s.scorer, req, cands)
+		for i, cand := range cands {
+			comp, reason := all[i], why[i]
 			comps[cand] = comp
 			if reason != "" {
 				res.Decisions = append(res.Decisions, Decision{BankMiddleware: cand.BankMiddleware, Rail: cand.Rail,
@@ -263,12 +274,20 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 			weights[w.scorer.Name()] = class.Weights[w.scorer.Name()]
 		}
 	}
+	type set struct {
+		comps   []Component
+		reasons []string
+	}
+	sets := make([]set, len(c.scorers))
+	for j, w := range c.scorers {
+		sets[j].comps, sets[j].reasons = scoreAll(ctx, w.scorer, req, cands)
+	}
 	for i, cand := range cands {
 		r := ranked{cand: cand, index: i, tie: tieBreak(req.TransferID, cand), rail: slices.Index(c.cfg.RailOrder, cand.Rail)}
 		r.explain = CandidateScore{BankMiddleware: cand.BankMiddleware, Rail: cand.Rail,
 			Components: map[string]float64{}, Weights: maps.Clone(weights)}
-		for _, w := range c.scorers {
-			comp, reason := score(ctx, w.scorer, req, cand)
+		for j, w := range c.scorers {
+			comp, reason := sets[j].comps[i], sets[j].reasons[i]
 			r.total += weights[w.scorer.Name()] * float64(comp)
 			r.explain.Components[w.scorer.Name()] = float64(comp)
 			if reason != "" {
@@ -283,6 +302,11 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 			h := c.health.RouteHealth(cand.BankMiddleware, cand.Rail, class.TargetP95)
 			risk := c.cfg.Risk(cand.BankMiddleware, h)
 			r.explain.Health, r.explain.Risk = h.State, &risk
+		}
+		if c.v2 {
+			if cost, ok := c.cfg.ExpectedCost(cand.BankMiddleware, cand.Rail, req.Amount, monthCount(c.usage, cand, req.Now)); ok {
+				r.explain.ExpectedCost = &cost
+			}
 		}
 		out[i] = r
 	}
@@ -305,15 +329,35 @@ func (c *Chain) order(ctx context.Context, req Request, cands []Candidate) []ran
 	return out
 }
 
-// score runs one scorer, refusing a component that isn't a number in
-// [0, 1]: it counts as 0, with ReasonScoreOutOfRange (a scorer bug must not
-// push a route to the front).
-func score(ctx context.Context, s Scorer, req Request, cand Candidate) (Component, string) {
-	comp, reason := s.Score(ctx, req, cand)
+// scoreAll runs one scorer over every candidate: once for a SetScorer,
+// else candidate by candidate. Each component is checked as score does.
+func scoreAll(ctx context.Context, s Scorer, req Request, cands []Candidate) ([]Component, []string) {
+	comps, reasons := make([]Component, len(cands)), make([]string, len(cands))
+	if ss, ok := s.(SetScorer); ok && len(cands) > 0 {
+		cs, rs := ss.ScoreSet(ctx, req, cands)
+		for i := range cands {
+			comps[i], reasons[i] = checked(cs[i], rs[i])
+		}
+		return comps, reasons
+	}
+	for i, cand := range cands {
+		comps[i], reasons[i] = score(ctx, s, req, cand)
+	}
+	return comps, reasons
+}
+
+func checked(comp Component, reason string) (Component, string) {
 	if math.IsNaN(float64(comp)) || comp < 0 || comp > 1 {
 		return 0, ReasonScoreOutOfRange
 	}
 	return comp, reason
+}
+
+// score runs one scorer, refusing a component that isn't a number in
+// [0, 1]: it counts as 0, with ReasonScoreOutOfRange (a scorer bug must not
+// push a route to the front).
+func score(ctx context.Context, s Scorer, req Request, cand Candidate) (Component, string) {
+	return checked(s.Score(ctx, req, cand))
 }
 
 // tieBreak orders equal routes (T§8.3): the same transfer always orders

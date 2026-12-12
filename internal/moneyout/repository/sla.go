@@ -12,11 +12,14 @@ type SLARoute struct {
 	Rail           string `json:"rail"`
 	Attempts       int64  `json:"attempts"`
 	Succeeded      int64  `json:"succeeded"`
+	// Cost is what the route's succeeded attempts cost: the fee the bank
+	// reported, else the expected cost (orchestrator O3.1).
+	Cost int64 `json:"cost"`
 }
 
 // SLAClass is one service class's indicators over a period of received
-// transfers (orchestrator T§3.1, SLI-1 to SLI-4; SLI-5 comes with cost in
-// O3). Rates and percentiles are nil when nothing measures them.
+// transfers (orchestrator T§3.1, SLI-1 to SLI-5; SLI-5 with cost, O3.1).
+// Rates and percentiles are nil when nothing measures them.
 type SLAClass struct {
 	Class string `json:"service_class"`
 	Total int64  `json:"transfers"`
@@ -39,6 +42,16 @@ type SLAClass struct {
 	// SLI-4: transfers that went to NEEDS_MANUAL_REVIEW ÷ all.
 	Reviewed       int64    `json:"reviewed"`
 	AmbiguityRatio *float64 `json:"ambiguity_ratio"`
+	// SLI-5 (orchestrator O3.1): over the SUCCEEDED transfers whose cost and
+	// cheapest eligible route are both known (Costed), their cost (the fee
+	// the bank reported, else the expected cost of the attempt that
+	// succeeded) ÷ the expected cost of the cheapest route their decision v2
+	// kept. Minor units of the transfers' currency.
+	Costed         int64    `json:"costed"`
+	Cost           int64    `json:"cost"`
+	CheapestCost   int64    `json:"cheapest_cost"`
+	AvgCost        *float64 `json:"avg_cost"`
+	CostEfficiency *float64 `json:"cost_efficiency"`
 	// T§3.3: the routes the class used, and the one bank middleware it
 	// depended on when there was only one.
 	Routes               []SLARoute `json:"routes"`
@@ -57,7 +70,11 @@ func (s *Store) SLA(ctx context.Context, class string, from, to time.Time) ([]SL
 				extract(epoch FROM tr.completed_at - tr.created_at) * 1000 AS final_ms,
 				extract(epoch FROM (SELECT a.created_at FROM attempts a WHERE a.transfer_id = tr.transfer_id AND a.attempt_no = 1)
 					- tr.created_at) * 1000 AS decision_ms,
-				(SELECT a.reason FROM attempts a WHERE a.transfer_id = tr.transfer_id AND a.attempt_no = tr.current_attempt) AS final_reason
+				(SELECT a.reason FROM attempts a WHERE a.transfer_id = tr.transfer_id AND a.attempt_no = tr.current_attempt) AS final_reason,
+				(SELECT CASE WHEN a.actual_fee IS NOT NULL AND a.fee_currency = tr.currency THEN a.actual_fee ELSE a.expected_cost END
+					FROM attempts a WHERE a.transfer_id = tr.transfer_id AND a.attempt_no = tr.current_attempt) AS cost,
+				(SELECT min((sc->>'expected_cost')::bigint) FROM jsonb_array_elements(
+					CASE WHEN jsonb_typeof(tr.routing->'scores') = 'array' THEN tr.routing->'scores' ELSE '[]'::jsonb END) sc) AS cheapest
 			FROM transfers tr
 			WHERE tr.created_at >= $1 AND tr.created_at < $2 AND ($3 = '' OR tr.service_class = $3))
 		SELECT service_class, count(*),
@@ -69,7 +86,10 @@ func (s *Store) SLA(ctx context.Context, class string, from, to time.Time) ([]SL
 			count(*) FILTER (WHERE final_ms IS NOT NULL AND sla_target_ms IS NOT NULL AND final_ms <= sla_target_ms),
 			count(*) FILTER (WHERE state = 'SUCCEEDED'),
 			count(*) FILTER (WHERE state = 'FAILED' AND final_reason = ANY($4)),
-			count(*) FILTER (WHERE coalesce(review_reason, '') <> '')
+			count(*) FILTER (WHERE coalesce(review_reason, '') <> ''),
+			count(*) FILTER (WHERE state = 'SUCCEEDED' AND cost IS NOT NULL AND cheapest IS NOT NULL),
+			coalesce(sum(cost) FILTER (WHERE state = 'SUCCEEDED' AND cost IS NOT NULL AND cheapest IS NOT NULL), 0)::bigint,
+			coalesce(sum(cheapest) FILTER (WHERE state = 'SUCCEEDED' AND cost IS NOT NULL AND cheapest IS NOT NULL), 0)::bigint
 		FROM t GROUP BY service_class ORDER BY service_class`, from, to, class, beneficiaryRefusals)
 	if err != nil {
 		return nil, fmt.Errorf("sla: %w", err)
@@ -79,13 +99,15 @@ func (s *Store) SLA(ctx context.Context, class string, from, to time.Time) ([]SL
 	for rows.Next() {
 		var c SLAClass
 		if err := rows.Scan(&c.Class, &c.Total, &c.Dispatched, &c.DecisionP50Ms, &c.DecisionP99Ms, &c.Terminal,
-			&c.FinalP50Ms, &c.FinalP95Ms, &c.FinalP99Ms, &c.WithTarget, &c.Met, &c.Succeeded, &c.BeneficiaryRefusals, &c.Reviewed); err != nil {
+			&c.FinalP50Ms, &c.FinalP95Ms, &c.FinalP99Ms, &c.WithTarget, &c.Met, &c.Succeeded, &c.BeneficiaryRefusals, &c.Reviewed,
+			&c.Costed, &c.Cost, &c.CheapestCost); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("sla: %w", err)
 		}
 		c.Attainment = ratio(c.Met, c.WithTarget)
 		c.SuccessRatio = ratio(c.Succeeded, c.Terminal-c.BeneficiaryRefusals)
 		c.AmbiguityRatio = ratio(c.Reviewed, c.Total)
+		c.AvgCost, c.CostEfficiency = ratio(c.Cost, c.Costed), ratio(c.Cost, c.CheapestCost)
 		c.Routes = []SLARoute{}
 		byClass[c.Class] = len(out)
 		out = append(out, c)
@@ -94,7 +116,9 @@ func (s *Store) SLA(ctx context.Context, class string, from, to time.Time) ([]SL
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("sla: %w", err)
 	}
-	rows, err = s.db.Query(ctx, `SELECT tr.service_class, a.bank_middleware, a.rail, count(*), count(*) FILTER (WHERE a.status = 'SUCCEEDED')
+	rows, err = s.db.Query(ctx, `SELECT tr.service_class, a.bank_middleware, a.rail, count(*), count(*) FILTER (WHERE a.status = 'SUCCEEDED'),
+			coalesce(sum(CASE WHEN a.actual_fee IS NOT NULL AND a.fee_currency = tr.currency THEN a.actual_fee ELSE a.expected_cost END)
+				FILTER (WHERE a.status = 'SUCCEEDED'), 0)::bigint
 		FROM transfers tr JOIN attempts a ON a.transfer_id = tr.transfer_id
 		WHERE tr.created_at >= $1 AND tr.created_at < $2 AND ($3 = '' OR tr.service_class = $3)
 		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, from, to, class)
@@ -105,7 +129,7 @@ func (s *Store) SLA(ctx context.Context, class string, from, to time.Time) ([]SL
 	for rows.Next() {
 		var cls string
 		var r SLARoute
-		if err := rows.Scan(&cls, &r.BankMiddleware, &r.Rail, &r.Attempts, &r.Succeeded); err != nil {
+		if err := rows.Scan(&cls, &r.BankMiddleware, &r.Rail, &r.Attempts, &r.Succeeded, &r.Cost); err != nil {
 			return nil, fmt.Errorf("sla routes: %w", err)
 		}
 		if i, ok := byClass[cls]; ok {
