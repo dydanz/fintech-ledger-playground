@@ -36,7 +36,7 @@ services:
     labels: !override {logging: alloy-e2e}
     volumes: !override ["./deploy/e2e/money-out:/etc/money-out:ro", "moneyoutkeys:/keys:ro"]
     environment:
-      MOM_ROUTING_MODE: ${E2E_ROUTING_MODE:-v1}   # the suite runs in v1, shadow and active (orchestrator O2.3)
+      MOM_ROUTING_MODE: ${E2E_ROUTING_MODE:-active}   # the compose default; the suite also runs in v1 and shadow (orchestrator O2.3)
       MOM_ROUTING_RELOAD: 1s
       MOM_BMW_TIMEOUT: 3s
       MOM_STALE_DISPATCH: 6s
@@ -70,7 +70,7 @@ services:
       MOM_LEDGER_TOKEN: ${MOM_LEDGER_TOKEN:-dev-money-out-token}
       # Its own group on the commands topic: every command reaches both instances (P§5 #12).
       MOM_CONSUMER_GROUP: money-out-middleware-e2e-second
-      MOM_ROUTING_MODE: ${E2E_ROUTING_MODE:-v1}
+      MOM_ROUTING_MODE: ${E2E_ROUTING_MODE:-active}
       KAFKA_BROKERS: kafka:9092
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MOM_ROUTING_RELOAD: 1s

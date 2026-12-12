@@ -157,6 +157,16 @@ docker compose run --rm -v "$PWD/new-routing.yaml:/tmp/new.yaml:ro" money-out-mi
 - `--json`: the same report as JSON.
 - Breakers aren't stored per minute: the replay treats them as closed. A route drained and undrained during the day counts as drained only for the transfers whose decision recorded it.
 
+## 3c. Going back to routing v1
+
+**The engine v2 acts by default** (`MOM_ROUTING_MODE=active` in `docker-compose.yml`, since the end of orchestrator O2). If its routing misbehaves, switch MOM back to routing v1 and recreate it:
+```bash
+MOM_ROUTING_MODE=v1 docker compose --profile money-out up -d money-out-middleware
+```
+- Transfers routed from then on follow routing v1; a transfer keeps the decision it was routed with, but its failovers follow the new mode (the stored list in `v1` and `shadow`, a new ranking in `active`). Each transfer's `routing_mode` shows the mode it was routed in.
+- `shadow` is the way to watch the engine v2 again without letting it act: routing v1 decides, and `transfer.route` lines with `shadow_diff: true` show where the engine v2 would differ (panel "Orchestrator: shadow differences by first route" in `money-out.json`).
+- Drains apply in every mode. Breakers are the same in every mode.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

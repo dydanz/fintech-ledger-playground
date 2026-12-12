@@ -230,6 +230,8 @@ Pure refactor of `internal/moneyout/routing`; no behaviour change.
 
 **End of O2:** a shadow run (O1.5's load and fault runs with `MOM_ROUTING_MODE=shadow`), every first-route difference explained in the summary, the regression gate in `active` mode, and your go-ahead to make `active` the compose default (Q11).
 
+*Done 2026-12-11 (summary on #157):* 12,003 transfers in shadow, no first-route difference while healthy, every difference under a fault traced; regression green in `active`. Decided 2026-12-12: `active` is the compose and e2e default (the binary's default stays `v1`; RUNBOOK §3c), and O5.1 gains the bank-level signal below, because the run showed that a fault of a whole bank is invisible on its rails without traffic.
+
 ### O3: Cost
 
 #### Task O3.1: Pricing, usage and the cost scorer
@@ -312,7 +314,9 @@ Merged only after O3.2.
 
 **Files:** `routing/health.go` (filter `health_gate`: drops `degraded` routes and those over the class's `max_risk` only when another remains), `health/state.go` (a late event sets `degraded` for `late_event_quarantine`), `config/money-out/routing.yaml` (`health_gate` added to `filters`). `transfer.route_health` failure paths (`low_success`, `high_unknown`, `high_latency`, `late_event`) tested.
 
-- [ ] **Step 1–4:** `TestGateKeepsLastRoute`, `TestLateEventQuarantines`, e2e `TestOrch_06_DegradedBankAvoidedBeforeBreaker` (simulator `delay` on bank C: new transfers go elsewhere before C's breaker opens); FAIL, implement, PASS.
+**Bank-level signal** (added at the end of O2): health is per route, so a rail with too few calls is scored on its prior even when the same bank middleware's other rails are `degraded` or `down`. In the end-of-O2 shadow run, bank A slowed down by 15 s and the engine v2 moved instant traffic from A/BIFAST to A/RTOL, the same bank with the same fault, until RTOL would have collected `min_calls`. `health/state.go`: a route below `min_calls` takes the worst state of its bank middleware's observed routes (`degraded` or `down`, reason `bank_degraded` / `bank_down` on `transfer.route_health`), and its risk prior moves the same way. Test `TestBankSignalReachesUnobservedRail`; e2e `TestOrch_06` also checks that the faulty bank's other rail gets no new transfers.
+
+- [ ] **Step 1–4:** `TestGateKeepsLastRoute`, `TestLateEventQuarantines`, `TestBankSignalReachesUnobservedRail`, e2e `TestOrch_06_DegradedBankAvoidedBeforeBreaker` (simulator `delay` on bank C: new transfers go elsewhere before C's breaker opens); FAIL, implement, PASS.
 - [ ] **Step 5:** Mutation check: remove `health_gate` from the chain (the e2e scenario fails).
 - [ ] **Step 6:** Commit `feat(money-out): health gate and late-event quarantine`.
 

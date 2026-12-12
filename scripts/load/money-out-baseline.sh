@@ -3,8 +3,9 @@
 # Orchestrator.md): `make load-money-out`.
 #
 # Runs scripts/load/money-out.js through payout-adapter once per scenario,
-# on the running money-out stack (`make up-money-out`), with routing as it is
-# today (v1). Per scenario:
+# on the running money-out stack (`make up-money-out`), with the routing mode
+# it runs (MOM_ROUTING_MODE: active by default; the O1.5 baseline was v1, the
+# end-of-O2 run shadow). Per scenario:
 #   1. clear every simulator fault, then apply the scenario's fault
 #      (scripts/load/money-out-faults.sh);
 #   2. k6 at RATE/s for DURATION;
