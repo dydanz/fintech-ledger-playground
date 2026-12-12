@@ -259,6 +259,8 @@ sequenceDiagram
 
 **Route health is shared** (orchestrator O2.2). Every instance refreshes a snapshot of `route_stats` and `route_health` every `MOM_HEALTH_INTERVAL`. When its numbers, the breaker, a maintenance window or a drain change a route's state (healthy, degraded, down), the instance writes it to `route_health` by compare-and-set on `version` and journals `RouteHealthChanged` (stream `route`), so each change is written and logged once whichever instance sees it first. Routing reads the snapshot, never the table.
 
+**Client policies are a table, cached in every instance** (orchestrator T§7, O4.1). `client_policies` holds each client's pins, prefers and excludes, each with an expiry, who and why; rows are retired, never deleted (a trigger allows only the retirement). `money-out-middleware policy add|retire` changes them in one transaction with a `PolicyChanged` journal event (stream `policy`) and a `NOTIFY policy_changed`, which makes every instance's `policy.Cache` reload at once; it also rereads every `MOM_POLICY_RELOAD`. Two pins of one client that would send the same transfer to different routes are refused when added, checked under a per-client advisory lock. Routing applies the cached policies from O4.2 and never queries for them.
+
 **Every decision is stored on the transfer.** `routing` records every candidate kept or dropped, by which rule, and the config version.
 
 **Reloading the file.** MOM rereads it every `MOM_ROUTING_RELOAD`. A version that doesn't parse or validate is refused and logged once (`transfer.routing_config`), and the live chain stays.

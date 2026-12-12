@@ -35,11 +35,12 @@ channels:
     messages: {BankStatusReported: {$ref: '#/components/messages/BankStatusReported'}}
   journal:
     address: money-out.journal.v1
-    description: "money-out-middleware (outbox) → audit, reconciliation: every transition and record of each transfer (P§3.5), each breaker's, and each route's health (orchestrator O2.2)"
+    description: "money-out-middleware (outbox) → audit, reconciliation: every transition and record of each transfer (P§3.5), each breaker's, each route's health (orchestrator O2.2) and each client policy's (O4.1)"
     messages:
       JournalEvent: {$ref: '#/components/messages/JournalEvent'}
       BreakerChanged: {$ref: '#/components/messages/BreakerChanged'}
       RouteHealthChanged: {$ref: '#/components/messages/RouteHealthChanged'}
+      PolicyChanged: {$ref: '#/components/messages/PolicyChanged'}
 operations:
   sendCommand: {action: send, channel: {$ref: '#/channels/commands'}, summary: payout-adapter}
   receiveCommand: {action: receive, channel: {$ref: '#/channels/commands'}, summary: money-out-middleware (intake, the idempotency gate)}
@@ -200,6 +201,48 @@ components:
                   success_rate: {type: [number, "null"], description: "Over the health window, for a change the numbers made"}
                   unknown_rate: {type: [number, "null"]}
                   p95_ms: {type: integer, description: "First answer p95 over the window"}
+    PolicyChanged:
+      name: PolicyChanged
+      summary: An operator added or retired a client routing policy (orchestrator T§7.2, O4.1); stream_type policy, stream_id the policy_id; stream_version 1 for the add, 2 for the retirement.
+      headers: {$ref: '#/components/schemas/Headers'}
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              payload:
+                type: object
+                required: [action]
+                properties:
+                  action: {type: string, enum: [add, retire]}
+                  policy:
+                    type: object
+                    description: "On add: the policy as stored (client_policies)"
+                    properties:
+                      policy_id: {type: string, format: uuid}
+                      client_id: {type: string}
+                      kind: {type: string, enum: [pin, prefer, exclude]}
+                      mode: {type: string, enum: [hard, soft], description: "A pin's"}
+                      bank_middlewares: {type: array, items: {type: string}, description: "Empty: any"}
+                      rails: {type: array, items: {type: string}, description: "Empty: any"}
+                      match:
+                        type: object
+                        properties:
+                          beneficiary_bank: {type: string}
+                          service_class: {type: string}
+                          amount_min: {type: integer, description: "Minor units, inclusive"}
+                          amount_max: {type: integer, description: "Minor units, inclusive"}
+                      on_unavailable: {type: string, enum: [defer, fail], description: "A hard pin's"}
+                      valid_from: {type: string, format: date-time}
+                      valid_until: {type: string, format: date-time}
+                      reason: {type: string, description: "Why, as the operator wrote it (never logged)"}
+                      created_by: {type: string}
+                      created_at: {type: string, format: date-time}
+                      version: {type: integer}
+                  policy_id: {type: string, format: uuid, description: "On retire"}
+                  client_id: {type: string, description: "On retire"}
+                  retired_by: {type: string, description: "On retire"}
+                  retire_reason: {type: string, description: "On retire: why, as the operator wrote it"}
   schemas:
     Headers:
       type: object

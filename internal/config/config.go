@@ -669,6 +669,8 @@ type MoneyOutConfig struct {
 	RoutingMode     string        // MOM_ROUTING_MODE: v1 (default) | shadow | active: which engine acts (orchestrator O2.3, T§8.5)
 	HealthInterval  time.Duration // MOM_HEALTH_INTERVAL: the route_stats job, and every instance's health snapshot refresh (O1.3)
 	HealthWindow    time.Duration // MOM_HEALTH_WINDOW: the recent period route health is judged over (at least 1m: route_stats is per minute)
+	PolicyReload    time.Duration // MOM_POLICY_RELOAD: every instance rereads the client policies this often, and on each NOTIFY policy_changed (O4.1)
+	PolicyMaxDays   int           // MOM_POLICY_MAX_DAYS: a policy's valid_until is at most this many days away (T§7.1)
 
 	// Dispatch (M4.2): on when BankMiddlewares is set.
 	BankMiddlewares map[string]string // MOM_BANK_MIDDLEWARES: name=base URL, comma separated
@@ -775,6 +777,7 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		{&cfg.RoutingReload, "MOM_ROUTING_RELOAD", 5 * time.Second},
 		{&cfg.HealthInterval, "MOM_HEALTH_INTERVAL", 10 * time.Second},
 		{&cfg.HealthWindow, "MOM_HEALTH_WINDOW", 5 * time.Minute},
+		{&cfg.PolicyReload, "MOM_POLICY_RELOAD", 5 * time.Second},
 		{&cfg.BMWTimeout, "MOM_BMW_TIMEOUT", 25 * time.Second},
 		{&cfg.InquiryInterval, "MOM_INQUIRY_INTERVAL", 5 * time.Second},
 		{&cfg.InquiryFor, "MOM_INQUIRY_FOR", 30 * time.Minute},
@@ -804,10 +807,14 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		{&cfg.Breaker.ErrorRatePercent, "MOM_BREAKER_ERROR_RATE", 50},
 		{&cfg.Breaker.MinCalls, "MOM_BREAKER_MIN_CALLS", 10},
 		{&cfg.Breaker.Probes, "MOM_BREAKER_PROBES", 1},
+		{&cfg.PolicyMaxDays, "MOM_POLICY_MAX_DAYS", 90},
 	} {
 		if *n.dst, err = getInt(n.key, n.def); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if cfg.PolicyMaxDays < 1 || cfg.PolicyMaxDays > 366 {
+		errs = append(errs, errors.New("MOM_POLICY_MAX_DAYS must be 1-366"))
 	}
 	if cfg.Breaker.Window, err = getDuration("MOM_BREAKER_WINDOW", time.Minute); err != nil {
 		errs = append(errs, err)

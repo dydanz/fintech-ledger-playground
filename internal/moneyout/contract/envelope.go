@@ -23,6 +23,7 @@ const (
 	StreamTransfer = "transfer"
 	StreamBreaker  = "breaker"
 	StreamRoute    = "route"
+	StreamPolicy   = "policy" // key policy_id (orchestrator O4.1)
 )
 
 // Envelope is the JSON body of every money-out message. It follows the core's

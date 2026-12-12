@@ -1492,7 +1492,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 185
       },
@@ -1517,6 +1517,42 @@
         }
       ],
       "description": "Orchestrator O3.2 (T§6.3): a fee a bank middleware reported that MOM couldn't use: currency_mismatch (not the transfer's currency) or invalid_fee (not money). The fee is ignored and the status still applies; the transfer's cost falls back to the attempt's expected cost. Should be 0: anything here is a bank middleware's mapping bug."
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "Orchestrator: client policy changes (transfer.policy_change)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 185
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (action, outcome, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.policy_change\" [5m]))",
+          "legendFormat": "{{action}} {{outcome}} {{reason}}"
+        }
+      ],
+      "description": "Orchestrator O4.1 (T§7.2, §11.2): client routing policies added and retired by `money-out-middleware policy add|retire`, by outcome. success: changed (or a retire of a retired policy, changed=false); denied: the operator must correct it (invalid_input, reason_required, conflict with a live pin, not_found); failure: pg_error, nothing changed. Who is in each line's actor; why is only in the PolicyChanged journal event. The CLI is a one-off container, so a line may be missing if it exits before Alloy collects it; client_policies and the journal are the durable record."
     }
   ]
 }
