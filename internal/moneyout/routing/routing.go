@@ -141,6 +141,24 @@ type Result struct {
 	RoutedAt      time.Time        `json:"routed_at"`
 	// Pin is the hard pin the decision applied, if any (orchestrator O4.3).
 	Pin *Pin `json:"pin,omitempty"`
+	// Cutoff, only in a decision v2 with no route left, no hard pin and a
+	// deferrable class (orchestrator O5.5, Q7): routes the transfer could
+	// take are closed for now by a rail window or their bank's maintenance.
+	Cutoff *Cutoff `json:"cutoff,omitempty"`
+}
+
+// Cutoff says whether a deferrable class's transfer with no route left
+// waits for a closed route to open (O5.5) instead of failing at once.
+type Cutoff struct {
+	// Wait: a route dropped by rail_window or maintenance_window opens
+	// again (within a week) early enough to finish by the transfer's
+	// deadline, judged by its expected time to final from then (O5.2).
+	Wait bool `json:"wait,omitempty"`
+	// OpensAt is when the earliest such route opens.
+	OpensAt *time.Time `json:"opens_at,omitempty"`
+	// NoTime: a closed route opens again, but too late to finish by the
+	// deadline, and none in time: it fails now.
+	NoTime bool `json:"no_time,omitempty"`
 }
 
 // Pin is a hard pin a decision v2 applied (T§7.1): with no route left, it
@@ -165,10 +183,17 @@ type Pin struct {
 	NoTime bool `json:"no_time,omitempty"`
 }
 
-// Defers says whether a decision with no route left may wait for its hard
-// pin's routes (on_unavailable defer, and one of them may come back).
+// Defers says whether a decision with no route left may wait: for its hard
+// pin's routes (on_unavailable defer, and one of them may come back, O4.3),
+// or, without a hard pin, for a closed route of a deferrable class (O5.5).
 func (r Result) Defers() bool {
-	return len(r.Candidates) == 0 && r.Pin != nil && r.Pin.Wait && r.Pin.OnUnavailable == string(policy.Defer)
+	if len(r.Candidates) > 0 {
+		return false
+	}
+	if r.Pin != nil {
+		return r.Pin.Wait && r.Pin.OnUnavailable == string(policy.Defer)
+	}
+	return r.Cutoff != nil && r.Cutoff.Wait
 }
 
 // transient are the filters whose drop may be undone by time or an
@@ -306,7 +331,46 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 		res.Candidates = []Candidate{}
 	}
 	res.Pin = hardPin(req, res, func(cand Candidate) bool { return fits(c.cfg, c.health, req, cand) })
+	if c.v2 && len(cands) == 0 && res.Pin == nil {
+		if _, sc := c.cfg.ClassOf(req); sc.Deferrable {
+			res.Cutoff = c.cutoff(req, res.Decisions)
+		}
+	}
 	return res
+}
+
+// cutoff is a deferrable class's wait (O5.5, Q7): the routes a rail window
+// or their bank's maintenance dropped (they passed the class, capability
+// and amount filters before them) that open again within a week, early
+// enough to finish by the deadline; nil when none is only closed.
+func (c *Chain) cutoff(req Request, ds []Decision) *Cutoff {
+	var out *Cutoff
+	for _, d := range ds {
+		if d.Kept || (d.Rule != RuleWindow && d.Rule != RuleMaintenance) {
+			continue
+		}
+		cand := Candidate{BankMiddleware: d.BankMiddleware, Rail: d.Rail}
+		at := c.cfg.Reopens(cand, req.Now)
+		if at.IsZero() {
+			continue
+		}
+		if out == nil {
+			out = &Cutoff{}
+		}
+		then := req
+		then.Now = at
+		if !fits(c.cfg, c.health, then, cand) {
+			out.NoTime = true
+			continue
+		}
+		if out.OpensAt == nil || at.Before(*out.OpensAt) {
+			out.Wait, out.OpensAt = true, &at
+		}
+	}
+	if out != nil && out.Wait {
+		out.NoTime = false
+	}
+	return out
 }
 
 type ranked struct {

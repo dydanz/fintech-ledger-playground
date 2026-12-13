@@ -1557,7 +1557,7 @@
     {
       "id": 44,
       "type": "timeseries",
-      "title": "Orchestrator: hard pin deferrals (transfer.defer, policy_unsatisfiable)",
+      "title": "Orchestrator: deferrals (transfer.defer for hard pins and closed windows, policy_unsatisfiable)",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1584,8 +1584,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (outcome, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.defer\" [5m]))",
-          "legendFormat": "defer {{outcome}} {{reason}}"
+          "expr": "sum by (waiting_for, outcome, reason) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.defer\" [5m]))",
+          "legendFormat": "defer {{waiting_for}} {{outcome}} {{reason}}"
         },
         {
           "refId": "B",
@@ -1606,7 +1606,7 @@
           "legendFormat": "failed at routing (policy_unsatisfiable)"
         }
       ],
-      "description": "Orchestrator O4.3 (T§9.4, §11.2): transfers under a client's hard pin with no usable route. defer success pin_unavailable: started waiting in ROUTED (journaled TransferDeferred); route back: a pinned route returned and the transfer was dispatched; defer failure deadline: failed RAIL_UNAVAILABLE (or CUTOFF) at its sla_deadline, the core voids the debit; defer failure unsatisfiable: its pinned routes can no longer take it; policy_unsatisfiable: failed at routing (on_unavailable fail, or no pinned route can ever take it). Alert money-out-pin-unavailable, by client."
+      "description": "Orchestrator O4.3 (T§9.4, §11.2): transfers under a client's hard pin with no usable route. defer success pin_unavailable: started waiting in ROUTED (journaled TransferDeferred); route back: a pinned route returned and the transfer was dispatched; defer failure deadline: failed RAIL_UNAVAILABLE (or CUTOFF) at its sla_deadline, the core voids the debit; defer failure unsatisfiable: its pinned routes can no longer take it; policy_unsatisfiable: failed at routing (on_unavailable fail, or no pinned route can ever take it). Alert money-out-pin-unavailable, by client. Since O5.5 also a deferrable class (routing.yaml deferrable: true) whose routes are all closed by a rail window or maintenance: waiting_for=window, success reason window_closed, waiting until a route opens (deferral_ended) or failing CUTOFF at its sla_deadline; these don't count toward the alert."
     },
     {
       "id": 45,

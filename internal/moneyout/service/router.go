@@ -195,6 +195,9 @@ func (r *Router) route(ctx context.Context, id string) error {
 			"result_reason", string(pinReason(res)), "on_unavailable", res.Pin.OnUnavailable, "no_time", res.Pin.NoTime,
 			"config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
 	case len(res.Candidates) == 0:
+		if res.Cutoff != nil && res.Cutoff.NoTime { // a deferrable class's closed route opens too late (O5.5)
+			attrs = append(attrs, "no_time", true)
+		}
 		log.WarnContext(ctx, "transfer has no route; failed", append(attrs, "outcome", "denied", "reason", "no_candidate",
 			"result_reason", res.NoCandidateReason(), "config_version", res.ConfigVersion, "amount", amount, "currency", curr)...)
 	default:

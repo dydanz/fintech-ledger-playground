@@ -225,6 +225,14 @@ docker compose run --rm money-out-middleware policy retire <policy_id> --by <you
 - **Often, or long**: the bank answers slowly (check `GET /routes/health`, §3e) or the limit is too low for the traffic. Raise `limits.concurrency` or `limits.rate_per_s` only if the bank allows it (a bank's rate limit is usually contractual); the file is reloaded within `MOM_ROUTING_RELOAD`. To move traffic off a slow bank now, drain its routes (§3a).
 - **Calls `timeout` after `limits.timeout`**: they're `UNKNOWN` and inquired, never re-sent. If the bank's normal answers take longer than the limit, raise it (it must stay below `MOM_STALE_DISPATCH`).
 
+## 3h. A transfer waiting for a window
+
+A transfer of a deferrable class (`standard`, `high_value` in the shipped `routing.yaml`) that arrives after its rails' cut-off, or while its banks are in declared maintenance, waits in `ROUTED` instead of failing (orchestrator O5.5). `transfer.defer` `window_closed` says when its first route opens (`opens_at`); panel "deferrals" in `money-out.json` shows them by `waiting_for`. They don't page: `money-out-pin-unavailable` leaves them out.
+
+- **It goes out by itself** when the window opens (`transfer.reroute` `deferral_ended`), or fails `CUTOFF` at its `sla_deadline` (`transfer.defer` `deadline`) and the core voids the debit.
+- **To send it sooner** over another route, there's nothing to force: a route is closed on purpose. If a window in `routing.yaml` is wrong, fix the file (reloaded within `MOM_ROUTING_RELOAD`); the next recheck (`MOM_DEFER_RECHECK`) uses it.
+- **To stop waiting** for a class, set `deferrable: false` for it: new transfers fail at once; transfers already waiting fail at their next recheck.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |

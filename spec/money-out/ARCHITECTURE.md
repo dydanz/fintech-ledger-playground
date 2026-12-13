@@ -82,6 +82,8 @@ The table is `internal/moneyout/transfer`. Any other move is `ErrIllegalTransiti
 
 **`SUCCEEDED` and `FAILED` are terminal.** The transaction that enters one also writes the transfer's **one** result to `money-out.results.v1`, and sets `core_ack = pending` until the core acknowledges it.
 
+**A transfer with no route doesn't always fail at once** (orchestrator O5.5, Q7; `active` mode). An `instant` transfer still fails `CUTOFF` (or `RAIL_UNAVAILABLE`) the moment no route is left. A transfer of a class marked `deferrable` in `routing.yaml` (shipped: `standard`, `high_value`) whose routes are all closed by a rail window or their bank's maintenance waits in `ROUTED` instead, the same way a hard pin's deferral does (O4.3): `transfer.defer` `window_closed`, rechecked every `MOM_DEFER_RECHECK`, dispatched once a route opens (`transfer.reroute` `deferral_ended`), or failed `CUTOFF` at its `sla_deadline`. It waits only if a closed route opens again early enough to finish by that deadline (its expected time to final from the opening, O5.2); otherwise it fails at once, as before. With the shipped deadlines, `high_value` (30 min) after RTGS's 15:00 cut-off still fails at once, and a `standard` transfer waits only for a window that opens within its 8 hours.
+
 **`NEEDS_MANUAL_REVIEW` publishes nothing to the core.** Its `review_reason` says why it was parked:
 - `inquiry_deadline`: still not final after `MOM_INQUIRY_FOR`. A later final answer finishes it (Q4).
 - `late_event`: a bank reported money moving on an attempt MOM had given up on, a possible double payment. It waits for an operator.

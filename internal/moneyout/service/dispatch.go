@@ -65,6 +65,10 @@ func (d *Dispatch) WithMode(m RoutingMode) *Dispatch { d.mode = m; return d }
 // each answer count for it (M4.3).
 func (d *Dispatch) WithBreakers(b *Breakers) *Dispatch { d.brk = b; return d }
 
+// WithClock replaces the dispatcher's clock (time.Now): tests that need a
+// rail window to open move it (O5.5).
+func (d *Dispatch) WithClock(now func() time.Time) *Dispatch { d.now = now; return d }
+
 func NewDispatch(store *repository.Store, routes RouteSource, bank BankClient, cfg DispatchConfig) *Dispatch {
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 16
@@ -232,7 +236,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 			return nil // a pool frees within a call: a later run
 		}
 		if t.CandidateIndex >= len(cands) { // nothing left to try
-			if d.mode == RoutingActive && pinOf(t) != nil { // a hard pin may wait for its routes (O4.3)
+			if d.mode == RoutingActive && waits(t) { // a hard pin (O4.3), or a deferrable class's closed routes (O5.5), may wait
 				ns, err := d.awaitPin(ctx, tx, &t, now, deferred, len(cands), func(c change, err error) error {
 					changes = append(changes, c)
 					return err
