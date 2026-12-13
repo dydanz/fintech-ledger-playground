@@ -296,8 +296,8 @@ func TestBreakerRefusalGivesPlaceBack(t *testing.T) {
 // waiting transfers and nothing else went out until C drained.
 func TestFullPoolDoesNotStarveOtherBanks(t *testing.T) {
 	e := newDispatchEnv(t, dopts{routes: withLimits(hintRoutes, "bmw-c", "{concurrency: 1}"), mode: service.RoutingActive,
-		health: &liveHealth{}, runWait: 100 * time.Millisecond, batch: 2})
-	e.banks["bmw-c"].delay = 3 * time.Second
+		health: &liveHealth{}, runWait: 100 * time.Millisecond, batch: 2, inquiryFor: time.Minute})
+	e.banks["bmw-c"].delay = 1500 * time.Millisecond
 	var slow []string
 	for range 4 {
 		slow = append(slow, e.receiveHint("bmw-c", "750965.00"))
@@ -307,6 +307,26 @@ func TestFullPoolDoesNotStarveOtherBanks(t *testing.T) {
 	}
 	if err := e.dispatch.RunDispatch(e.ctx); err != nil { // C's one place taken, one waits
 		t.Fatal(err)
+	}
+	// The transfer that found the pool full is pushed back a little
+	// (poolRecheck), so the next runs don't spin on it; the batch (2) left
+	// the other two untouched.
+	waiting := 0
+	for _, id := range slow {
+		tr, _, err := e.store.GetTransfer(e.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(e.attempts(id)) > 0 || tr.NextDispatchAt == nil {
+			continue
+		}
+		waiting++
+		if !tr.NextDispatchAt.After(time.Now()) {
+			t.Fatalf("transfer %s waiting for C's pool has next_dispatch_at %v, want later than now", id, tr.NextDispatchAt)
+		}
+	}
+	if waiting != 1 {
+		t.Fatalf("%d transfers to C pushed back after the first run, want 1 (batch 2, pool 1)", waiting)
 	}
 	var fast []string
 	for range 2 {
@@ -377,5 +397,41 @@ func TestFullPoolWaitBoundedByTarget(t *testing.T) {
 	}
 	if as := e.attempts(waits); len(as) != 1 || as[0].BankMiddleware != "bmw-c" {
 		t.Fatalf("waiting transfer: %+v, want one attempt through bmw-c", as)
+	}
+}
+
+// O6.2: a full pool is waited for only within MOM_POOL_PATIENCE of the
+// transfer being received. C's pool is held; of two transfers hinted to C
+// with their target and deadline far off, the one received 3 s ago
+// (patience 2 s) takes bank A at once, the one just received waits for C.
+func TestFullPoolSpillsAfterPatience(t *testing.T) {
+	e := newDispatchEnv(t, dopts{routes: withLimits(hintRoutes, "bmw-c", "{concurrency: 1}"), mode: service.RoutingActive,
+		health: &liveHealth{}, runWait: 100 * time.Millisecond, poolPatience: 2 * time.Second})
+	e.banks["bmw-c"].delay = 1500 * time.Millisecond
+	hung := e.receiveHint("bmw-c", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh, old := e.receiveHint("bmw-c", "750965.00"), e.receiveHint("bmw-c", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.DB().Exec(e.ctx, `UPDATE transfers SET created_at = now() - interval '3 s' WHERE transfer_id = $1`, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if as := e.attempts(old); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
+		t.Fatalf("transfer past its patience: %+v, want one attempt through bmw-a at once", as)
+	}
+	if as := e.attempts(fresh); len(as) != 0 {
+		t.Fatalf("transfer within its patience: %+v, want it waiting for C's pool", as)
+	}
+	for _, id := range []string{hung, old, fresh} {
+		e.drive(id, transfer.Succeeded)
 	}
 }
