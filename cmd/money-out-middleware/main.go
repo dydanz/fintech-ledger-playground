@@ -173,7 +173,7 @@ func run(cfg config.MoneyOutConfig, log *slog.Logger) error {
 		bmwInquirer = client
 		dispatch = service.NewDispatch(store, routes, client, service.DispatchConfig{InquiryInterval: cfg.InquiryInterval,
 			InquiryFor: cfg.InquiryFor, StaleDispatch: cfg.StaleDispatch, RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, DeferRecheck: cfg.DeferRecheck,
-			RunWait: cfg.DispatchWait}).
+			RunWait: cfg.DispatchWait, PoolPatience: cfg.PoolPatience}).
 			WithBreakers(breakers).WithMode(service.RoutingMode(cfg.RoutingMode))
 		jobs = append(jobs,
 			worker.Job{Name: "dispatcher", Interval: 200 * time.Millisecond, Run: dispatch.RunDispatch},

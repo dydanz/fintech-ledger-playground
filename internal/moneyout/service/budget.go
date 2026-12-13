@@ -37,17 +37,24 @@ func (d *Dispatch) fits(t repository.Transfer, route routing.Candidate, at time.
 		BankCode: t.BankCode, Now: at, ServiceClass: t.ServiceClass, Deadline: *t.SLADeadline}, route)
 }
 
-// waitFits says whether waiting until at for route's full pool still lets
-// the transfer be final within its class's target (SLI-2, sla_target_ms
-// from when it was received), or by its deadline when that comes first. A
-// full pool is waited for only while it does; after that the transfer takes
-// the next route with room (T§9.5). The deadline alone would let an
-// instant transfer wait 15 min behind a slow bank, missing a 60 s target
-// for every transfer it holds (O6.2's delay-c run). Outside active mode it
-// waits, as before.
-func (d *Dispatch) waitFits(t repository.Transfer, route routing.Candidate, at time.Time) bool {
+// waitFits says whether the transfer should wait (a pool frees within a
+// call, poolRetry) for route's full pool rather than take its next route
+// with room. In active mode it waits only while both hold (O6.2):
+//   - it was received less than PoolPatience ago: a pool that stays full is
+//     a bank answering slowly, and its queue only grows (the O6.2 run with
+//     bank C slow: transfers queued for C for up to a minute);
+//   - after the wait it can still be final within its class's target
+//     (SLI-2, sla_target_ms from when it was received), or by its deadline
+//     if that comes first; the deadline alone let an instant transfer wait
+//     15 min behind a slow bank.
+//
+// Outside active mode it waits, as before.
+func (d *Dispatch) waitFits(t repository.Transfer, route routing.Candidate, now time.Time) bool {
 	if d.mode != RoutingActive {
 		return true
+	}
+	if d.cfg.PoolPatience > 0 && now.Sub(t.CreatedAt) >= d.cfg.PoolPatience {
+		return false
 	}
 	if t.SLATargetMs != nil {
 		target := t.CreatedAt.Add(time.Duration(*t.SLATargetMs) * time.Millisecond)
@@ -55,7 +62,7 @@ func (d *Dispatch) waitFits(t repository.Transfer, route routing.Candidate, at t
 			t.SLADeadline = &target
 		}
 	}
-	return d.fits(t, route, at)
+	return d.fits(t, route, now.Add(poolRetry))
 }
 
 // noTime is transfer.sla no_time: the budget stopped step (same_node_retry,
