@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fintech-ledger-playground/internal/moneyout/breaker"
 	"fintech-ledger-playground/internal/moneyout/contract"
 	"fintech-ledger-playground/internal/moneyout/repository"
 	"fintech-ledger-playground/internal/moneyout/routing"
@@ -237,4 +238,140 @@ func TestRerouteEmptyFails(t *testing.T) {
 	}
 	e.wantEvent("transfer.reroute", map[string]any{"transfer_id": id, "outcome": "denied", "reason": "no_candidate",
 		"result_reason": "RAIL_UNAVAILABLE", "from_bank_middleware": "bmw-a"})
+}
+
+// O6.2: routing kept only the routes in the best health state: bank A's,
+// healthy, with C and D degraded. A's breaker then opens before the
+// dispatch, so every stored route is skipped. In active mode the dispatcher
+// runs the engine v2 again over the routes the transfer hasn't tried
+// (transfer.reroute no_route_left) and pays it through a degraded bank,
+// rather than failing it RAIL_UNAVAILABLE (O6.2's down-a run: 14 failed so).
+func TestRoutesRunOutReroutes(t *testing.T) {
+	routes := strings.Replace(rerouteRoutes, "filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained]",
+		"filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained, breaker_open, health_gate]", 1)
+	health := &liveHealth{}
+	health.set("bmw-c/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
+	health.set("bmw-d/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, breaker: breakerCfg()})
+	id := e.receiveAt("022", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.candidatesOf(id); len(got) != 1 || got[0] != "bmw-a" {
+		t.Fatalf("routes %v, want only bmw-a (the one healthy route)", got)
+	}
+	e.openA()
+	e.drive(id, transfer.Succeeded)
+	as := e.attempts(id)
+	if len(as) != 1 || (as[0].BankMiddleware != "bmw-c" && as[0].BankMiddleware != "bmw-d") {
+		t.Fatalf("attempts %+v, want one through a degraded bank (C or D)", as)
+	}
+	var causes []string
+	for _, l := range e.events("transfer.reroute") {
+		if l["transfer_id"] == id {
+			causes = append(causes, l["outcome"].(string)+"/"+l["cause"].(string))
+		}
+	}
+	if strings.Join(causes, " ") != "success/no_route_left" {
+		t.Fatalf("transfer.reroute %v, want one success/no_route_left", causes)
+	}
+}
+
+// O6.2: the same, but no route is left that isn't down: the transfer
+// fails RAIL_UNAVAILABLE as before, with no reroute.
+func TestRoutesRunOutNoneLeftFails(t *testing.T) {
+	routes := strings.Replace(withoutD(rerouteRoutes), "filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained]",
+		"filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained, breaker_open, health_gate]", 1)
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: &liveHealth{}, breaker: breakerCfg()})
+	id := e.receiveAt("022", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.openA()
+	if _, err := e.breakers.Force(e.ctx, "bmw-c", "BIFAST", breaker.Open, "test-ops"); err != nil {
+		t.Fatal(err)
+	}
+	tr := e.drive(id, transfer.Failed)
+	if as := e.attempts(id); len(as) != 0 || tr.State != transfer.Failed {
+		t.Fatalf("%s with %+v, want FAILED with no attempt", tr.State, as)
+	}
+	for _, l := range e.events("transfer.reroute") {
+		if l["transfer_id"] == id {
+			t.Fatalf("transfer.reroute %v, want none", l)
+		}
+	}
+}
+
+func withoutD(routes string) string {
+	return strings.Replace(routes, "  - {name: bmw-d, rails: [BIFAST], declared_sla: {availability: 99.0, p95_final: 10s}}\n", "", 1)
+}
+
+// O6.2: the instance's snapshot doesn't see yet that bank A's daily quota
+// is used up (another transfer just took the last of it), so routing keeps
+// A alone (C and D degraded), and the dispatcher's claim then skips it. The
+// rerouting leaves out the skipped route too and pays it through C or D,
+// rather than appending A again or failing.
+func TestRoutesRunOutSkippedRouteLeftOut(t *testing.T) {
+	routes := strings.Replace(quotaRoutes("{daily_count: 1}"), "filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained]",
+		"filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained, route_quota, health_gate]", 1)
+	health := &liveHealth{}
+	health.set("bmw-c/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
+	health.set("bmw-d/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, usage: fixedUsage{}})
+	first := e.receiveAt("022", "750965.00")
+	e.drive(first, transfer.Succeeded)
+	if as := e.attempts(first); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
+		t.Fatalf("first transfer: %+v, want bmw-a (its quota's one transfer)", as)
+	}
+	id := e.receiveAt("022", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.candidatesOf(id); len(got) != 1 || got[0] != "bmw-a" {
+		t.Fatalf("routes %v, want only bmw-a (the snapshot sees its quota free)", got)
+	}
+	e.drive(id, transfer.Succeeded)
+	if as := e.attempts(id); len(as) != 1 || as[0].BankMiddleware == "bmw-a" {
+		t.Fatalf("attempts %+v, want one through C or D", as)
+	}
+	n := 0
+	for _, l := range e.events("transfer.reroute") {
+		if l["transfer_id"] == id {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d transfer.reroute lines, want 1", n)
+	}
+}
+
+// O6.2: a route the transfer already tried isn't tried again when its
+// routes run out. Bank C fails it (definite, retry elsewhere); the
+// failover's ranking keeps A alone (D degraded); A's breaker then opens.
+// The rerouting leaves C out and pays it through D.
+func TestRoutesRunOutNeverRetriesTriedRoute(t *testing.T) {
+	routes := strings.Replace(rerouteRoutes, "filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained]",
+		"filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained, breaker_open, health_gate]", 1)
+	health := &liveHealth{}
+	health.set("bmw-a/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
+	health.set("bmw-d/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, breaker: breakerCfg()})
+	e.banks["bmw-c"].answers = []contract.BankResult{railDown}
+	id := e.receiveAt("022", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.candidatesOf(id); len(got) != 1 || got[0] != "bmw-c" {
+		t.Fatalf("routes %v, want only bmw-c", got)
+	}
+	health.set("bmw-a/BIFAST", routing.RouteHealth{State: "healthy", Calls: 50})
+	if err := e.dispatch.RunDispatch(e.ctx); err != nil { // C fails it; the failover ranks A alone
+		t.Fatal(err)
+	}
+	e.openA()
+	e.drive(id, transfer.Succeeded)
+	as := e.attempts(id)
+	if len(as) != 2 || as[0].BankMiddleware != "bmw-c" || as[1].BankMiddleware != "bmw-d" {
+		t.Fatalf("attempts %+v, want bmw-c then bmw-d", as)
+	}
 }
