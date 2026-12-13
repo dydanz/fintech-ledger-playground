@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"fintech-ledger-playground/internal/logger"
@@ -201,6 +202,46 @@ func (d *Dispatch) awaitPin(ctx context.Context, tx *repository.Tx, t *repositor
 // appendRoutes appends a new route list found for a transfer with none left
 // (O4.3) as a reroute from index from, journaled as TransferRerouted and
 // logged as transfer.reroute with its cause; the dispatcher's next run
+// routesLeft runs the engine v2 again for a transfer whose stored routes
+// all were skipped at dispatch (breakers opened, quotas used up, since it
+// was routed), over the routes it hasn't tried, with the health snapshot of
+// now (orchestrator O6.2). Routing kept only the routes in the best health
+// state then; when those went down together (one bank's two rails), the
+// degraded routes it dropped may still pay. ok is true when it found a
+// route, neither tried nor just skipped, that can finish by the deadline:
+// appended (transfer.reroute no_route_left), dispatched at the next run.
+// Else the caller fails it, as before.
+func (d *Dispatch) routesLeft(ctx context.Context, tx *repository.Tx, t *repository.Transfer, now time.Time, from int,
+	skipped []string) ([]note, bool, error) {
+	tried, err := tx.Attempts(ctx, t.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	// The skipped routes are left out too: the instance's snapshot may not
+	// see yet what the dispatch just found (a quota used up in
+	// route_usage_daily, a breaker opened by another instance).
+	exclude := make([]routing.Candidate, 0, len(tried)+len(skipped))
+	for _, x := range tried {
+		if c := (routing.Candidate{BankMiddleware: x.BankMiddleware, Rail: x.Rail}); !slices.Contains(exclude, c) {
+			exclude = append(exclude, c)
+		}
+	}
+	for _, x := range skipped {
+		b, r, _ := strings.Cut(x, "/")
+		if c := (routing.Candidate{BankMiddleware: b, Rail: r}); !slices.Contains(exclude, c) {
+			exclude = append(exclude, c)
+		}
+	}
+	res := d.routes.ChainFor(routing.ModeV2).Route(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency,
+		BankCode: t.BankCode, Now: now, ServiceClass: t.ServiceClass, Exclude: exclude, ClientID: t.ClientID, Hint: t.RoutingHint,
+		Deadline: deadlineOf(*t)})
+	if len(res.Candidates) == 0 || !d.fits(*t, res.Candidates[0], now) {
+		return nil, false, nil
+	}
+	ns, err := d.appendRoutes(ctx, tx, t, now, from, res, "no_route_left")
+	return ns, err == nil, err
+}
+
 // takes its first route.
 func (d *Dispatch) appendRoutes(ctx context.Context, tx *repository.Tx, t *repository.Transfer, now time.Time, from int,
 	res routing.Result, cause string) ([]note, error) {
