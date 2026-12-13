@@ -3,7 +3,7 @@
 
 Reads only what money-out-baseline.sh saved per scenario (window.json,
 sla.json, routes-health.json, k6.txt) and prints Markdown: per scenario and
-class, SLI-1 to SLI-4 as GET /sla computed them, the routes each class used,
+class, SLI-1 to SLI-5 as GET /sla computed them, the routes each class used,
 and the routes' health at the end of the scenario. No number is made up: a
 value MOM didn't give is shown as "–".
 """
@@ -31,6 +31,11 @@ def pct(v):
     return "–" if v is None else f"{v * 100:.1f} %"
 
 
+def money(v):
+    """An amount in IDR minor units (exponent 0: rupiah)."""
+    return "–" if v is None else f"{v:,.0f} IDR"
+
+
 def k6_line(path):
     """The payouts k6 sent and how many were accepted, from its summary's check line."""
     try:
@@ -48,8 +53,8 @@ def main(out):
     scenarios = sorted((d for d in os.listdir(out) if os.path.exists(os.path.join(out, d, "window.json"))),
                        key=lambda d: load(os.path.join(out, d, "window.json"))["from"])
     print("## SLIs per scenario and class (GET /sla)\n")
-    print("| Scenario | Class | Transfers | Terminal | Decision p50 / p99 | Final p50 / p95 / p99 | SLI-2 met | SLI-3 success | SLI-4 ambiguity | Single bank |")
-    print("| :--- | :--- | ---: | ---: | :--- | :--- | ---: | ---: | ---: | :--- |")
+    print("| Scenario | Class | Transfers | Terminal | Decision p50 / p99 | Final p50 / p95 / p99 | SLI-2 met | SLI-3 success | SLI-4 ambiguity | SLI-5 cost efficiency | Avg cost | Single bank |")
+    print("| :--- | :--- | ---: | ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |")
     for s in scenarios:
         sla = load(os.path.join(out, s, "sla.json"), {"classes": []})
         for c in sla.get("classes", []):
@@ -57,7 +62,8 @@ def main(out):
                   f"{ms(c.get('decision_p50_ms'))} / {ms(c.get('decision_p99_ms'))} | "
                   f"{ms(c.get('final_p50_ms'))} / {ms(c.get('final_p95_ms'))} / {ms(c.get('final_p99_ms'))} | "
                   f"{pct(c.get('attainment'))} ({c.get('met', 0)}/{c.get('with_target', 0)}) | {pct(c.get('success_ratio'))} | "
-                  f"{pct(c.get('ambiguity_ratio'))} ({c.get('reviewed', 0)}) | {c.get('single_bank_middleware') or '–'} |")
+                  f"{pct(c.get('ambiguity_ratio'))} ({c.get('reviewed', 0)}) | {pct(c.get('cost_efficiency'))} ({c.get('costed', 0)}) | "
+                  f"{money(c.get('avg_cost'))} | {c.get('single_bank_middleware') or '–'} |")
     print("\n## Routes used per scenario and class (attempts, succeeded)\n")
     print("| Scenario | Class | Route | Attempts | Succeeded | Share of the class's attempts |")
     print("| :--- | :--- | :--- | ---: | ---: | ---: |")

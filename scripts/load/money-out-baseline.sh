@@ -16,6 +16,11 @@
 #   delay-a   bank A (BIFAST's first choice) answers transfers after 15 s
 #   delay-c   bank C answers after 15 s (it gets BIFAST traffic only on failover)
 #   5xx-a     bank A answers transfers 503
+# and, for the O6.2 SLA report (each bank in turn slow and down):
+#   delay-d   bank D answers after 15 s
+#   down-a    bank A's simulator is stopped for the run (its bank middleware
+#   down-c    can't reach the bank), then started again; likewise C and D
+#   down-d
 # Results: load-results/money-out-<RUN>/{env.txt,progress.txt,report.md,<scenario>/}.
 # report.md is built from the saved JSON only (money-out-baseline-report.py).
 #
@@ -63,7 +68,7 @@ curl -fsS -o /dev/null -H "Authorization: Bearer $OPS_TOKEN" "$MOM_URL/sla" ||
 } > "$OUT/env.txt"
 cat "$OUT/env.txt"
 
-trap '$FAULTS clear >/dev/null 2>&1' EXIT
+trap 'docker compose start bank-sim-a bank-sim-c bank-sim-d >/dev/null 2>&1; $FAULTS clear >/dev/null 2>&1' EXIT
 
 for s in $SCENARIOS; do
   dir="$OUT/$s"
@@ -74,6 +79,10 @@ for s in $SCENARIOS; do
     delay-a) $FAULTS apply a delay 15000 >> "$dir/faults.txt" || die "$s: fault" ;;
     delay-c) $FAULTS apply c delay 15000 >> "$dir/faults.txt" || die "$s: fault" ;;
     5xx-a) $FAULTS apply a 5xx >> "$dir/faults.txt" || die "$s: fault" ;;
+    delay-d) $FAULTS apply d delay 15000 >> "$dir/faults.txt" || die "$s: fault" ;;
+    down-a | down-c | down-d)
+      docker compose stop "bank-sim-${s#down-}" >> "$dir/faults.txt" 2>&1 || die "$s: stopping bank-sim-${s#down-}"
+      echo "$(date -u +%H:%M:%SZ) bank ${s#down-}: simulator stopped" >> "$dir/faults.txt" ;;
     *) die "unknown scenario $s" ;;
   esac
   from=$(date -u +%FT%TZ)
@@ -82,6 +91,11 @@ for s in $SCENARIOS; do
     k6 run --quiet /scripts/money-out.js > "$dir/k6.txt" 2>&1
   k6status=$?
   echo "$k6status" > "$dir/k6-exit.txt"
+  if [[ "$s" == down-* ]]; then
+    docker compose start "bank-sim-${s#down-}" >> "$dir/faults.txt" 2>&1 &&
+      docker compose up -d --no-build --wait "bank-sim-${s#down-}" >> "$dir/faults.txt" 2>&1 || die "$s: starting bank-sim-${s#down-}"
+    echo "$(date -u +%H:%M:%SZ) bank ${s#down-}: simulator started" >> "$dir/faults.txt"
+  fi
   $FAULTS clear >> "$dir/faults.txt"
   log "$s: k6 exit $k6status; draining ${DRAIN}s"
   sleep "$DRAIN"
