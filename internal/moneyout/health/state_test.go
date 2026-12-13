@@ -191,3 +191,39 @@ func TestQuarantineState(t *testing.T) {
 		}
 	}
 }
+
+// O6.2: a route degraded by its numbers gets no traffic while a healthy
+// route remains (health_gate), so its window empties. With too few calls to
+// judge it stays degraded until it has been so for a full window, then
+// goes back to healthy (no_recent_calls), where the recovery ramp gives it
+// a small share and its new numbers decide. Before, it stayed degraded for
+// good (bank C, for the rest of the O6.2 run after its 10 min slow).
+func TestDegradedWithoutCallsRecovers(t *testing.T) {
+	th := health.DefaultThresholds
+	now := time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)
+	none := health.Stats{}
+	none.Derive()
+	if s, why := health.Next(health.Degraded, "high_latency", now.Add(-time.Minute), health.Inputs{Stats: none}, th, now); s != health.Degraded || why != "" {
+		t.Errorf("degraded a minute, no calls: %s %q, want degraded", s, why)
+	}
+	if s, why := health.Next(health.Degraded, "high_latency", now.Add(-th.Window), health.Inputs{Stats: none}, th, now); s != health.Healthy || why != health.ReasonNoRecentCalls {
+		t.Errorf("degraded a window, no calls: %s %q, want healthy no_recent_calls", s, why)
+	}
+	few := health.Stats{Calls: th.MinCalls - 1, FailedCounted: th.MinCalls - 1}
+	few.Derive()
+	if s, _ := health.Next(health.Degraded, "low_success", now.Add(-th.Window), health.Inputs{Stats: few}, th, now); s != health.Healthy {
+		t.Errorf("degraded a window, %d calls: %s, want healthy", few.Calls, s)
+	}
+	// Enough calls: the numbers decide, as before (still failing: degraded).
+	if s, _ := health.Next(health.Degraded, "low_success", now.Add(-time.Hour), health.Inputs{Stats: stats(0.5)}, th, now); s != health.Degraded {
+		t.Errorf("degraded, 50 %% success on 1000 calls: %s", s)
+	}
+	// Its bank's other routes still degraded: the bank signal holds it.
+	if s, _ := health.Next(health.Degraded, health.ReasonBankDegraded, now.Add(-time.Hour), health.Inputs{Stats: none, Bank: health.Degraded}, th, now); s != health.Degraded {
+		t.Errorf("bank degraded: %s", s)
+	}
+	// A healthy route with no calls stays healthy, with no change logged.
+	if s, why := health.Next(health.Healthy, "", now.Add(-time.Hour), health.Inputs{Stats: none}, th, now); s != health.Healthy || why != "" {
+		t.Errorf("healthy, no calls: %s %q", s, why)
+	}
+}

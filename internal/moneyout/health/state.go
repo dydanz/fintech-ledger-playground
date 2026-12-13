@@ -61,6 +61,13 @@ const (
 	ReasonLateEvent    = "late_event"
 	ReasonBankDegraded = "bank_degraded"
 	ReasonBankDown     = "bank_down"
+	// ReasonNoRecentCalls: a route degraded by its numbers that then had too
+	// few calls in a full window to judge goes back to healthy (O6.2). The
+	// health gate keeps traffic off a degraded route while a healthy one
+	// remains, and exploration only picks healthy ones, so without this it
+	// stayed degraded for good. Back to healthy, it is on the recovery ramp
+	// (a small share first), so its new numbers decide again.
+	ReasonNoRecentCalls = "no_recent_calls"
 )
 
 func bankReason(r string) bool { return r == ReasonBankDegraded || r == ReasonBankDown }
@@ -132,6 +139,9 @@ func Next(prev State, prevReason string, since time.Time, in Inputs, th Threshol
 		}
 		if wasDown {
 			return Healthy, up
+		}
+		if prev == Degraded && now.Sub(since) >= th.Window {
+			return Healthy, ReasonNoRecentCalls
 		}
 		return prev, ""
 	}
