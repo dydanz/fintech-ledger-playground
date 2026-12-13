@@ -443,7 +443,7 @@ func TestLoadMoneyOutPolicies(t *testing.T) {
 	t.Setenv("MOM_CLIENTS", "ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21")
 	cfg, err := config.LoadMoneyOut()
 	if err != nil || cfg.PolicyReload != 5*time.Second || cfg.PolicyMaxDays != 90 || cfg.DeferRecheck != 30*time.Second || cfg.DispatchWait != time.Second ||
-		cfg.PoolPatience != 2*time.Second {
+		cfg.PoolPatience != 500*time.Millisecond {
 		t.Fatalf("defaults = %s %d %s %s %s, %v", cfg.PolicyReload, cfg.PolicyMaxDays, cfg.DeferRecheck, cfg.DispatchWait, cfg.PoolPatience, err)
 	}
 	t.Setenv("MOM_POLICY_RELOAD", "1s")
