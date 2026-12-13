@@ -99,6 +99,38 @@ func TestRoutesHealthShowsDrain(t *testing.T) {
 	}
 }
 
+type fakeCoverage struct {
+	fakeHealth
+	classes []health.ClassCoverage
+}
+
+func (f fakeCoverage) Classes() []health.ClassCoverage { return f.classes }
+
+// O6.1: each class's open and up routes, with its status: ok, or
+// single_route / no_route as money-out-single-route alerts on.
+func TestRoutesHealthShowsClassCoverage(t *testing.T) {
+	d := health.Route{BankMiddleware: "bank-middleware-d", Rail: "BIFAST"}
+	a := health.Route{BankMiddleware: "bank-middleware-a", Rail: "BIFAST"}
+	f := fakeCoverage{classes: []health.ClassCoverage{
+		{Class: "instant", Open: []health.Route{a, d}, Up: []health.Route{d}},
+		{Class: "high_value", Open: []health.Route{}, Up: []health.Route{}},
+	}}
+	code, m := get(t, orchRouter(t, f, nil), "/routes/health")
+	cs, _ := m["classes"].([]any)
+	if code != 200 || len(cs) != 2 {
+		t.Fatalf("status %d: %v", code, m)
+	}
+	i, h := cs[0].(map[string]any), cs[1].(map[string]any)
+	up := i["up"].([]any)
+	if i["service_class"] != "instant" || i["status"] != "single_route" || len(i["open"].([]any)) != 2 || len(up) != 1 ||
+		up[0].(map[string]any)["bank_middleware"] != "bank-middleware-d" || h["status"] != "ok" || len(h["open"].([]any)) != 0 {
+		t.Fatalf("classes = %v", cs)
+	}
+	if _, m := get(t, orchRouter(t, fakeHealth{}, nil), "/routes/health"); m["classes"] != nil {
+		t.Fatalf("a reader without coverage shows classes: %v", m["classes"])
+	}
+}
+
 // O1.4: GET /sla's parameters: the class, from and to (RFC 3339 or a date);
 // by default the last 24 hours, every class.
 func TestSLAParameters(t *testing.T) {

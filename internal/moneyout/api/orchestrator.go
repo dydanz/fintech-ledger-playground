@@ -108,7 +108,29 @@ func (h *handlers) routesHealth(c *gin.Context) {
 	if t := h.routeHealth.LoadedAt(); !t.IsZero() {
 		refreshed = &t
 	}
-	c.JSON(http.StatusOK, gin.H{"routes": out, "window": h.routeHealth.Thresholds().Window.String(), "refreshed_at": refreshed})
+	body := gin.H{"routes": out, "window": h.routeHealth.Thresholds().Window.String(), "refreshed_at": refreshed}
+	// Orchestrator O6.1: each class's routes in its hours and those not down,
+	// what money-out-single-route alerts on.
+	if cr, ok := h.routeHealth.(interface{ Classes() []health.ClassCoverage }); ok {
+		classes := []classCoverageView{}
+		for _, cc := range cr.Classes() {
+			status := cc.Status()
+			if status == "" {
+				status = "ok"
+			}
+			classes = append(classes, classCoverageView{ClassCoverage: cc, Status: status})
+		}
+		body["classes"] = classes
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+// classCoverageView is one class on GET /routes/health (O6.1): status ok
+// while it has two routes up or none open (outside its hours), else
+// single_route or no_route.
+type classCoverageView struct {
+	health.ClassCoverage
+	Status string `json:"status"`
 }
 
 // maxSLASpan bounds GET /sla's period: it scans the transfers received in it.

@@ -406,6 +406,152 @@ groups:
             can never take the transfer: transfer.route policy_unsatisfiable). Check the pinned bank (GET /routes/health),
             and with the client either wait, or retire the pin (RUNBOOK §3d). The alert clears 15 min after the last one.
 
+      - uid: money-out-sla-burn
+        title: Money-out SLA error budget burning fast
+        condition: E
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # Orchestrator O6.1 (T§11.3): SLI-2 per class, from the terminal transfer.state_change lines (O1.4):
+              # the share of transfers final later than the class's target_p95 (sla_met false), over 1 h.
+              expr: >-
+                sum by (service_class) (count_over_time({service="money-out-middleware"} | json
+                | event="transfer.state_change" | to_state=~"SUCCEEDED|FAILED" | sla_met="false" [1h]))
+                / sum by (service_class) (count_over_time({service="money-out-middleware"} | json
+                | event="transfer.state_change" | to_state=~"SUCCEEDED|FAILED" | sla_met=~"true|false" [1h]))
+          - refId: B
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: loki
+            model:
+              refId: B
+              queryType: instant
+              # The same over 5 min: the short window, so the page stops soon after the burn does.
+              expr: >-
+                sum by (service_class) (count_over_time({service="money-out-middleware"} | json
+                | event="transfer.state_change" | to_state=~"SUCCEEDED|FAILED" | sla_met="false" [5m]))
+                / sum by (service_class) (count_over_time({service="money-out-middleware"} | json
+                | event="transfer.state_change" | to_state=~"SUCCEEDED|FAILED" | sla_met=~"true|false" [5m]))
+          - refId: C
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: loki
+            model:
+              refId: C
+              queryType: instant
+              # Transfers judged in the hour: a handful of late ones at night isn't a burn worth a page.
+              expr: >-
+                sum by (service_class) (count_over_time({service="money-out-middleware"} | json
+                | event="transfer.state_change" | to_state=~"SUCCEEDED|FAILED" | sla_met=~"true|false" [1h]))
+          - refId: D
+            datasourceUid: __expr__
+            model:
+              refId: D
+              type: math
+              # Multi-window burn rate: 14× the error budget over both 1 h and 5 min. sla_met is "final within the
+              # class's target_p95", a 95 % objective, so the budget is 5 % and 14× of it is 70 % late. At least 10
+              # judged transfers in the hour. One alert instance per class.
+              expression: $A > 0.7 && $B > 0.7 && $C >= 10
+          - refId: E
+            datasourceUid: __expr__
+            model:
+              refId: E
+              type: threshold
+              expression: D
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK # no traffic is not a breach
+        execErrState: Error
+        for: 0s
+        labels: {severity: page, service: money-out-middleware}
+        annotations:
+          summary: 'Class {{ $labels.service_class }}: {{ if and $values.A $values.A.Value }}{{ humanizePercentage $values.A.Value }}{{ else }}most{{ end }} of transfers missed the class SLA target in the last hour, and still do (14× the error budget).'
+          description: >-
+            Transfers of this service class are reaching SUCCEEDED or FAILED later than its target_p95 in routing.yaml
+            (SLI-2, T§3.1) fast enough to spend a 28-day error budget in two days. Find the class's routes and their
+            state on GET /routes/health (classes, routes), the SLIs on GET /sla?class=, and the "Orchestrator" row of
+            the money-out dashboard. A degraded or down bank, a full bulkhead or a closed window is the usual cause:
+            RUNBOOK §3k says what to do.
+
+      - uid: money-out-route-degraded
+        title: Money-out route degraded for over 15 minutes
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 86400, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # Orchestrator O6.1 (T§11.3): transfer.route_health is logged once per change of a route's state (O2.2,
+              # O5.1). 1 when the route's last change in 24 h was to degraded (its numbers, its bank's signal, or a
+              # late event's quarantine), else 0; "for" keeps it 15 min. One alert instance per route.
+              expr: >-
+                last_over_time({service="money-out-middleware"} | json | event="transfer.route_health" | to_state!=""
+                | label_format degraded=`{{ if eq .to_state "degraded" }}1{{ else }}0{{ end }}`
+                | unwrap degraded | __error__="" [24h]) by (bank_middleware, rail)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        # Ticket: routing already sends the route's traffic elsewhere (health_gate) while another route remains.
+        labels: {severity: ticket, service: money-out-middleware}
+        annotations:
+          summary: 'Route {{ $labels.bank_middleware }}/{{ $labels.rail }} has been degraded for over 15 minutes.'
+          description: >-
+            The route's success rate, UNKNOWN rate or latency crossed routing.yaml's health thresholds, its bank's other
+            routes are degraded, or a late bank event quarantined it (state_reason on GET /routes/health). Routing
+            avoids it while another route remains, so its class depends on fewer banks. Check the bank (its panels on
+            the money-out dashboard; RUNBOOK §3e), and drain it if the bank confirms a problem (§3a). It clears when the
+            route is healthy or down again.
+
+      - uid: money-out-single-route
+        title: Money-out service class down to one route
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: {from: 86400, to: 0}
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # Orchestrator O6.1 (T§11.3): transfer.class_routes is logged by each instance when a class in its hours
+              # comes down to one route not down (single_route) or none (no_route), and when it has two again. 1 while
+              # the class's last line in 24 h is a failure. One alert instance per class.
+              expr: >-
+                last_over_time({service="money-out-middleware"} | json | event="transfer.class_routes"
+                | label_format single=`{{ if eq .outcome "failure" }}1{{ else }}0{{ end }}`
+                | unwrap single | __error__="" [24h]) by (service_class)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m # a breaker that opens and half-opens again within minutes isn't worth a ticket
+        # Ticket: transfers still flow on the route that's left; the class's SLA now rests on that one bank (T§3.3).
+        labels: {severity: ticket, service: money-out-middleware}
+        annotations:
+          summary: 'Class {{ $labels.service_class }} has one route or none up in its hours.'
+          description: >-
+            Every other route that can carry this class (its rails in routing.yaml, inside their windows) is down: a
+            breaker open, drained or in maintenance. Its transfers depend on one bank, or wait or fail. GET /routes/health
+            lists the class's open and up routes (classes). Bring a route back or expect the class's SLA to follow the
+            last bank's (RUNBOOK §3k). It clears when two routes are up again or the class's hours end.
+
       - uid: app-panic
         title: Recovered panic (app.panic)
         condition: B

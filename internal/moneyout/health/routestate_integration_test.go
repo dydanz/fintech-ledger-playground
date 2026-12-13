@@ -213,3 +213,65 @@ func TestStateChangeWrittenOnce(t *testing.T) {
 type openBreaker struct{ route string }
 
 func (o openBreaker) Open(b, r string) bool { return b+"/"+r == o.route }
+
+// O6.1 (T§11.3): Refresh notes each class's coverage. With bmw-a/BIFAST
+// drained, a class carried on BI-FAST has one route up (bmw-c): one
+// transfer.class_routes single_route line per such class, none on the
+// next refresh, and a success line once bmw-a is back. GET /routes/health
+// shows the same on Classes.
+func TestClassRoutesNotedOnRefresh(t *testing.T) {
+	e := newJobEnv(t)
+	now := time.Now()
+	snap := health.NewSnapshot(e.store, configOf(t, twoRoutes), noBreakers{}, health.DefaultThresholds)
+	if err := snap.Refresh(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.events("transfer.class_routes"); len(got) != 0 {
+		t.Fatalf("both routes up: want no line, got %+v", got)
+	}
+	req := health.DrainRequest{BankMiddleware: "bmw-a", Rail: "BIFAST", Drain: true, By: "ops-alice",
+		Reason: "bank A planned core banking upgrade", Known: known}
+	if _, err := health.Drain(e.ctx, e.store, req, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := snap.Refresh(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	single := e.events("transfer.class_routes")
+	if len(single) == 0 {
+		t.Fatal("bmw-a drained: want a single_route line, got none")
+	}
+	for _, l := range single {
+		if l["outcome"] != "failure" || l["reason"] != "single_route" || l["level"] != "warn" ||
+			l["bank_middleware"] != "bmw-c" || l["rail"] != "BIFAST" || l["routes_up"] != float64(1) || l["routes_open"] != float64(2) {
+			t.Fatalf("line = %+v", l)
+		}
+	}
+	for _, c := range snap.Classes() {
+		if c.Status() != health.ReasonSingleRoute {
+			t.Fatalf("Classes() = %+v, want single_route", c)
+		}
+	}
+	if err := snap.Refresh(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.events("transfer.class_routes")); n != len(single) {
+		t.Fatalf("still single: %d lines, want %d", n, len(single))
+	}
+	req.Drain, req.Reason = false, "upgrade finished, checked with bank A"
+	if _, err := health.Drain(e.ctx, e.store, req, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := snap.Refresh(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	all := e.events("transfer.class_routes")
+	if len(all) != 2*len(single) {
+		t.Fatalf("after undrain: %d lines, want %d", len(all), 2*len(single))
+	}
+	for _, l := range all[len(single):] {
+		if l["outcome"] != "success" || l["previous"] != "single_route" || l["level"] != "info" {
+			t.Fatalf("recovery line = %+v", l)
+		}
+	}
+}
