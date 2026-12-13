@@ -81,7 +81,7 @@ service_classes:
     target_p95: 60s
     deadline: 15m
     max_risk: 0.05
-    inquiry: [2s, 3s, 5s, 10s, 30s, 1m]
+    inquiry: [300ms, 500ms]                                         # e2e: about MOM_INQUIRY_INTERVAL 500ms (shipped: [2s, 3s, 5s, 10s, 30s, 1m], O5.4)
     weights: {risk: 0.5, speed: 0.3, cost: 0.1, preference: 0.1}
   standard:
     rails: [SKNBI, BIFAST]
