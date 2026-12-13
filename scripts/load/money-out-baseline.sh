@@ -21,6 +21,9 @@
 #   down-a    bank A's simulator is stopped for the run (its bank middleware
 #   down-c    can't reach the bank), then started again; likewise C and D
 #   down-d
+#   timeout-a bank A processes each transfer, then holds its answer 30 s, past
+#   timeout-c the bank middleware's BMW_BANK_TIMEOUT: MOM sees UNKNOWN and its
+#   timeout-d inquiries find the result (SLI-4 ambiguity); likewise C and D
 # Results: load-results/money-out-<RUN>/{env.txt,progress.txt,report.md,<scenario>/}.
 # report.md is built from the saved JSON only (money-out-baseline-report.py).
 #
@@ -80,6 +83,7 @@ for s in $SCENARIOS; do
     delay-c) $FAULTS apply c delay 15000 >> "$dir/faults.txt" || die "$s: fault" ;;
     5xx-a) $FAULTS apply a 5xx >> "$dir/faults.txt" || die "$s: fault" ;;
     delay-d) $FAULTS apply d delay 15000 >> "$dir/faults.txt" || die "$s: fault" ;;
+    timeout-a | timeout-c | timeout-d) $FAULTS apply "${s#timeout-}" timeout >> "$dir/faults.txt" || die "$s: fault" ;;
     down-a | down-c | down-d)
       docker compose stop "bank-sim-${s#down-}" >> "$dir/faults.txt" 2>&1 || die "$s: stopping bank-sim-${s#down-}"
       echo "$(date -u +%H:%M:%SZ) bank ${s#down-}: simulator stopped" >> "$dir/faults.txt" ;;
