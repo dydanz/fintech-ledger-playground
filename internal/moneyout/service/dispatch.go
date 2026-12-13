@@ -267,6 +267,16 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 				notes = append(notes, ns...)
 				return err
 			}
+			if d.mode == RoutingActive && len(skipped)+len(overQuota) > 0 {
+				// Its stored routes ran out because their breakers opened, or
+				// their quotas were used up, since it was routed: the best
+				// route it hasn't tried, now (O6.2).
+				ns, ok, err := d.routesLeft(ctx, tx, &t, now, len(cands), append(skipped, overQuota...))
+				notes = append(notes, ns...)
+				if err != nil || ok {
+					return err
+				}
+			}
 			c, err := finish(ctx, tx, &t, now, contract.TransferResult{Status: contract.StatusFailed, Reason: contract.ReasonRailUnavailable,
 				Attempts: t.CurrentAttempt})
 			changes = append(changes, c)
