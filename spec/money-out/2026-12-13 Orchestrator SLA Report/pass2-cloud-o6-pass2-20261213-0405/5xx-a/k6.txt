@@ -1,0 +1,40 @@
+ Container momo1-k6-run-187d7218ca28 Creating 
+ Container momo1-k6-run-187d7218ca28 Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3001    4.960707/s
+    checks_succeeded...: 100.00% 3001 out of 3001
+    checks_failed......: 0.00%   0 out of 3001
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=14.84ms min=3.59ms med=12.16ms max=276.11ms p(90)=18.73ms p(95)=23.31ms
+      { expected_response:true }...: avg=14.84ms min=3.59ms med=12.16ms max=276.11ms p(90)=18.73ms p(95)=23.31ms
+    http_req_failed................: 0.00%  0 out of 3061
+      { scenario:payouts }.........: 0.00%  0 out of 3001
+    http_reqs......................: 3061   5.059888/s
+
+    EXECUTION
+    iteration_duration.............: avg=14.07ms min=7.74ms med=12.75ms max=79.54ms  p(90)=19.2ms  p(95)=22.99ms
+    iterations.....................: 3001   4.960707/s
+    vus............................: 0      min=0         max=0 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+

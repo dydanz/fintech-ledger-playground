@@ -1,0 +1,40 @@
+ Container momo1-k6-run-f9143f3bcf5b Creating 
+ Container momo1-k6-run-f9143f3bcf5b Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3000    4.960476/s
+    checks_succeeded...: 100.00% 3000 out of 3000
+    checks_failed......: 0.00%   0 out of 3000
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=18.04ms min=3.2ms  med=13.2ms  max=239.39ms p(90)=28.81ms p(95)=38.26ms
+      { expected_response:true }...: avg=18.04ms min=3.2ms  med=13.2ms  max=239.39ms p(90)=28.81ms p(95)=38.26ms
+    http_req_failed................: 0.00%  0 out of 3060
+      { scenario:payouts }.........: 0.00%  0 out of 3000
+    http_reqs......................: 3060   5.059686/s
+
+    EXECUTION
+    iteration_duration.............: avg=17.41ms min=7.58ms med=13.83ms max=101.48ms p(90)=28.87ms p(95)=37.64ms
+    iterations.....................: 3000   4.960476/s
+    vus............................: 1      min=0         max=1 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+

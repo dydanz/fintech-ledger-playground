@@ -1,0 +1,11 @@
+03:36:03Z faults cleared on a, b, c, d
+ Container momo1-bank-sim-d-1 Stopping 
+ Container momo1-bank-sim-d-1 Stopped 
+03:36:04Z bank d: simulator stopped
+ Container momo1-bank-sim-d-1 Starting 
+ Container momo1-bank-sim-d-1 Started 
+ Container momo1-bank-sim-d-1 Running 
+ Container momo1-bank-sim-d-1 Waiting 
+ Container momo1-bank-sim-d-1 Healthy 
+03:46:18Z bank d: simulator started
+03:46:19Z faults cleared on a, b, c, d

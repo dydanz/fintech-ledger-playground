@@ -1,0 +1,34 @@
+== 06:17:37Z healthy: k6 at 5/s for 10m (from 2026-12-13T06:17:37Z)
+== 06:27:43Z healthy: k6 exit 0; draining 90s
+== 06:29:13Z healthy: saved /sla [2026-12-13T06:17:37Z, 2026-12-13T06:29:13Z) and /routes/health
+== 06:29:13Z delay-a: k6 at 5/s for 10m (from 2026-12-13T06:29:13Z)
+== 06:39:19Z delay-a: k6 exit 0; draining 90s
+== 06:40:49Z delay-a: saved /sla [2026-12-13T06:29:13Z, 2026-12-13T06:40:49Z) and /routes/health
+== 06:40:49Z delay-c: k6 at 5/s for 10m (from 2026-12-13T06:40:49Z)
+== 06:50:55Z delay-c: k6 exit 0; draining 90s
+== 06:52:25Z delay-c: saved /sla [2026-12-13T06:40:49Z, 2026-12-13T06:52:25Z) and /routes/health
+== 06:52:25Z 5xx-a: k6 at 5/s for 10m (from 2026-12-13T06:52:25Z)
+== 07:02:31Z 5xx-a: k6 exit 0; draining 90s
+== 07:04:01Z 5xx-a: saved /sla [2026-12-13T06:52:25Z, 2026-12-13T07:04:01Z) and /routes/health
+== 07:04:01Z delay-d: k6 at 5/s for 10m (from 2026-12-13T07:04:01Z)
+== 07:14:07Z delay-d: k6 exit 0; draining 90s
+== 07:15:37Z delay-d: saved /sla [2026-12-13T07:04:01Z, 2026-12-13T07:15:37Z) and /routes/health
+== 07:15:37Z down-a: k6 at 5/s for 10m (from 2026-12-13T07:15:37Z)
+== 07:25:49Z down-a: k6 exit 0; draining 90s
+== 07:27:20Z down-a: saved /sla [2026-12-13T07:15:37Z, 2026-12-13T07:27:19Z) and /routes/health
+== 07:27:20Z down-c: k6 at 5/s for 10m (from 2026-12-13T07:27:20Z)
+== 07:37:32Z down-c: k6 exit 0; draining 90s
+== 07:39:02Z down-c: saved /sla [2026-12-13T07:27:20Z, 2026-12-13T07:39:02Z) and /routes/health
+== 07:39:03Z down-d: k6 at 5/s for 10m (from 2026-12-13T07:39:03Z)
+== 07:49:14Z down-d: k6 exit 0; draining 90s
+== 07:50:44Z down-d: saved /sla [2026-12-13T07:39:03Z, 2026-12-13T07:50:44Z) and /routes/health
+== 07:50:44Z timeout-a: k6 at 5/s for 10m (from 2026-12-13T07:50:44Z)
+== 08:00:51Z timeout-a: k6 exit 0; draining 90s
+== 08:02:21Z timeout-a: saved /sla [2026-12-13T07:50:44Z, 2026-12-13T08:02:21Z) and /routes/health
+== 08:02:21Z timeout-c: k6 at 5/s for 10m (from 2026-12-13T08:02:21Z)
+== 08:12:27Z timeout-c: k6 exit 0; draining 90s
+== 08:13:57Z timeout-c: saved /sla [2026-12-13T08:02:21Z, 2026-12-13T08:13:57Z) and /routes/health
+== 08:13:57Z timeout-d: k6 at 5/s for 10m (from 2026-12-13T08:13:57Z)
+== 08:24:03Z timeout-d: k6 exit 0; draining 90s
+== 08:25:33Z timeout-d: saved /sla [2026-12-13T08:13:57Z, 2026-12-13T08:25:33Z) and /routes/health
+== 08:25:33Z done: load-results/money-out-cloud-o6-pass4-20261213-0616/report.md

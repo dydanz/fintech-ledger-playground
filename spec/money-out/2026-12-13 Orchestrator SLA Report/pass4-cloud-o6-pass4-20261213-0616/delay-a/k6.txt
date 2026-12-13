@@ -1,0 +1,40 @@
+ Container momo1-k6-run-a2f83f99a79e Creating 
+ Container momo1-k6-run-a2f83f99a79e Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3001    4.962025/s
+    checks_succeeded...: 100.00% 3001 out of 3001
+    checks_failed......: 0.00%   0 out of 3001
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=11.96ms min=3.92ms med=9.9ms   max=234.32ms p(90)=14.09ms p(95)=15.8ms 
+      { expected_response:true }...: avg=11.96ms min=3.92ms med=9.9ms   max=234.32ms p(90)=14.09ms p(95)=15.8ms 
+    http_req_failed................: 0.00%  0 out of 3061
+      { scenario:payouts }.........: 0.00%  0 out of 3001
+    http_reqs......................: 3061   5.061233/s
+
+    EXECUTION
+    iteration_duration.............: avg=11.06ms min=6.81ms med=10.35ms max=38.03ms  p(90)=14.44ms p(95)=16.11ms
+    iterations.....................: 3001   4.962025/s
+    vus............................: 0      min=0         max=1 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+
