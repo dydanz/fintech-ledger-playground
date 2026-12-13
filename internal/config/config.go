@@ -783,7 +783,7 @@ func LoadMoneyOut() (MoneyOutConfig, error) {
 		{&cfg.PolicyReload, "MOM_POLICY_RELOAD", 5 * time.Second},
 		{&cfg.DeferRecheck, "MOM_DEFER_RECHECK", 30 * time.Second},
 		{&cfg.DispatchWait, "MOM_DISPATCH_WAIT", time.Second},
-		{&cfg.PoolPatience, "MOM_POOL_PATIENCE", 2 * time.Second},
+		{&cfg.PoolPatience, "MOM_POOL_PATIENCE", 500 * time.Millisecond},
 		{&cfg.BMWTimeout, "MOM_BMW_TIMEOUT", 25 * time.Second},
 		{&cfg.InquiryInterval, "MOM_INQUIRY_INTERVAL", 5 * time.Second},
 		{&cfg.InquiryFor, "MOM_INQUIRY_FOR", 30 * time.Minute},
