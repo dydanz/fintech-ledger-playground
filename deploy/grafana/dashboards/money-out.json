@@ -1697,6 +1697,131 @@
         }
       ],
       "description": "Orchestrator O5.3 (T§9.5): each bank middleware has its own pool of calls in flight (routing.yaml limits.concurrency, else 16) and optional rate (limits.rate_per_s), shared by transfers and status inquiries. no room: a time when a call to it couldn't be made (pool_full or rate_limited), logged once when it starts; its transfers wait for a later run, or take the next route when waiting would break their sla_deadline; other banks' transfers aren't delayed. calls held back: how many takes were refused during each such time, logged when it ends (pool_available). A bank often at its limit is slow or the limit is low."
+    },
+    {
+      "id": 47,
+      "type": "timeseries",
+      "title": "Orchestrator: share of each class's transfers by first route, against max_share (distribution moves)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 201
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.7
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "max"
+              },
+              {
+                "id": "custom.thresholdsStyle",
+                "value": {
+                  "mode": "off"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class, bank_middleware, rail) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and outcome=\"success\" [5m])) / ignoring (bank_middleware, rail) group_left sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and outcome=\"success\" [5m]))",
+          "legendFormat": "{{service_class}}: {{bank_middleware}}/{{rail}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (distribution) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.route\" and outcome=\"success\" and distribution!=\"\" [5m]))",
+          "legendFormat": "moved by {{distribution}}"
+        }
+      ],
+      "description": "Orchestrator O5.6 (T§9.6): each route's share of a class's routed transfers (first route, transfer.route) over 5 minutes, with routing.yaml's max_share (0.7 shipped) as the red line. The engine v2 keeps a route at about max_share of the window's calls among a transfer's candidates while another healthy route remains (once they reach health.min_calls), so a route well over the line for long means no healthy alternative. moved by (right axis): transfers whose first route the distribution step changed: max_share (the best route demoted behind the next healthy one), exploration (a healthy route that wasn't first, 2% shipped, keeps every route measured), recovery_ramp (a route back from degraded or down, still on its 5/25/50% ramp). Never against a client policy or a routing hint, never at a failover; nothing in routing v1."
+    },
+    {
+      "id": 48,
+      "type": "timeseries",
+      "title": "Orchestrator: route quotas used up (transfer.quota)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 209
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (bank_middleware, rail, step) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.quota\" [1h]))",
+          "legendFormat": "{{bank_middleware}}/{{rail}} used up ({{step}})"
+        }
+      ],
+      "description": "Orchestrator O5.6 (T§9.7): a route's daily quota (routing.yaml bank_middlewares[].quota: daily_amount, daily_count, per WIB business date) is used up. Logged once per route and date by each instance's router (step route: the route_quota filter skipped it, on the instance's snapshot) and dispatcher (step claim: the attempt's claim found it used up, so the transfer took the next route, journal skipped_quota). Transfers go to the other routes until the date changes, or until an attempt that never reached the bank gives its usage back. A quota is usually prefunded liquidity: top up the source account and raise the quota, or expect the route's traffic elsewhere. GET /routes/health shows usage.today against quota."
     }
   ]
 }

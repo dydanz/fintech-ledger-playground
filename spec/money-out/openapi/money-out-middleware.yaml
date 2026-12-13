@@ -134,7 +134,7 @@ paths:
                         rail: {$ref: 'common.yaml#/components/schemas/Rail'}
                         state: {type: string, enum: [healthy, degraded, down]}
                         state_since: {type: string, format: date-time}
-                        state_reason: {type: string, enum: [low_success, high_unknown, high_latency, breaker_open, breaker_closed, recovered, drained, undrained, maintenance, maintenance_ended]}
+                        state_reason: {type: string, enum: [low_success, high_unknown, high_latency, breaker_open, breaker_closed, recovered, drained, undrained, maintenance, maintenance_ended, bank_degraded, bank_down, bank_recovered, late_event, quarantine_ended]}
                         drained: {type: boolean, description: "An operator took the route out of new routing (money-out-middleware route drain)"}
                         drained_by: {type: string, description: "Who drained it; absent when not drained"}
                         drain_reason: {type: string, description: "Why, as the operator wrote it; absent when not drained"}
@@ -149,6 +149,12 @@ paths:
                             today: {$ref: '#/components/schemas/RouteUsage'}
                             month: {$ref: '#/components/schemas/RouteUsage'}
                         pricing: {$ref: '#/components/schemas/FeeSchedule'}
+                        quota:
+                          type: object
+                          description: "Orchestrator O5.6: the route's daily cap in routing.yaml (bank_middlewares[].quota); absent when it has none. The filter route_quota compares usage.today with it, and each attempt's claim enforces it"
+                          properties:
+                            daily_amount: {type: integer, description: "Minor units; absent: no amount cap"}
+                            daily_count: {type: integer, description: "Attempts; absent: no count cap"}
         "401": {$ref: '#/components/responses/Error'}
   /routing/simulate:
     post:

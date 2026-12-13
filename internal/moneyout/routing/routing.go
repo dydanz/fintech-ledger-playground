@@ -197,8 +197,11 @@ func (r Result) Defers() bool {
 }
 
 // transient are the filters whose drop may be undone by time or an
-// operator: a hard pin waits for a route they dropped (O4.3).
-var transient = map[string]bool{RuleWindow: true, RuleMaintenance: true, RuleDrained: true, "breaker_open": true, "bmw_enabled": true}
+// operator: a hard pin waits for a route they dropped (O4.3). A used-up
+// quota comes back at the next WIB date, or when an attempt that never
+// reached the bank gives its usage back (O5.6).
+var transient = map[string]bool{RuleWindow: true, RuleMaintenance: true, RuleDrained: true, "breaker_open": true, "bmw_enabled": true,
+	RuleQuota: true}
 
 // RuleWindow is the rule whose drops make an empty result a cut-off.
 const RuleWindow = "rail_window"
@@ -309,6 +312,11 @@ func (c *Chain) Route(ctx context.Context, req Request) Result {
 		slices.SortStableFunc(cands, func(a, b Candidate) int { return cmp.Compare(comps[b], comps[a]) })
 	}
 	scored := c.order(ctx, req, cands)
+	if c.v2 {
+		var ds []Decision
+		scored, ds = c.distribute(req, scored)
+		res.Decisions = append(res.Decisions, ds...)
+	}
 	cands = cands[:0]
 	for i, sc := range scored {
 		cands = append(cands, sc.cand)

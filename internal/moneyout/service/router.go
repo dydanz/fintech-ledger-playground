@@ -52,10 +52,11 @@ type Router struct {
 	batch   int
 	mode    RoutingMode
 	recheck time.Duration
+	quotas  *quotaLog
 }
 
 func NewRouter(store RouterStore, routes RouteSource, now func() time.Time) *Router {
-	return &Router{store: store, routes: routes, now: now, batch: 100, mode: RoutingV1, recheck: defaultDeferRecheck}
+	return &Router{store: store, routes: routes, now: now, batch: 100, mode: RoutingV1, recheck: defaultDeferRecheck, quotas: newQuotaLog()}
 }
 
 // WithDeferRecheck sets how often a deferred transfer looks for a route
@@ -113,6 +114,7 @@ func (r *Router) route(ctx context.Context, id string) error {
 		class   string
 		client  string
 		hint    string
+		at      time.Time
 	)
 	err := r.store.InTx(ctx, func(tx *repository.Tx) error {
 		t, ok, err := tx.TryLockTransfer(ctx, id)
@@ -121,6 +123,7 @@ func (r *Router) route(ctx context.Context, id string) error {
 		}
 		amount, curr, class, client, hint = t.Amount, t.Currency, t.ServiceClass, t.ClientID, t.RoutingHint
 		now := r.now()
+		at = now
 		res, shadow = r.decide(ctx, routing.Request{TransferID: t.ID, Amount: t.Amount, Currency: t.Currency, BankCode: t.BankCode, Now: now,
 			ServiceClass: t.ServiceClass, ClientID: t.ClientID, Hint: t.RoutingHint, Deadline: deadlineOf(t)})
 		stored, err := json.Marshal(res)
@@ -174,6 +177,9 @@ func (r *Router) route(ctx context.Context, id string) error {
 	if hint != "" {
 		attrs = append(attrs, "routing_hint", hint)
 	}
+	if why := distributed(res); why != "" {
+		attrs = append(attrs, "distribution", why)
+	}
 	if shadow != nil {
 		sc, sok := firstOf(*shadow)
 		ac, aok := firstOf(res)
@@ -209,7 +215,32 @@ func (r *Router) route(ctx context.Context, id string) error {
 	for _, n := range notes {
 		n(ctx)
 	}
+	r.quotaNotes(ctx, res, at)
 	return nil
+}
+
+// quotaNotes logs transfer.quota for each route the decision's route_quota
+// filter dropped (O5.6), once per route and business date.
+func (r *Router) quotaNotes(ctx context.Context, res routing.Result, now time.Time) {
+	for _, d := range res.Decisions {
+		if d.Kept || d.Rule != routing.RuleQuota {
+			continue
+		}
+		c := routing.Candidate{BankMiddleware: d.BankMiddleware, Rail: d.Rail}
+		q, _ := r.routes.ChainFor(routing.ModeV2).Config().QuotaOf(c.BankMiddleware, c.Rail)
+		r.quotas.note(c, q, businessDate(now), "route")(ctx)
+	}
+}
+
+// distributed is the reason the distribution step moved the decision's
+// first route (O5.6, T§9.6), or "".
+func distributed(r routing.Result) string {
+	for _, d := range r.Decisions {
+		if d.Rule == routing.RuleDistribution {
+			return d.Reason
+		}
+	}
+	return ""
 }
 
 // firstOf is a decision's first route; false when it has none.

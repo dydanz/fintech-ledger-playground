@@ -124,8 +124,11 @@ health:
   recover_margin: 0.01
   late_event_quarantine: 30m   # a late event marks its route degraded this long (O5.1)
 
+# No distribution section (O5.6): the scenarios steer by a fixed order, and
+# exploration or a recovery ramp would move a share of their transfers (the
+# shipped file spreads them: max_share, exploration, recovery_ramp).
+
 # In order. Each is a registered filter class (internal/moneyout/routing).
-# route_quota (O5.6) is added by its phase.
 filters:
   - bmw_enabled            # the kill switch: add `enabled: false` to a bank middleware
   - rail_capability
@@ -134,6 +137,7 @@ filters:
   - maintenance_window     # engine v2 only: a bank in its declared maintenance window is skipped
   - route_drained          # an operator's `route drain` skips the route (O2.2); inquiries continue. Routing v1 runs it too
   - client_policy          # engine v2 only: a client's excludes and pins (`money-out-middleware policy`, O4.2); never overrides the filters around it
+  - route_quota            # engine v2 only: a route whose daily quota can't take the transfer is skipped (O5.6); the dispatcher's claim enforces it in every mode
   - breaker_open           # an open circuit breaker skips the candidate (M4.3); the dispatcher checks again before each attempt
   - health_gate            # engine v2 only: a degraded route (or one whose bank's other rails are), or one over the class's max_risk, is skipped while a better one remains; never the last (O5.1)
   - sla_feasible           # engine v2 only: a route whose p95 time to final (measured, else declared_sla) ends after the transfer's deadline is skipped while one that fits remains (O5.2)

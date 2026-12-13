@@ -55,6 +55,7 @@ type Dispatch struct {
 	brk    *Breakers // nil: no breakers (every candidate allowed)
 	mode   RoutingMode
 	pools  *pools // per bank middleware: calls in flight and rate (O5.3)
+	quotas *quotaLog
 }
 
 // WithMode sets MOM_ROUTING_MODE (v1 by default). In active mode a failover
@@ -79,7 +80,7 @@ func NewDispatch(store *repository.Store, routes RouteSource, bank BankClient, c
 	if cfg.DeferRecheck <= 0 {
 		cfg.DeferRecheck = defaultDeferRecheck
 	}
-	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now, mode: RoutingV1, pools: newPools(time.Now)}
+	return &Dispatch{store: store, routes: routes, bank: bank, cfg: cfg, now: time.Now, mode: RoutingV1, pools: newPools(time.Now), quotas: newQuotaLog()}
 }
 
 type source string
@@ -191,7 +192,12 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		// candidate decide, now (P§3.3): an open one is skipped for this new
 		// attempt. A full pool keeps the transfer for a later run, unless
 		// waiting would break its deadline: then the next route with room.
-		var skipped, full []string
+		// Then the route's daily quota (O5.6, T§9.7): the claim counts the
+		// attempt in route_usage_daily unless the cap is used up, and a
+		// used-up route is skipped like an open breaker.
+		var skipped, full, overQuota []string
+		var day time.Time
+		var before int64
 		idx, waitAt := t.CandidateIndex, -1
 		for ; idx < len(cands); idx++ {
 			c := cands[idx]
@@ -206,6 +212,20 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 				full = append(full, c.BankMiddleware+"/"+c.Rail)
 				continue
 			}
+			q, capped := d.quota(t, c)
+			cday, cbefore, ok, err := tx.ClaimUsage(ctx, c.BankMiddleware, c.Rail, t.Amount, now, repository.UsageCap{Count: q.DailyCount, Amount: q.DailyAmount})
+			if err != nil {
+				d.pools.give(c.BankMiddleware)
+				return err
+			}
+			if !ok {
+				d.pools.give(c.BankMiddleware)
+				overQuota = append(overQuota, c.BankMiddleware+"/"+c.Rail)
+				if capped {
+					notes = append(notes, d.quotas.note(c, q, cday, "claim"))
+				}
+				continue
+			}
 			if d.brk != nil {
 				dec, ns, err := d.brk.allowTx(ctx, tx, c.BankMiddleware, c.Rail)
 				notes = append(notes, ns...)
@@ -215,12 +235,15 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 				}
 				if !dec.Allowed {
 					d.pools.give(c.BankMiddleware)
+					if err := tx.UnclaimUsage(ctx, c.BankMiddleware, c.Rail, cday, t.Amount); err != nil {
+						return err
+					}
 					skipped = append(skipped, c.BankMiddleware+"/"+c.Rail)
 					continue
 				}
 				probe = dec.Probe
 			}
-			slot = c.BankMiddleware
+			slot, day, before = c.BankMiddleware, cday, cbefore
 			break
 		}
 		if slot == "" && waitAt >= 0 { // only full pools, or none with room left: wait for one
@@ -253,13 +276,9 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		next, deadline := now.Add(d.cfg.StaleDispatch), now.Add(d.cfg.InquiryFor)
 		a = repository.Attempt{TransferID: t.ID, AttemptNo: t.CurrentAttempt + 1, RequestID: uuid.Must(uuid.NewV7()).String(),
 			BankMiddleware: cand.BankMiddleware, Rail: cand.Rail, Status: "DISPATCHING", NextInquiryAt: &next, InquiryDeadline: &deadline}
-		// The route's daily usage counts this attempt in this transaction
-		// (T§9.7), and its expected cost is priced on the month's count
-		// before it (T§6.1, orchestrator O3.1).
-		day, before, err := tx.ClaimUsage(ctx, a.BankMiddleware, a.Rail, t.Amount, now)
-		if err != nil {
-			return err
-		}
+		// The route's daily usage counted this attempt in this transaction
+		// (T§9.7, above), and its expected cost is priced on the month's
+		// count before it (T§6.1, orchestrator O3.1).
 		a.UsageDate, a.ExpectedCost = &day, d.expectedCost(t, cand, before)
 		if a.AttemptSeq, err = tx.InsertAttempt(ctx, a); err != nil {
 			return err
@@ -282,6 +301,9 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		}
 		if len(full) > 0 {
 			info["skipped_full_pools"] = full
+		}
+		if len(overQuota) > 0 {
+			info["skipped_quota"] = overQuota
 		}
 		if probe {
 			info["breaker_probe"] = true
@@ -320,6 +342,19 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 	}
 	return d.applyReport(ctx, t.ID, a.AttemptNo, report{res: out.Result, noSameNode: out.NoSameNode, src: fromDispatch,
 		answered: out.Reason == "ok"})
+}
+
+// quota is the route's daily cap in routing.yaml (O5.6), and whether it has
+// one; none for a transfer in another currency than the config's.
+func (d *Dispatch) quota(t repository.Transfer, c routing.Candidate) (routing.Quota, bool) {
+	if d.routes == nil {
+		return routing.Quota{}, false
+	}
+	ch := d.routes.Chain()
+	if ch == nil || ch.Config().Currency != t.Currency {
+		return routing.Quota{}, false
+	}
+	return ch.Config().QuotaOf(c.BankMiddleware, c.Rail)
 }
 
 // expectedCost is the route's fee for the transfer under routing.yaml's

@@ -116,6 +116,14 @@ func TestDrainJournaledAndLogged(t *testing.T) {
 	if a := snap.Route("bmw-a", "BIFAST"); a.State != health.Healthy || a.Drained {
 		t.Fatalf("after undrain = %+v", a)
 	}
+	// Routing sees it as back from down, since then: the recovery ramp
+	// (O5.6). A route that never left healthy isn't.
+	if h := snap.RouteHealth("bmw-a", "BIFAST", 0); !h.Recovered || h.Since.Sub(now).Abs() > time.Second {
+		t.Fatalf("routing view after undrain = %+v, want recovered since %s", h, now)
+	}
+	if h := snap.RouteHealth("bmw-c", "BIFAST", 0); h.Recovered || h.State != "healthy" {
+		t.Fatalf("bmw-c = %+v, want healthy and never recovered", h)
+	}
 }
 
 // Who and why are required; a route routing.yaml doesn't have is refused.

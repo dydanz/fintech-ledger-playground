@@ -13,6 +13,7 @@ import (
 	"fintech-ledger-playground/internal/moneyout/health"
 	"fintech-ledger-playground/internal/moneyout/pricing"
 	"fintech-ledger-playground/internal/moneyout/repository"
+	"fintech-ledger-playground/internal/moneyout/routing"
 )
 
 type statsView struct {
@@ -63,13 +64,14 @@ type routeHealthView struct {
 	// this month (WIB), and the route's fee schedule (absent: unpriced).
 	Usage   health.Usage      `json:"usage"`
 	Pricing *pricing.Schedule `json:"pricing,omitempty"`
+	// Quota (orchestrator O5.6): the route's daily cap (absent: none).
+	Quota *routing.Quota `json:"quota,omitempty"`
 }
 
 // GET /routes/health (orchestrator T§11.1, O1.4): every route's state, its
 // breaker, and its rates and latencies over MOM_HEALTH_WINDOW and 24 hours,
 // from this instance's snapshot, whether an operator drained it (O2.2), and
-// its usage and fee schedule (O3.1). Quotas and the declared SLA come in
-// later phases.
+// its usage and fee schedule (O3.1), and its daily quota (O5.6).
 func (h *handlers) routesHealth(c *gin.Context) {
 	breakers := map[[2]string]string{}
 	if h.breakers != nil {
@@ -87,7 +89,7 @@ func (h *handlers) routesHealth(c *gin.Context) {
 	out := make([]routeHealthView, 0, len(all))
 	for _, r := range all {
 		v := routeHealthView{BankMiddleware: r.BankMiddleware, Rail: r.Rail, State: string(r.State), StateReason: r.StateReason,
-			Breaker: string(breaker.Closed), Window: statsOf(r.Window), Day: statsOf(r.Day), Usage: r.Usage, Pricing: r.Pricing}
+			Breaker: string(breaker.Closed), Window: statsOf(r.Window), Day: statsOf(r.Day), Usage: r.Usage, Pricing: r.Pricing, Quota: r.Quota}
 		if !r.StateSince.IsZero() {
 			v.StateSince = &r.StateSince
 		}

@@ -35,7 +35,8 @@ scorers: [risk, speed, cost, preference]
 
 type fakeUsage map[string]int64
 
-func (f fakeUsage) MonthCount(b, r string, _ time.Time) int64 { return f[b+"/"+r] }
+func (f fakeUsage) MonthCount(b, r string, _ time.Time) int64         { return f[b+"/"+r] }
+func (f fakeUsage) DayUsage(string, string, time.Time) (int64, int64) { return 0, 0 }
 
 func costChain(t *testing.T, h routing.HealthView, u routing.UsageView) *routing.Chain {
 	t.Helper()
@@ -166,7 +167,7 @@ func TestPricingValidation(t *testing.T) {
 		}
 	}
 	if _, err := routing.Parse([]byte(strings.Replace(equalV1, "rules:", "pricing: {bmw-x: {BIFAST: {flat: 1}}}\nrules:", 1))); err == nil ||
-		!strings.Contains(err.Error(), "pricing need version 2") {
+		!strings.Contains(err.Error(), "pricing and distribution need version 2") {
 		t.Fatalf("pricing in a version 1 file: %v", err)
 	}
 }

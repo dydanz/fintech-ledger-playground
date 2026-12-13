@@ -43,8 +43,11 @@ type RouteHealth struct {
 	// Pricing is the route's fee schedule in the live routing.yaml (nil:
 	// unpriced).
 	Pricing *pricing.Schedule `json:"pricing,omitempty"`
-	win     Counts            // the window's counts, for the risk's slow successes
-	version int64             // route_health's version, for compare-and-set
+	// Quota is the route's daily cap in the live routing.yaml (nil: none,
+	// orchestrator O5.6): route_quota compares Usage.Today with it.
+	Quota   *routing.Quota `json:"quota,omitempty"`
+	win     Counts         // the window's counts, for the risk's slow successes
+	version int64          // route_health's version, for compare-and-set
 }
 
 // Usage is a route's counted attempts and their amount (minor units).
@@ -175,6 +178,9 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 		if p, ok := cfg.PricingOf(r.BankMiddleware, r.Rail); ok {
 			h.Pricing = &p
 		}
+		if q, ok := cfg.QuotaOf(r.BankMiddleware, r.Rail); ok {
+			h.Quota = &q
+		}
 		h.BreakerOpen = s.breakers != nil && s.breakers.Open(r.BankMiddleware, r.Rail)
 		in := Inputs{Stats: h.Window, BreakerOpen: h.BreakerOpen, Drained: row.Drained(),
 			Maintenance: cfg != nil && cfg.InMaintenance(r.BankMiddleware, now)}
@@ -300,7 +306,8 @@ func (s *Snapshot) RunRefresh(ctx context.Context, every time.Duration) {
 func (s *Snapshot) RouteHealth(bankMiddleware, rail string, target time.Duration) routing.RouteHealth {
 	h := s.Route(bankMiddleware, rail)
 	out := routing.RouteHealth{State: string(h.State), Drained: h.Drained, Calls: h.Window.Calls,
-		Bad: h.Window.FailedCounted + h.Window.Unknown + slowSuccesses(h.win, target), Finals: h.Window.Finals, FinalP95: h.Window.FinalP95}
+		Bad: h.Window.FailedCounted + h.Window.Unknown + slowSuccesses(h.win, target), Finals: h.Window.Finals, FinalP95: h.Window.FinalP95,
+		Since: h.StateSince, Recovered: h.State == Healthy && h.StateReason != ""}
 	if !bankReason(h.StateReason) {
 		return out
 	}
@@ -329,6 +336,18 @@ func (s *Snapshot) MonthCount(bankMiddleware, rail string, at time.Time) int64 {
 		return 0
 	}
 	return (*s.view.Load())[Route{bankMiddleware, rail}].Usage.Month.Count
+}
+
+// DayUsage is routing.UsageView (orchestrator O5.6): the route's count and
+// amount on the WIB business date of the last refresh, 0 when at is on
+// another date (just past midnight).
+func (s *Snapshot) DayUsage(bankMiddleware, rail string, at time.Time) (int64, int64) {
+	loaded := s.LoadedAt().In(wib)
+	if a := at.In(wib); a.YearDay() != loaded.YearDay() || a.Year() != loaded.Year() {
+		return 0, 0
+	}
+	u := (*s.view.Load())[Route{bankMiddleware, rail}].Usage.Today
+	return u.Count, u.Amount
 }
 
 // slowSuccesses estimates the successes slower than target: the finals in
