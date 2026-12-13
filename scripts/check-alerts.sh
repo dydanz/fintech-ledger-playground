@@ -13,7 +13,8 @@ LOKI="${LOKI_URL:-http://localhost:3100}"
 AUTH="${GRAFANA_ADMIN_USER:-admin}:${GRAFANA_ADMIN_PASSWORD:-admin}"
 DASHBOARDS=("$(dirname "$0")/../deploy/grafana/dashboards/ledger.json" "$(dirname "$0")/../deploy/grafana/dashboards/money-out.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam-api.json" "$(dirname "$0")/../deploy/grafana/dashboards/iam.json")
 RULES=(ledger-success-ratio ledger-outbox-lag ledger-stuck-pending ledger-fraud-freeze-failing ledger-reconcile-failure ledger-partitions-running-out ledger-archive-failing
-  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight money-out-pin-unavailable app-panic
+  money-out-late-event money-out-core-mismatch money-out-recon-mismatch money-out-in-flight money-out-pin-unavailable
+  money-out-sla-burn money-out-route-degraded money-out-single-route app-panic
   iam-audit-chain-broken iam-login-brute-force iam-login-ip-limited iam-privileged-grant iam-denied-spike)
 
 fail() { echo "FAIL $*"; exit 1; }
@@ -27,7 +28,8 @@ for g in json.load(sys.stdin)["data"]["groups"]:
     for r in g["rules"]:
         uid = r.get("uid") or ""
         if uid in want:
-            out[uid] = r.get("state", "?")
+            # A rule whose query or expression fails stays "inactive" with health "error": report it as error.
+            out[uid] = "error" if r.get("health") == "error" else r.get("state", "?")
 missing = "missing"
 print(" ".join(f"{k}={out.get(k, missing)}" for k in sorted(want)))
 ' "${RULES[@]}"
@@ -119,7 +121,19 @@ mom = [line(level="error", service="money-out-middleware", message="bank reports
             outcome="failure", reason="bank_status_mismatch", check=1, transfer_id="00000000-0000-0000-0000-000000000002"),
        line(level="warn", service="money-out-middleware", message="deferred transfer reached its deadline; failed",
             event="transfer.defer", outcome="failure", reason="deadline", result_reason="RAIL_UNAVAILABLE", client_id="payments",
-            service_class="instant", transfer_id="00000000-0000-0000-0000-000000000007")]
+            service_class="instant", transfer_id="00000000-0000-0000-0000-000000000007"),
+       # Orchestrator O6.1: a route's last change was to degraded (health.writeChange), and a class down to one route
+       # (health.noteCoverage); both alerts go Pending at once (for: 15m, 5m).
+       line(level="warn", service="money-out-middleware", message="route health changed", event="transfer.route_health",
+            outcome="failure", reason="high_latency", bank_middleware="bank-middleware-a", rail="BIFAST", from_state="healthy",
+            to_state="degraded", drained=False, p95_ms=9000),
+       line(level="warn", service="money-out-middleware", message="service class has one route or none up in its hours",
+            event="transfer.class_routes", outcome="failure", reason="single_route", service_class="instant", routes_up=1,
+            routes_open=4, bank_middleware="bank-middleware-d", rail="BIFAST")]
+for i in range(12):  # 12 instant transfers final in the last 5 min, every one later than target_p95: burn > 14x both windows
+    mom.append(line(level="info", service="money-out-middleware", message="transfer state changed", event="transfer.state_change",
+                    outcome="success", transfer_id=f"00000000-0000-0000-0001-{i:012d}", from_state="ACCEPTED", to_state="SUCCEEDED",
+                    version=5, age_ms=180000, service_class="instant", sla_met=False))
 payout = [line(level="error", service="payout-adapter", message="payout void refused by the core, retrying",
                event="payout.result_applied", outcome="failure", reason="void_refused", transfer_id="00000000-0000-0000-0000-000000000003"),
           line(level="error", service="payout-adapter", message="money in flight too long", event="payout.in_flight",
@@ -153,6 +167,6 @@ urllib.request.urlopen(req, timeout=10)
 print(f"ok   pushed {len(api) + len(worker) + len(fraud) + len(mom) + len(payout) + len(panic) + len(iam) + len(guard)} synthetic lines")
 PY
 
-wait_states "inactive|normal|missing|nodata" 150 || fail "alerts did not trip within 150s: $states"
+wait_states "inactive|normal|missing|nodata|error" 150 || fail "alerts did not trip within 150s: $states"
 echo "ok   alerts tripped: $states"
 echo "all alert checks passed"

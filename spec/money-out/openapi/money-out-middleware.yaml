@@ -155,6 +155,22 @@ paths:
                           properties:
                             daily_amount: {type: integer, description: "Minor units; absent: no amount cap"}
                             daily_count: {type: integer, description: "Attempts; absent: no count cap"}
+                  classes:
+                    type: array
+                    description: "Orchestrator O6.1: each service class's routes now, what the alert money-out-single-route watches. INTRABANK is left out: it carries only its home bank's customers"
+                    items:
+                      type: object
+                      properties:
+                        service_class: {type: string}
+                        status: {type: string, enum: [ok, single_route, no_route], description: "ok while two or more routes are up, or none is open (outside the class's hours)"}
+                        open:
+                          type: array
+                          description: "The class's routes inside their rail's window: its rails (every rail when it lists none) on each enabled bank middleware"
+                          items: {$ref: '#/components/schemas/RouteRef'}
+                        up:
+                          type: array
+                          description: "Of those, the routes not down (degraded counts as up)"
+                          items: {$ref: '#/components/schemas/RouteRef'}
         "401": {$ref: '#/components/responses/Error'}
   /routing/simulate:
     post:
@@ -361,6 +377,11 @@ paths:
     get: {operationId: getReadiness, summary: "Readiness: the database and Kafka", security: [], responses: {"200": {description: Ready}, "503": {description: Not ready}}}
 components:
   schemas:
+    RouteRef:
+      type: object
+      properties:
+        bank_middleware: {type: string}
+        rail: {$ref: 'common.yaml#/components/schemas/Rail'}
     RouteUsage:
       type: object
       properties:

@@ -80,6 +80,7 @@ type Snapshot struct {
 	view     atomic.Pointer[map[Route]RouteHealth]
 	failing  bool
 	loadedAt atomic.Pointer[time.Time]
+	coverage map[string]string // each class's last logged coverage status (O6.1), under mu
 }
 
 // NewSnapshot builds an empty snapshot. cfg is the live routing.yaml: its
@@ -238,6 +239,7 @@ func (s *Snapshot) Refresh(ctx context.Context) error {
 	}
 	s.view.Store(&next)
 	s.loadedAt.Store(&now)
+	s.noteCoverage(ctx, cfg, next, now)
 	return firstErr
 }
 
