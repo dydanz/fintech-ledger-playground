@@ -107,6 +107,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | Load test results (§13.4) | [Load Test Results](<spec/2026-11-08 Load Test Results - Immutable Ledger.md>) |
 | Chaos drills and findings (§13.5) | [Chaos Runbook](<spec/2026-11-09 Chaos Runbook - Immutable Ledger.md>) |
 | Money-out: architecture, configuration, runbook, TRD, APIs | [`spec/money-out/`](spec/money-out/): [Architecture](spec/money-out/ARCHITECTURE.md), [Configuration](spec/money-out/CONFIGURATION.md), [Runbook](spec/money-out/RUNBOOK.md), [TRD](<spec/money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), [OpenAPI](spec/money-out/openapi/) |
+| Platform (proposed): Kubernetes, IaC, GitOps, network zones, CI/CD; local on kind, ready for GKE/EKS | [Platform TRD](<spec/2026-12-13 TRD - Platform, IaC & GitOps.md>) |
 | Example passing runs | [`examples/`](examples/) |
 
 ## Layout
