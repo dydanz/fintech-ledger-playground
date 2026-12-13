@@ -15,13 +15,13 @@ Every number below comes from a run of `make load-money-out` (`scripts/load/mone
 - SLI-3 (success, 99.5 %): 100 % in every scenario. Every one of the pass's 31,430 transfers that could be paid was paid; the other 1,579 were `high_value` on a Sunday (§6).
 - SLI-4 (parked for review, under 0.1 %): none, in any scenario.
 
-It took four passes. Pass 1 missed with bank C slow (76.3 %) and bank A down (SLI-3 99.2 %); each miss became a fix (#185, #186, #187, `fix/mom-pool-patience`) and the scenarios were rerun on a fresh stack (§5). Not measured: `high_value` on SKNBI and RTGS, closed on a Sunday, and `standard`, which the load mix doesn't reach (§6, §8).
+It took four passes. Pass 1 missed with bank C slow (76.3 %) and bank A down (SLI-3 99.2 %); each miss became a fix (#185, #186, #187, #188) and the scenarios were rerun on a fresh stack (§5). Not measured: `high_value` on SKNBI and RTGS, closed on a Sunday, and `standard`, which the load mix doesn't reach (§6, §8).
 
 ## 2. How it was run
 
 | | |
 | :--- | :--- |
-| Code | the final pass: the O6.2 branch, `main` (O1 to O5, O6.1 #184) with the fixes #185, #186, #187 and `fix/mom-pool-patience` merged in (`MOM_POOL_PATIENCE` 500 ms) |
+| Code | the final pass: the O6.2 branch, `main` (O1 to O5, O6.1 #184) with the fixes #185, #186, #187 and #188 merged in (`MOM_POOL_PATIENCE` 500 ms) |
 | Where | the cloud development container, 4 CPUs, 16 GB, one fresh `docker compose -p momo1 --profile money-out` stack per pass (volumes removed): one money-out-middleware instance, the four bank middlewares and simulators, payout-adapter, ledger-api, ledger-worker, iam-api, Loki, Alloy, Grafana |
 | Routing | `MOM_ROUTING_MODE=active` (the compose default), the shipped `config/money-out/routing.yaml` |
 | Load | `scripts/load/money-out.js`: 5 payouts/s through payout-adapter for 10 min per scenario, about 3,000 per scenario |
@@ -111,7 +111,7 @@ The run was made four times. Each miss became its own fix, as the plan asks, and
 
 - **Pass 1** (the code as merged after O5 and O6.1): bank C slow put 76.3 % of `instant` within 60 s, a miss. Two causes. (1) Head-of-line blocking: a transfer waiting for C's full pool went back to the dispatcher's queue without its place moving, and the queue is read oldest first, 100 at a time, so once 100 transfers waited for C every other bank's transfers waited too (B and D transfers waited about 100 s for their first attempt). (2) A transfer waited for a full pool as long as its `sla_deadline` (15 min for `instant`) allowed, not its class's `target_p95` (60 s, TRD §9.5). Bank A down also missed SLI-3 (99.2 %): a degraded route with too few calls to judge never came back, and a transfer whose stored routes had all become unusable failed instead of being routed again. Fixes: #185 (no head-of-line blocking; the wait is bounded by the target), #186 (a degraded route with too few calls for a whole `health.window` comes back on the recovery ramp, `no_recent_calls`), #187 (when every remaining stored route is unusable, routing v2 runs again over the untried ones, `no_route_left`).
 - **Pass 2** (with #185's first commit, #186, #187): bank C slow reached 91.1 %, still a miss. About 160 transfers routed to C first waited up to the full 60 s for C's pool before trying another route. Fix: `MOM_POOL_PATIENCE`, a transfer received longer ago than that takes the next route with room. The container was restarted during this pass, so it stopped after four scenarios.
-- **Pass 3** (patience 2 s): bank C slow reached 98.4 %, but SLI-1's p99 rose to 2.2 s, over its 2 s target: SLI-1 counts from receipt to the first dispatch, so the 2 to 3.1 s that 172 transfers waited before spilling to D counted against it. Fix: the default patience is 500 ms (`fix/mom-pool-patience`). Stopped after three scenarios.
+- **Pass 3** (patience 2 s): bank C slow reached 98.4 %, but SLI-1's p99 rose to 2.2 s, over its 2 s target: SLI-1 counts from receipt to the first dispatch, so the 2 to 3.1 s that 172 transfers waited before spilling to D counted against it. Fix: the default patience is 500 ms (#188). Stopped after three scenarios.
 - **Pass 4** (500 ms, the final code): every scenario on a fresh stack.
 
 ## 6. Single-bank classes and `high_value` (T§3.3)
