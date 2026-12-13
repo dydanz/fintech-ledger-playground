@@ -279,3 +279,43 @@ The engine v2 spreads transfers on purpose (orchestrator O5.6, `routing.yaml` `d
 | `core_ack = pending` for long | payout-adapter's results consumer (`payout_results_poll`) | The adapter is down or behind. When it catches up, each result's ack follows, and redelivered results are deduplicated. |
 | New commands aren't received after every MOM instance was killed (not stopped) | Kafka's group `money-out-middleware`: `PreparingRebalance` | Wait. The killed consumers stay in the group until their 45 s session timeout (longer if Kafka restarted too), and nothing is consumed until then. The commands wait in Kafka and are delayed, not lost. |
 | `outbox.lag` warn | MOM's or payout-adapter's relay (`outbox.publish`) | Kafka is down. Committed changes wait in the outbox and are published once it's back. |
+
+## 5. Reading `/routes/health` and `/sla`
+
+The two ops reads behind most of the orchestrator's alerts (ARCHITECTURE §5). Both need a client from `MOM_CLIENTS`, and both only read.
+
+**`GET /routes/health`**: each MOM instance's view of every route, refreshed every `MOM_HEALTH_INTERVAL` (`refreshed_at`; `window` is `health.window`).
+
+```bash
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/routes/health | jq '.refreshed_at, .classes'
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/routes/health \
+  | jq -r '.routes[] | [.bank_middleware, .rail, .state, .state_reason, .breaker, .window.calls, .window.success_rate, .window.final_p95_ms] | @tsv'
+```
+
+| Field | Means |
+| :--- | :--- |
+| `routes[].state`, `state_reason`, `state_since` | `healthy`, `degraded` or `down`, and why (the `transfer.route_health` reasons: §3e). Routing in `active` mode keeps transfers on the best state while one remains |
+| `routes[].breaker`, `drained` | The stored breaker (§3) and an operator's drain (§3a). A breaker `OPEN` past its cooldown shows the route `healthy` (`breaker_closed`): the next call is its probe |
+| `routes[].window`, `day` | Calls, `success_rate`, `unknown_rate`, p50 and p95 to the first answer and to final, over `health.window` and over today. Under `health.min_calls` calls a route isn't judged on its own numbers |
+| `routes[].usage`, `pricing`, `quota` | Today's and this month's attempts and amount, the route's fee schedule, its daily cap (§3i) |
+| `classes[]` | Per service class: the routes `open` now (rails, windows, enabled) and those `up` (not `down`), and `status` (`ok`, `single_route`, `no_route`: §3k). INTRABANK doesn't count |
+
+`window` is the last `health.window` (5 min shipped), so just after a fault a route's numbers still count its minutes.
+
+**`GET /sla?from=&to=&class=`**: SLI-1 to SLI-5 for the transfers received in `[from, to)` (RFC 3339 or a date; default the last 24 h, at most 31 days), per class, computed from the transfers table: `transfers` counts every one, the final-time and success SLIs only those already final (`terminal`).
+
+```bash
+curl -s -H "Authorization: Bearer $TOK" "http://127.0.0.1:8085/sla?from=$(date -u -d '-1 hour' +%FT%TZ)&to=$(date -u +%FT%TZ)" \
+  | jq '.classes[] | {service_class, transfers, terminal, attainment, final_p95_ms, success_ratio, ambiguity_ratio, cost_efficiency, single_bank_middleware}'
+```
+
+| Field | SLI | Target (ARCHITECTURE §5.5) |
+| :--- | :--- | :--- |
+| `decision_p50_ms`, `decision_p99_ms` | SLI-1: received to the first dispatch | p99 < 2 s |
+| `attainment` (`met` / `with_target`), `final_p50/p95/p99_ms` | SLI-2: final within the target the transfer was received with | `instant` 95 %, `high_value` 95 % |
+| `success_ratio` | SLI-3: `SUCCEEDED` over terminal, beneficiary refusals left out | ≥ 99.5 % |
+| `ambiguity_ratio` (`reviewed` / `transfers`) | SLI-4: parked in `NEEDS_MANUAL_REVIEW` | < 0.1 % |
+| `cost_efficiency`, `avg_cost` | SLI-5: cost paid over the cheapest kept route's expected cost | reported |
+| `routes`, `single_bank_middleware` | Which routes the class used; its one bank when it used only one (TRD §3.3) | – |
+
+A class whose rails are all closed (for example `high_value` outside SKNBI and RTGS hours) fails `CUTOFF`: its `success_ratio` is then 0 while `attainment` stays 1, because failing at once is final within the target. Read the two together. The O6.2 SLA report (`2026-12-13 Orchestrator SLA Report.md`) shows both for every fault it ran.
