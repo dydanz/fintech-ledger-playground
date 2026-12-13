@@ -1,0 +1,40 @@
+ Container momo1-k6-run-6c6198a244f1 Creating 
+ Container momo1-k6-run-6c6198a244f1 Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3001    4.961677/s
+    checks_succeeded...: 100.00% 3001 out of 3001
+    checks_failed......: 0.00%   0 out of 3001
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=13.26ms min=3.5ms  med=11.03ms max=244.12ms p(90)=16.12ms p(95)=18.85ms
+      { expected_response:true }...: avg=13.26ms min=3.5ms  med=11.03ms max=244.12ms p(90)=16.12ms p(95)=18.85ms
+    http_req_failed................: 0.00%  0 out of 3061
+      { scenario:payouts }.........: 0.00%  0 out of 3001
+    http_reqs......................: 3061   5.060877/s
+
+    EXECUTION
+    iteration_duration.............: avg=12.43ms min=6.92ms med=11.53ms max=41.52ms  p(90)=16.59ms p(95)=18.97ms
+    iterations.....................: 3001   4.961677/s
+    vus............................: 0      min=0         max=0 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+

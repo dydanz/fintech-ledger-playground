@@ -1,0 +1,40 @@
+ Container momo1-k6-run-b4fb705d05d4 Creating 
+ Container momo1-k6-run-b4fb705d05d4 Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3000    4.960666/s
+    checks_succeeded...: 100.00% 3000 out of 3000
+    checks_failed......: 0.00%   0 out of 3000
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=12.13ms min=3.28ms med=10.1ms  max=238.57ms p(90)=13.89ms p(95)=16.05ms
+      { expected_response:true }...: avg=12.13ms min=3.28ms med=10.1ms  max=238.57ms p(90)=13.89ms p(95)=16.05ms
+    http_req_failed................: 0.00%  0 out of 3060
+      { scenario:payouts }.........: 0.00%  0 out of 3000
+    http_reqs......................: 3060   5.059879/s
+
+    EXECUTION
+    iteration_duration.............: avg=11.25ms min=6.94ms med=10.55ms max=35.77ms  p(90)=14.32ms p(95)=16.36ms
+    iterations.....................: 3000   4.960666/s
+    vus............................: 0      min=0         max=0 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+

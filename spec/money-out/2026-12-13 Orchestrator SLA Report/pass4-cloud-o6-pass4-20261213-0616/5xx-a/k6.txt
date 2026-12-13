@@ -1,0 +1,40 @@
+ Container momo1-k6-run-de7271acd3ad Creating 
+ Container momo1-k6-run-de7271acd3ad Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3001    4.960575/s
+    checks_succeeded...: 100.00% 3001 out of 3001
+    checks_failed......: 0.00%   0 out of 3001
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=12.66ms min=3.33ms med=10.5ms  max=282.1ms p(90)=14.98ms p(95)=17.24ms
+      { expected_response:true }...: avg=12.66ms min=3.33ms med=10.5ms  max=282.1ms p(90)=14.98ms p(95)=17.24ms
+    http_req_failed................: 0.00%  0 out of 3061
+      { scenario:payouts }.........: 0.00%  0 out of 3001
+    http_reqs......................: 3061   5.059753/s
+
+    EXECUTION
+    iteration_duration.............: avg=11.74ms min=7.09ms med=10.97ms max=36.87ms p(90)=15.48ms p(95)=17.52ms
+    iterations.....................: 3001   4.960575/s
+    vus............................: 0      min=0         max=0 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+
