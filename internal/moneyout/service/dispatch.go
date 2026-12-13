@@ -41,6 +41,11 @@ type DispatchConfig struct {
 	// (MOM_DISPATCH_WAIT, O5.3); the rest finish in the background. 0: it
 	// waits for all of them.
 	RunWait time.Duration
+	// PoolPatience is how long after it was received a transfer waits for
+	// its best route's full pool (MOM_POOL_PATIENCE, O6.2); after that, in
+	// active mode, it takes the next route with room. 0: no limit but the
+	// class's target and the deadline.
+	PoolPatience time.Duration
 }
 
 // Dispatch sends attempts, inquires open ones and applies bank events
@@ -205,7 +210,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 				if waitAt < 0 {
 					waitAt = idx
 				}
-				if d.waitFits(t, c, now.Add(poolRetry)) {
+				if d.waitFits(t, c, now) {
 					idx = waitAt
 					break
 				}
