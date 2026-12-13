@@ -442,15 +442,17 @@ func TestLoadMoneyOutPolicies(t *testing.T) {
 	t.Setenv("MOM_DATABASE_URL", "postgres://x/money_out")
 	t.Setenv("MOM_CLIENTS", "ops:9d121d994c8c0ac8cc7786f5c0c775588c389b87416c38dd89acdefde3757d21")
 	cfg, err := config.LoadMoneyOut()
-	if err != nil || cfg.PolicyReload != 5*time.Second || cfg.PolicyMaxDays != 90 || cfg.DeferRecheck != 30*time.Second || cfg.DispatchWait != time.Second {
-		t.Fatalf("defaults = %s %d %s %s, %v", cfg.PolicyReload, cfg.PolicyMaxDays, cfg.DeferRecheck, cfg.DispatchWait, err)
+	if err != nil || cfg.PolicyReload != 5*time.Second || cfg.PolicyMaxDays != 90 || cfg.DeferRecheck != 30*time.Second || cfg.DispatchWait != time.Second ||
+		cfg.PoolPatience != 2*time.Second {
+		t.Fatalf("defaults = %s %d %s %s %s, %v", cfg.PolicyReload, cfg.PolicyMaxDays, cfg.DeferRecheck, cfg.DispatchWait, cfg.PoolPatience, err)
 	}
 	t.Setenv("MOM_POLICY_RELOAD", "1s")
 	t.Setenv("MOM_POLICY_MAX_DAYS", "30")
 	t.Setenv("MOM_DEFER_RECHECK", "2s")
 	t.Setenv("MOM_DISPATCH_WAIT", "300ms")
+	t.Setenv("MOM_POOL_PATIENCE", "5s")
 	if cfg, err = config.LoadMoneyOut(); err != nil || cfg.PolicyReload != time.Second || cfg.PolicyMaxDays != 30 || cfg.DeferRecheck != 2*time.Second ||
-		cfg.DispatchWait != 300*time.Millisecond {
+		cfg.DispatchWait != 300*time.Millisecond || cfg.PoolPatience != 5*time.Second {
 		t.Fatalf("overrides = %s %d %s %s, %v", cfg.PolicyReload, cfg.PolicyMaxDays, cfg.DeferRecheck, cfg.DispatchWait, err)
 	}
 	for _, bad := range []string{"0", "367"} {
