@@ -286,3 +286,96 @@ func TestBreakerRefusalGivesPlaceBack(t *testing.T) {
 		t.Fatalf("with A's breaker closed: %+v, want bmw-a (its place given back)", as)
 	}
 }
+
+// O6.2 (T§9.5): a batch's worth of transfers waiting for one slow bank's
+// full pool doesn't hold back the other banks'. Bank C (concurrency 1)
+// holds its calls; four transfers hinted to C fill more than a run's batch
+// (2) while they wait. Transfers to bank A received after them still go out
+// on the next runs: a waiting transfer comes up again only after
+// poolRecheck, behind the others. Before, every run listed the same oldest
+// waiting transfers and nothing else went out until C drained.
+func TestFullPoolDoesNotStarveOtherBanks(t *testing.T) {
+	e := newDispatchEnv(t, dopts{routes: withLimits(hintRoutes, "bmw-c", "{concurrency: 1}"), mode: service.RoutingActive,
+		health: &liveHealth{}, runWait: 100 * time.Millisecond, batch: 2})
+	e.banks["bmw-c"].delay = 3 * time.Second
+	var slow []string
+	for range 4 {
+		slow = append(slow, e.receiveHint("bmw-c", "750965.00"))
+	}
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.dispatch.RunDispatch(e.ctx); err != nil { // C's one place taken, one waits
+		t.Fatal(err)
+	}
+	var fast []string
+	for range 2 {
+		fast = append(fast, e.receiveAt("022", "750965.00"))
+	}
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ {
+		if err := e.dispatch.RunDispatch(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, id := range fast {
+		if as := e.attempts(id); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
+			t.Fatalf("transfer to A %s: %+v after 6 runs with C's transfers waiting, want one attempt through bmw-a", id, as)
+		}
+	}
+	if n := e.banks["bmw-c"].calls(); n != 1 {
+		t.Fatalf("bank C got %d calls while hung, want 1 (its pool)", n)
+	}
+	for _, id := range append(fast, slow...) {
+		e.drive(id, transfer.Succeeded)
+	}
+}
+
+// O6.2 (T§9.5): a full pool is waited for only while the transfer can
+// still be final within its class's target (sla_target_ms), not just by
+// its deadline. C's pool is held; a transfer hinted to C with its deadline
+// far off (15 min) but its 60 s target nearly spent takes bank A at once.
+func TestFullPoolWaitBoundedByTarget(t *testing.T) {
+	health := &liveHealth{}
+	health.set("bmw-c/BIFAST", routing.RouteHealth{State: "healthy", Calls: 50, Finals: 50, FinalP95: 500 * time.Millisecond})
+	health.set("bmw-a/BIFAST", routing.RouteHealth{State: "healthy", Calls: 50, Finals: 50, FinalP95: 100 * time.Millisecond})
+	e := newDispatchEnv(t, dopts{routes: withLimits(hintRoutes, "bmw-c", "{concurrency: 1}"), mode: service.RoutingActive,
+		health: health, runWait: 100 * time.Millisecond})
+	e.banks["bmw-c"].delay = 1500 * time.Millisecond
+	hung := e.receiveHint("bmw-c", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	waits, late := e.receiveHint("bmw-c", "750965.00"), e.receiveHint("bmw-c", "750965.00")
+	if err := e.router.Run(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Received 59 s ago: 1 s of its 60 s target left, its deadline 14 min
+	// away. (This env's intake records no target: set both, as a received
+	// instant transfer has them.)
+	if _, err := e.store.DB().Exec(e.ctx, `UPDATE transfers SET sla_target_ms = 60000, sla_deadline = now() + interval '14 min',
+		created_at = CASE WHEN transfer_id = $1 THEN now() - interval '59 s' ELSE created_at END WHERE transfer_id IN ($1, $2)`, late, waits); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if as := e.attempts(late); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
+		t.Fatalf("transfer at its target: %+v, want one attempt through bmw-a at once", as)
+	}
+	if as := e.attempts(waits); len(as) != 0 {
+		t.Fatalf("transfer with its target ahead: %+v, want it waiting for C's pool", as)
+	}
+	for _, id := range []string{hung, late, waits} {
+		e.drive(id, transfer.Succeeded)
+	}
+	if as := e.attempts(waits); len(as) != 1 || as[0].BankMiddleware != "bmw-c" {
+		t.Fatalf("waiting transfer: %+v, want one attempt through bmw-c", as)
+	}
+}

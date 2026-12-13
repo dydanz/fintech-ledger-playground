@@ -191,7 +191,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 		// Its bank middleware's pool (O5.3), then the breaker of each
 		// candidate decide, now (P§3.3): an open one is skipped for this new
 		// attempt. A full pool keeps the transfer for a later run, unless
-		// waiting would break its deadline: then the next route with room.
+		// waiting would miss its target or deadline: then the next route with room.
 		// Then the route's daily quota (O5.6, T§9.7): the claim counts the
 		// attempt in route_usage_daily unless the cap is used up, and a
 		// used-up route is skipped like an open breaker.
@@ -205,7 +205,7 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 				if waitAt < 0 {
 					waitAt = idx
 				}
-				if d.fits(t, c, now.Add(poolRetry)) {
+				if d.waitFits(t, c, now.Add(poolRetry)) {
 					idx = waitAt
 					break
 				}
@@ -247,16 +247,20 @@ func (d *Dispatch) dispatchOne(ctx context.Context, id string) error {
 			break
 		}
 		if slot == "" && waitAt >= 0 { // only full pools, or none with room left: wait for one
-			idx = waitAt
+			// A pool frees within a call: it comes up again at a later run,
+			// behind the others (poolRecheck).
+			retries := t.SameNodeRetries
+			if waitAt != t.CandidateIndex {
+				retries = 0
+			}
+			at := now.Add(poolRecheck)
+			return tx.SetDispatchPlan(ctx, t.ID, waitAt, retries, &at)
 		}
 		if idx != t.CandidateIndex {
 			if err := tx.SetDispatchPlan(ctx, t.ID, idx, 0, nil); err != nil {
 				return err
 			}
 			t.CandidateIndex, t.SameNodeRetries = idx, 0
-		}
-		if slot == "" && waitAt >= 0 {
-			return nil // a pool frees within a call: a later run
 		}
 		if t.CandidateIndex >= len(cands) { // nothing left to try
 			if d.mode == RoutingActive && waits(t) { // a hard pin (O4.3), or a deferrable class's closed routes (O5.5), may wait

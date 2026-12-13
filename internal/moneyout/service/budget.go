@@ -37,6 +37,27 @@ func (d *Dispatch) fits(t repository.Transfer, route routing.Candidate, at time.
 		BankCode: t.BankCode, Now: at, ServiceClass: t.ServiceClass, Deadline: *t.SLADeadline}, route)
 }
 
+// waitFits says whether waiting until at for route's full pool still lets
+// the transfer be final within its class's target (SLI-2, sla_target_ms
+// from when it was received), or by its deadline when that comes first. A
+// full pool is waited for only while it does; after that the transfer takes
+// the next route with room (T§9.5). The deadline alone would let an
+// instant transfer wait 15 min behind a slow bank, missing a 60 s target
+// for every transfer it holds (O6.2's delay-c run). Outside active mode it
+// waits, as before.
+func (d *Dispatch) waitFits(t repository.Transfer, route routing.Candidate, at time.Time) bool {
+	if d.mode != RoutingActive {
+		return true
+	}
+	if t.SLATargetMs != nil {
+		target := t.CreatedAt.Add(time.Duration(*t.SLATargetMs) * time.Millisecond)
+		if t.SLADeadline == nil || target.Before(*t.SLADeadline) {
+			t.SLADeadline = &target
+		}
+	}
+	return d.fits(t, route, at)
+}
+
 // noTime is transfer.sla no_time: the budget stopped step (same_node_retry,
 // failover or deferral) on route.
 func (d *Dispatch) noTime(t repository.Transfer, attemptNo int, route routing.Candidate, step string, reason contract.Reason) note {

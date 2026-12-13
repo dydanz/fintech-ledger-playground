@@ -137,6 +137,8 @@ type dopts struct {
 	runWait time.Duration
 	// usage is the chains' usage view (route_quota, O5.6); nil: none.
 	usage routing.UsageView
+	// batch is DispatchConfig.Batch; 0: the default (100).
+	batch int
 }
 
 func newDispatchEnv(t *testing.T, o dopts) *denv {
@@ -207,7 +209,7 @@ func newDispatchEnv(t *testing.T, o dopts) *denv {
 	e.router = service.NewRouter(e.store, src, time.Now).WithMode(o.mode).WithDeferRecheck(o.deferRecheck)
 	e.src, e.mode = src, o.mode
 	e.dcfg = service.DispatchConfig{InquiryInterval: 20 * time.Millisecond, InquiryFor: o.inquiryFor, StaleDispatch: 300 * time.Millisecond,
-		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8, DeferRecheck: o.deferRecheck, RunWait: o.runWait}
+		RetryBase: o.retryBase, RetryMax: 4 * o.retryBase, Concurrency: 8, DeferRecheck: o.deferRecheck, RunWait: o.runWait, Batch: o.batch}
 	e.dispatch = service.NewDispatch(e.store, src, client, e.dcfg).WithMode(o.mode)
 	if e.breakers != nil {
 		e.dispatch.WithBreakers(e.breakers)

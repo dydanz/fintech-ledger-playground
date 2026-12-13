@@ -20,9 +20,17 @@ import (
 
 // poolRetry is how soon a transfer whose route's pool is full is expected
 // to be tried again (the dispatcher runs every 200 ms; a pool frees within
-// a call): if waiting that long would break its deadline, it takes the next
-// route that has room instead.
+// a call): if waiting that long would miss its class's target or its
+// deadline (waitFits), it takes the next route that has room instead.
 const poolRetry = time.Second
+
+// poolRecheck is when a transfer waiting for a full pool comes up again
+// (next_dispatch_at), about one dispatcher run: until then it holds no
+// place in a run's batch, and it goes behind the transfers routed before
+// it came back. Without it, a batch's worth of transfers waiting for one
+// slow bank filled every run's batch (ListDispatchable takes the oldest
+// by updated_at), and no other bank's transfer went out (O6.2).
+const poolRecheck = 200 * time.Millisecond
 
 type pools struct {
 	mu       sync.Mutex
