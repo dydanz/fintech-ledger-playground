@@ -1,0 +1,21 @@
+03:12:37Z faults cleared on a, b, c, d
+ Container momo1-bank-sim-a-1 Stopping 
+ Container momo1-bank-sim-a-1 Stopped 
+03:12:37Z bank a: simulator stopped
+ Container momo1-money-out-keys-init-1 Starting 
+ Container momo1-money-out-keys-init-1 Started 
+ Container momo1-money-out-keys-init-1 Waiting 
+ Container momo1-money-out-keys-init-1 Exited 
+ Container momo1-bank-sim-a-1 Starting 
+ Container momo1-bank-sim-a-1 Started 
+ Container momo1-bank-sim-a-1 Running 
+ Container momo1-money-out-keys-init-1 Starting 
+ Container momo1-money-out-keys-init-1 Started 
+ Container momo1-money-out-keys-init-1 Waiting 
+ Container momo1-money-out-keys-init-1 Exited 
+ Container momo1-bank-sim-a-1 Waiting 
+ Container momo1-money-out-keys-init-1 Waiting 
+ Container momo1-money-out-keys-init-1 Exited 
+ Container momo1-bank-sim-a-1 Healthy 
+03:22:49Z bank a: simulator started
+03:22:49Z faults cleared on a, b, c, d

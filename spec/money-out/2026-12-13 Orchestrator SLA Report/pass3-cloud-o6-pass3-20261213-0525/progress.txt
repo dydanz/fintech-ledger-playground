@@ -1,0 +1,10 @@
+== 05:26:48Z healthy: k6 at 5/s for 10m (from 2026-12-13T05:26:48Z)
+== 05:36:54Z healthy: k6 exit 0; draining 90s
+== 05:38:24Z healthy: saved /sla [2026-12-13T05:26:48Z, 2026-12-13T05:38:24Z) and /routes/health
+== 05:38:24Z delay-a: k6 at 5/s for 10m (from 2026-12-13T05:38:24Z)
+== 05:48:30Z delay-a: k6 exit 0; draining 90s
+== 05:50:00Z delay-a: saved /sla [2026-12-13T05:38:24Z, 2026-12-13T05:50:00Z) and /routes/health
+== 05:50:00Z delay-c: k6 at 5/s for 10m (from 2026-12-13T05:50:00Z)
+== 06:00:06Z delay-c: k6 exit 0; draining 90s
+== 06:01:36Z delay-c: saved /sla [2026-12-13T05:50:00Z, 2026-12-13T06:01:36Z) and /routes/health
+== 06:01:36Z 5xx-a: k6 at 5/s for 10m (from 2026-12-13T06:01:36Z)

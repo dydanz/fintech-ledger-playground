@@ -1,0 +1,45 @@
+-- select * from route_usage_daily order by 1,2,3
+  bank_middleware  |   rail    | business_date | count |    amount    
+-------------------+-----------+---------------+-------+--------------
+ bank-middleware-a | BIFAST    | 2026-12-13    |  2539 |  49999999774
+ bank-middleware-a | RTOL      | 2026-12-13    |  5114 |   2604304082
+ bank-middleware-b | INTRABANK | 2026-12-13    |  4925 |   2480254556
+ bank-middleware-c | BIFAST    | 2026-12-13    |  9459 | 250410363769
+ bank-middleware-d | BIFAST    | 2026-12-13    |  9450 | 206597867997
+(5 rows)
+
+-- with x as (select a.created_at, a.status, t.amount, sum(t.amount) filter (where a.status<>'FAILED') over (order by a.created_at) cum from attempts a join transfers t using (transfer_id) where a.bank_middleware='bank-middleware-a' and a.rail='BIFAST' and a.usage_date='2026-12-13') select created_at, status, amount, cum from x order by created_at desc limit 5
+          created_at           |  status   | amount |     cum     
+-------------------------------+-----------+--------+-------------
+ 2026-12-13 07:39:33.788992+00 | SUCCEEDED |  11969 | 49999999774
+ 2026-12-13 07:31:07.617528+00 | SUCCEEDED |  11167 | 49999987805
+ 2026-12-13 07:30:41.394162+00 | SUCCEEDED | 136989 | 49999976638
+ 2026-12-13 07:29:55.176257+00 | SUCCEEDED | 922984 | 49999839649
+ 2026-12-13 07:29:44.927504+00 | SUCCEEDED | 962056 | 49998916665
+(5 rows)
+
+-- select bank_middleware||'/'||rail r, status, reason, reached_bank, (unknown_at is not null) was_unknown, count(*), round(avg(extract(epoch from final_at-created_at))::numeric,1) avg_final_s from attempts where created_at between '2026-12-13 07:50:44Z' and '2026-12-13 08:02:21Z' and bank_middleware='bank-middleware-a' group by 1,2,3,4,5 order by 1
+           r            |  status   | reason | reached_bank | was_unknown | count | avg_final_s 
+------------------------+-----------+--------+--------------+-------------+-------+-------------
+ bank-middleware-a/RTOL | SUCCEEDED |        | t            | t           |    23 |        17.7
+(1 row)
+
+-- select bank_middleware||'/'||rail r, status, reason, reached_bank, (unknown_at is not null) was_unknown, count(*), round(avg(extract(epoch from final_at-created_at))::numeric,1) avg_final_s from attempts where created_at between '2026-12-13 08:02:21Z' and '2026-12-13 08:13:57Z' and bank_middleware='bank-middleware-c' group by 1,2,3,4,5 order by 1
+            r             | status | reason | reached_bank | was_unknown | count | avg_final_s 
+--------------------------+--------+--------+--------------+-------------+-------+-------------
+ bank-middleware-c/BIFAST | FAILED | OTHER  | t            | t           |    14 |       130.7
+(1 row)
+
+-- select bank_middleware||'/'||rail r, status, reason, reached_bank, (unknown_at is not null) was_unknown, count(*), round(avg(extract(epoch from final_at-created_at))::numeric,1) avg_final_s from attempts where created_at between '2026-12-13 08:13:57Z' and '2026-12-13 08:25:33Z' and bank_middleware='bank-middleware-d' group by 1,2,3,4,5 order by 1
+            r             |  status   | reason | reached_bank | was_unknown | count | avg_final_s 
+--------------------------+-----------+--------+--------------+-------------+-------+-------------
+ bank-middleware-d/BIFAST | SUCCEEDED |        | t            | t           |    23 |        25.5
+(1 row)
+
+-- select state, count(*) from transfers group by 1
+   state   | count 
+-----------+-------
+ FAILED    |  1579
+ SUCCEEDED | 31430
+(2 rows)
+

@@ -1,0 +1,40 @@
+ Container momo1-k6-run-2eac6d448e3c Creating 
+ Container momo1-k6-run-2eac6d448e3c Created 
+
+
+  █ THRESHOLDS 
+
+    checks{scenario:payouts}
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_failed{scenario:payouts}
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3001    4.96252/s
+    checks_succeeded...: 100.00% 3001 out of 3001
+    checks_failed......: 0.00%   0 out of 3001
+
+    ✓ payout accepted (201)
+
+    HTTP
+    http_req_duration..............: avg=11.68ms min=3.4ms  med=9.62ms  max=234.89ms p(90)=13.36ms p(95)=14.99ms
+      { expected_response:true }...: avg=11.68ms min=3.4ms  med=9.62ms  max=234.89ms p(90)=13.36ms p(95)=14.99ms
+    http_req_failed................: 0.00%  0 out of 3061
+      { scenario:payouts }.........: 0.00%  0 out of 3001
+    http_reqs......................: 3061   5.061737/s
+
+    EXECUTION
+    iteration_duration.............: avg=10.79ms min=6.99ms med=10.06ms max=52.28ms  p(90)=13.77ms p(95)=15.24ms
+    iterations.....................: 3001   4.96252/s
+    vus............................: 0      min=0         max=0 
+    vus_max........................: 20     min=20        max=20
+
+    NETWORK
+    data_received..................: 1.7 MB 2.9 kB/s
+    data_sent......................: 1.2 MB 2.0 kB/s
+
+
+

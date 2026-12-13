@@ -1,0 +1,25 @@
+== 02:14:31Z healthy: k6 at 5/s for 10m (from 2026-12-13T02:14:31Z)
+== 02:24:38Z healthy: k6 exit 0; draining 90s
+== 02:26:12Z healthy: saved /sla [2026-12-13T02:14:31Z, 2026-12-13T02:26:08Z) and /routes/health
+== 02:26:12Z delay-a: k6 at 5/s for 10m (from 2026-12-13T02:26:12Z)
+== 02:36:18Z delay-a: k6 exit 0; draining 90s
+== 02:37:48Z delay-a: saved /sla [2026-12-13T02:26:12Z, 2026-12-13T02:37:48Z) and /routes/health
+== 02:37:48Z delay-c: k6 at 5/s for 10m (from 2026-12-13T02:37:48Z)
+== 02:47:54Z delay-c: k6 exit 0; draining 90s
+== 02:49:24Z delay-c: saved /sla [2026-12-13T02:37:48Z, 2026-12-13T02:49:24Z) and /routes/health
+== 02:49:24Z 5xx-a: k6 at 5/s for 10m (from 2026-12-13T02:49:24Z)
+== 02:59:30Z 5xx-a: k6 exit 0; draining 90s
+== 03:01:00Z 5xx-a: saved /sla [2026-12-13T02:49:24Z, 2026-12-13T03:01:00Z) and /routes/health
+== 03:01:00Z delay-d: k6 at 5/s for 10m (from 2026-12-13T03:01:00Z)
+== 03:11:06Z delay-d: k6 exit 0; draining 90s
+== 03:12:37Z delay-d: saved /sla [2026-12-13T03:01:00Z, 2026-12-13T03:12:36Z) and /routes/health
+== 03:12:37Z down-a: k6 at 5/s for 10m (from 2026-12-13T03:12:37Z)
+== 03:22:49Z down-a: k6 exit 0; draining 90s
+== 03:24:20Z down-a: saved /sla [2026-12-13T03:12:37Z, 2026-12-13T03:24:19Z) and /routes/health
+== 03:24:20Z down-c: k6 at 5/s for 10m (from 2026-12-13T03:24:20Z)
+== 03:34:32Z down-c: k6 exit 0; draining 90s
+== 03:36:03Z down-c: saved /sla [2026-12-13T03:24:20Z, 2026-12-13T03:36:02Z) and /routes/health
+== 03:36:04Z down-d: k6 at 5/s for 10m (from 2026-12-13T03:36:04Z)
+== 03:46:19Z down-d: k6 exit 0; draining 90s
+== 03:47:49Z down-d: saved /sla [2026-12-13T03:36:04Z, 2026-12-13T03:47:49Z) and /routes/health
+== 03:47:49Z done: load-results/money-out-cloud-o6-20261213-0214/report.md
