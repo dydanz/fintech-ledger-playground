@@ -1822,6 +1822,100 @@
         }
       ],
       "description": "Orchestrator O5.6 (T§9.7): a route's daily quota (routing.yaml bank_middlewares[].quota: daily_amount, daily_count, per WIB business date) is used up. Logged once per route and date by each instance's router (step route: the route_quota filter skipped it, on the instance's snapshot) and dispatcher (step claim: the attempt's claim found it used up, so the transfer took the next route, journal skipped_quota). Transfers go to the other routes until the date changes, or until an attempt that never reached the bank gives its usage back. A quota is usually prefunded liquidity: top up the source account and raise the quota, or expect the route's traffic elsewhere. GET /routes/health shows usage.today against quota."
+    },
+    {
+      "id": 49,
+      "type": "timeseries",
+      "title": "Orchestrator: SLI-2 error budget burn rate per class (1 h and 5 min; money-out-sla-burn pages at 14× on both)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 209
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 14
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | sla_met=\"false\" [1h])) / sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | sla_met=~\"true|false\" [1h])) / 0.05",
+          "legendFormat": "{{service_class}} 1 h"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | sla_met=\"false\" [5m])) / sum by (service_class) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.state_change\" | to_state=~\"SUCCEEDED|FAILED\" | sla_met=~\"true|false\" [5m])) / 0.05",
+          "legendFormat": "{{service_class}} 5 min"
+        }
+      ],
+      "description": "Orchestrator O6.1 (T§11.3): how fast each class spends its SLI-2 error budget. The share of terminal transfers final later than the class's target_p95 (transfer.state_change sla_met false), divided by the budget: sla_met is a 95 % objective, so the budget is 5 % and 1 means spending it exactly over 28 days. The alert money-out-sla-burn pages when both lines are above 14 (70 % late) with at least 10 transfers in the hour. RUNBOOK §3k."
+    },
+    {
+      "id": 50,
+      "type": "timeseries",
+      "title": "Orchestrator: classes down to one route or none in their hours (transfer.class_routes)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 217
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (service_class, reason, outcome) (count_over_time({service=\"money-out-middleware\"} | json | event=\"transfer.class_routes\" [1h]))",
+          "legendFormat": "{{service_class}} {{outcome}} {{reason}}"
+        }
+      ],
+      "description": "Orchestrator O6.1 (T§11.3): each MOM instance logs transfer.class_routes when a class in its hours (its rails in routing.yaml, inside their windows, INTRABANK left out) comes down to one route not down (failure single_route) or none (failure no_route), and when it has two again or its hours end (success). The alert money-out-single-route raises a ticket while the last line is a failure, after 5 min. GET /routes/health classes shows the routes. RUNBOOK §3k."
     }
   ]
 }

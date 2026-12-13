@@ -249,6 +249,23 @@ The engine v2 spreads transfers on purpose (orchestrator O5.6, `routing.yaml` `d
 - **A route far over `max_share` for long**: no other healthy route can take that class (check `GET /routes/health`).
 - **A client must always get one route**: give it a pin or prefer (§3d); the distribution never moves a transfer a client policy or a routing hint applies to.
 
+## 3k. An SLA burn, or a class down to one route
+
+**`money-out-sla-burn` (page)**: a service class's transfers are reaching `SUCCEEDED` or `FAILED` later than its `target_p95` in `routing.yaml` (`sla_met` false on `transfer.state_change`) for over 70 % of them, both over the last hour and the last 5 minutes, with at least 10 in the hour (orchestrator O6.1). That spends a 28-day error budget (5 % late) in two days. One alert per class.
+
+1. **Which routes is the class on?** `GET /routes/health` lists, per class, the routes open now and those not down (`classes`), and every route's `state`:
+   ```bash
+   curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8085/routes/health | jq '.classes[], (.routes[] | select(.state != "healthy"))'
+   curl -s -H "Authorization: Bearer $TOK" "http://127.0.0.1:8085/sla?class=instant" | jq
+   ```
+2. **A degraded or down route** (§3e): routing already avoids it while another route remains. If transfers still went there before it degraded, they're slow on that bank: their inquiries finish them, nothing to force. Drain it if the bank confirms an incident (§3a).
+3. **Every route of the class slow**: look for a common cause on the dashboard's "Orchestrator" row: bulkheads full (§3g), MOM's own jobs behind (dispatcher, inquiries), or a closed window (§3h).
+4. **Transfers parked or failing at the deadline**: §3f.
+
+**`money-out-single-route` (ticket)**: a class in its hours has only one route not `down` (`single_route`), or none (`no_route`), on `transfer.class_routes`; the others' breakers are open, they're drained, or in maintenance. Transfers still go out on the one left, but the class's SLA now rests on that bank (T§3.3). `GET /routes/health` `classes` shows which. Undrain a route drained by mistake (§3a), or follow the bank's incident; INTRABANK doesn't count (it carries only its own bank's customers). It clears when two routes are up again, or the class's hours end.
+
+**`money-out-route-degraded` (ticket)**: a route has been `degraded` for over 15 minutes: §3e.
+
 ## 4. Other alerts and stuck work
 
 | Alert / sign | Look at | Usually |
