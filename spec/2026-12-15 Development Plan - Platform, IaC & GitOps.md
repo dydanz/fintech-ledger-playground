@@ -7,22 +7,23 @@
 | **Status** | **Draft for review.** The TRD was merged 2026-12-14 (#191) with its §18 questions open. This plan takes every §18 recommendation (Q1–Q12) as accepted; say so in the review if any should differ (the ones that change the most are listed in [§0](#0-what-this-plan-assumes)). Execution: **native**, with a manual gate (full regression, a summary on the phase issue, your go-ahead) after every phase. |
 | **Date** | 2026-12-15 |
 | **Spec** | [TRD: Platform, IaC & GitOps](<2026-12-13 TRD - Platform, IaC & GitOps.md>), cited `§n`; [Ledger TRD](<2026-11-06 TRD - Immutable Ledger & Event-Sourced Balance System.md>), cited `L§n`; [Chaos Runbook](<2026-11-09 Chaos Runbook - Immutable Ledger.md>), cited `C§n` |
-| **Repos** | `github.com/dydanz/fintech-ledger-playground` (the app repo), from `main` at `fa20aa6`; `github.com/dydanz/fintech-ledger-platform` (the platform repo, created in K2.1) |
+| **Repo** | `github.com/dydanz/fintech-ledger-playground`, from `main` at `fa20aa6`. **One repository** (your decision, 2026-12-15): the platform code lives under `platform/`, beside the app. |
 
 **Goal:** one `terraform apply` on an Apple Silicon Mac gives a kind cluster that configures itself from Git, runs the whole stack in DMZ, app and data zones with default-deny networking, signed images only and per-service identity, and receives every merged change without a manual step; the same modules and overlays plan cleanly for GKE and EKS on every PR, at no cost (§2).
 
 **Architecture:**
 - Terraform owns what is outside the cluster and hands over to Flux once; Flux owns everything inside (§3 P1). No workload is a Terraform resource.
-- The app repo gains `deploy/k8s/` (Kustomize base, the money-out component, overlays per environment and zone) and three workflows (`images.yml`, `k8s-manifests.yml`, `kind-e2e.yml`). The platform repo holds Terraform, `clusters/<env>` and the platform add-ons (§4.2).
+- One repository (§4.2 as amended). `deploy/k8s/` holds the app manifests (Kustomize base, the money-out component, overlays per environment and zone); `platform/` holds Terraform, `platform/clusters/<env>` and the platform add-ons. Workflows are path-filtered so a change to one side only runs the checks that cover it.
+- Local image updates need no Git write: Flux Operator's ResourceSet image automation reads the newest GHCR tag in the cluster and sets it, so no bot commits land on `main` and the laptop holds no push credential (Q6 as amended). Cloud environments are promoted by PRs that change `platform/clusters/<env>`.
 - CI builds, scans, signs and publishes images, and records desired state in Git. It never holds cluster credentials; the only cluster CI touches is the throwaway kind cluster on its own runner (§13.1).
 - Compose stays: it is the inner loop and the existing CI e2e. Kubernetes is a second description of the same stack, kept in step by a parity check (§16 R13).
 - No application behaviour, API or log event changes (§2 non-goals). The app-repo changes are build and test tooling only: Dockerfile platform args, a migrations image, a runtime switch in the smoke scripts and the money-out e2e harness.
 
-**Tech stack:** Terraform ≥ 1.7 (`terraform test` with mock providers), providers `tehcyx/kind`, `kreuzwerger/docker`, `hashicorp/kubernetes`, `hashicorp/tls`, `hashicorp/google`, `hashicorp/aws`; kind v0.31 (Kubernetes 1.35); cloud-provider-kind; Flux Operator with a `FluxInstance` (Flux ≥ 2.7); Kustomize; kubeconform; Kyverno and its CLI; CloudNativePG; Strimzi 1.x; External Secrets Operator 2.x; cert-manager; Istio ambient; Grafana, Loki, Alloy (as compose), kube-prometheus-stack; docker buildx, trivy, cosign; tflint; Renovate. Versions as §Appendix B, pinned in the platform repo's `mise.toml`.
+**Tech stack:** Terraform ≥ 1.7 (`terraform test` with mock providers), providers `tehcyx/kind`, `kreuzwerger/docker`, `hashicorp/kubernetes`, `hashicorp/tls`, `hashicorp/google`, `hashicorp/aws`; kind v0.31 (Kubernetes 1.35); cloud-provider-kind; Flux Operator with a `FluxInstance` (Flux ≥ 2.7); Kustomize; kubeconform; Kyverno and its CLI; CloudNativePG; Strimzi 1.x; External Secrets Operator 2.x; cert-manager; Istio ambient; Grafana, Loki, Alloy (as compose), kube-prometheus-stack; docker buildx, trivy, cosign; tflint; Renovate. Versions as §Appendix B, pinned in `platform/mise.toml`.
 
 Phases K1–K7 are the TRD's §17 phases 1–7 (K for Kubernetes). Phase 0 (decisions, this plan) ends when this plan is merged.
-- **One phase = one GitHub issue** in the app repo (platform-repo PRs link to it).
-- **One issue = one or more PRs**, each leaving `main` green in both repos.
+- **One phase = one GitHub issue.**
+- **One issue = one or more PRs**, each leaving `main` green.
 - **After each phase:** the regression gate of [§2](#2-working-conventions), a summary on the issue, and a stop for your go-ahead.
 
 ---
@@ -33,10 +34,10 @@ The §18 recommendations, taken as accepted. The ones that shape the work most:
 
 | Q | Assumed | What it changes in this plan |
 | :--- | :--- | :--- |
-| **Q2** | Two repos | K2.1 creates `fintech-ledger-platform`. Recommended **public**, like the app repo: GitHub Actions minutes stay free (the nightly apply/destroy and kind runs would otherwise eat a free private plan's 2,000 min/month), and Flux reads it without a credential. A thread can only create a **private** repo from here, so a public one is yours to create (one click), or say "private" and a thread creates it. |
+| **Q2** | **Decided 2026-12-15: one repository** (overrides the TRD's recommendation) | Everything under `platform/` in this repo. One PR can change a service, its manifests and the infrastructure together; no second repo to create; Actions minutes stay free (public repo). The two things two repos bought are kept another way: no bot commits on `main` (Q6 below) and path-filtered workflows (no CI loops), and CODEOWNERS on `platform/` for separate ownership if more people join. |
 | **Q3** | Flux | Argo CD only as the learning exercise in K5.7. |
 | **Q4** | Managed Postgres in the cloud, Kafka and Redis in the cluster | Only K6 (modules `data-gcp` / `data-aws`) and K7. Locally everything runs on operators either way. |
-| **Q6** | A deploy key limited to the platform repo | K3.5: the laptop cluster holds a key that can push to `clusters/local` only. |
+| **Q6** | **Changed with Q2:** Git-less image automation for `local` | K3.5: Flux Operator's `ResourceSetInputProvider` (type `OCIArtifactTag`) watches GHCR and a `ResourceSet` sets the image tags; nothing is written to Git, so no deploy key and no bot commits on `main`. A pin file in `platform/clusters/local/` overrides it for a rollback. Cloud environments: PRs from `images.yml`. |
 | **Q7** | Istio ambient | K5.1–K5.3. Cilium stays optional (not planned unless you ask: Hubble's flow view only). |
 | **Q8** | One bank-middleware replica | Unchanged until ADR-002's nonce cache is shared. |
 | **Q1, Q5, Q9–Q12** | Terraform ≥ 1.7; versitygw on GCP dev; ESO; no Tilt yet; GKE Standard zonal; Jakarta regions | As in the TRD. |
@@ -46,8 +47,7 @@ The §18 recommendations, taken as accepted. The ones that shape the work most:
 | When | What |
 | :--- | :--- |
 | K1.2 merged | Make the 13 GHCR packages public (Package settings → Change visibility), once. Otherwise every cluster needs a pull secret. GitHub's API can't change package visibility. |
-| K2.1 | Create `dydanz/fintech-ledger-platform` (or say "private"), install the Claude GitHub App on it, and add it to this project. |
-| K3.5 | Add the Flux deploy key (write, platform repo only) and a fine-grained token limited to commit statuses on the app repo; both go into the local cluster's seed secrets, never into Git. |
+| K3.5 | A fine-grained token limited to commit statuses on this repo (for the "rolled out on local" status); it goes into the local cluster's seed secrets, never into Git. Optional: without it, rollout is still visible in `flux get`. |
 | K1.4, K3, K4, K5 gates | Docker VM memory on the Mac (Docker Desktop: Settings → Resources), set once to what K1.4 measures. Keep the Mac awake and on power during gates. |
 | K7 | A cloud account, budget alerts, and an explicit go-ahead for each cloud session (it costs money and is not reversible in the billing sense). |
 
@@ -55,6 +55,7 @@ The §18 recommendations, taken as accepted. The ones that shape the work most:
 
 These are applied to the TRD in the same docs PR as this plan.
 
+0. **One repository** (Q2, your decision 2026-12-15). §4.2's tree moves under `platform/` in this repo, and Q6 becomes Git-less image automation for `local`, so nothing commits to `main` but people's merged PRs (§4.2, §7.2, §13.3, §13.7, R10).
 1. **A migrations image.** Compose runs `migrate/migrate` with `./migrations` bind-mounted; a cluster has no bind mount. K1.1 adds `Dockerfile.migrate`, image `ghcr.io/dydanz/ledger-migrations` (golang-migrate, `migrations/` with `payout/` and `money_out/`, `deploy/migrate/baseline.sh`, `psql`), and compose's `migrate*` services use it too, so both runtimes apply the same artefact. `images.yml` builds 13 images, not 12 (§13.2).
 2. **The local secret store is ESO's `kubernetes` provider, not `fake`.** A `fake` store keeps its values in its own manifest, in Git. The dev values from `.env.example` could live there (they are public), but MOM's Ed25519 key and bank A's RSA pair are generated per cluster and must not; patching the store in the cluster would be reverted by Flux. Instead `envs/local` writes one Secret per service into a `local-secrets` namespace (dev values, plus keys from `bank-simulator keygen` run once by a Terraform-owned Job), and the `ClusterSecretStore` reads from there. The `ExternalSecret`s are identical in every environment, as §10 intends (§10, §12.4).
 3. **Bank simulators run in the cluster until K5.** From K3.6 they are pods in a `partners` namespace (no Gateway, reachable only from `money-out`). K5.3 moves them onto the Docker `partners` network outside the cluster (§11.5).
@@ -70,15 +71,15 @@ These are applied to the TRD in the same docs PR as this plan.
 
 - **No application change.** No Go code under `internal/` or `cmd/` changes behaviour, no API, event or config variable is added or renamed. The planned exceptions are build and test tooling: the Dockerfiles, the migrations image, `scripts/lib/runtime.sh`, the e2e stack driver. A task that finds it needs more (for example a probe the services don't answer, or §16 R1 failing) stops and asks.
 - **Compose stays green.** Every app-repo PR passes the existing CI (`money-out-e2e.yml`, `lint-openapi.yml`) and, where it touches the Dockerfiles, compose or the scripts, the compose regression in its evidence.
-- **CI never touches a real cluster** (§13.1). The only `kubectl` in a workflow targets the kind cluster on that runner. No kubeconfig, cloud key or deploy key is a GitHub secret before K6, and in K6 only OIDC identities exist (no long-lived keys).
-- **Nothing in Git is secret** except values already public in `.env.example`. Generated keys, the Flux deploy key and tokens live in the seed namespace (local) or a secret manager (cloud). PR evidence follows `.claude/rules/pr-test-evidence.md` §7.
+- **CI never touches a real cluster** (§13.1). The only `kubectl` in a workflow targets the kind cluster on that runner. No kubeconfig, cloud key or Git push key is a GitHub secret before K6, and in K6 only OIDC identities exist (no long-lived keys).
+- **Nothing in Git is secret** except values already public in `.env.example`. Generated keys and tokens live in the seed namespace (local) or a secret manager (cloud). PR evidence follows `.claude/rules/pr-test-evidence.md` §7.
 - **Stateful resources never prune** (§7.6): CNPG `Cluster`s, `KafkaTopic`s, PVCs and the archive credentials carry `kustomize.toolkit.fluxcd.io/prune: disabled` from the PR that adds them.
 - **Pinned and upstream only** (§3 P6, Appendix B): third-party images by version and digest, Helm charts by version, no Bitnami, no ingress-nginx, `.terraform.lock.hcl` committed. Renovate proposes upgrades as PRs with evidence.
 - **Every boundary has a negative test** (§3 P5): a zone, tenant or admission rule is done when the thing it forbids fails in CI. Mutation checks listed in a task are run by hand before the PR, listed in the evidence with the failure each produced, then reverted.
 - **No cloud resources before K7** and your go-ahead for that session. Until then cloud code is plan-only against mock providers.
 - **Logging rules unchanged** (§14). Platform signals are metrics and Kubernetes events. Nothing from the never-log list reaches a platform log either (Flux events and Kyverno reports name objects, not values).
 - **Workflow:**
-  - a branch `<type>/<desc>` and a PR per task: `feat/k8s-k1-1-multiarch-images` in the app repo, `feat/k2-2-kind-module` in the platform repo; never pushed to `main`, never merged by the agent;
+  - a branch `<type>/<desc>` and a PR per task, e.g. `feat/k8s-k1-1-multiarch-images`, `feat/k8s-k2-2-kind-module`; never pushed to `main`, never merged by the agent;
   - every PR has `## Test evidence` with real output, the commit SHA and the environment (kind and node image, Flux, Terraform versions);
   - a task's PR opens against `main` once its predecessor merges (no stacked PRs);
   - flaky checks are fixed before merge, not retried into green; scripts live under `.local/`, never in temp dirs.
@@ -97,30 +98,30 @@ These are applied to the TRD in the same docs PR as this plan.
 
 ## 1. Phase overview
 
-| Phase | Repo | Issue scope | PRs |
+| Phase | Where | Issue scope | PRs |
 | :--- | :--- | :--- | :--- |
-| **K1** App on Kubernetes | app | §8, §9 (plain manifests), §13.2 images, §5.1 memory | K1.1 multi-arch Dockerfiles and the migrations image; K1.2 `images.yml`; K1.3 Kustomize base for the core and the parity check; K1.4 kind by hand, Gateways and the smoke runtime switch; K1.5 `kind-e2e.yml` (core, PRs) |
-| **K2** Cluster as code | platform | §6.1–§6.3, §7.2, §13.7 (local) | K2.1 platform repo and Terraform CI; K2.2 `kind-cluster` module; K2.3 `flux-bootstrap` module and `clusters/local`; K2.4 `envs/local`, `make k8s-up/down`, nightly apply and destroy |
-| **K3** GitOps platform | both | §7.3–§7.6, §9, §10, §13.3–§13.6, §14, R1 | K3.1 controllers and the reconciliation order; K3.2 data on operators; K3.3 secrets through ESO; K3.4 migrations as Jobs and the compat check; K3.5 image automation and notifications; K3.6 the money-out component; K3.7 the e2e stack driver and the nightly money-out run; K3.8 observability; K3.9 the leader test |
-| **K4** Zones | both | §11.1–§11.4, §11.6, §12.1, §12.2, §12.5, §13.8 | K4.1 namespaces, zone nodes, Pod Security; K4.2 default deny and the allowed flows; K4.3 negative tests; K4.4 Flux tenants and CODEOWNERS; K4.5 Kyverno |
-| **K5** Identity and egress | both | §11.4, §11.5, §12.3, §9 backups, C§ drills | K5.1 Istio ambient; K5.2 AuthorizationPolicies; K5.3 partner network and egress gateway; K5.4 backups and timed restore; K5.5 chaos drills on Kubernetes; K5.6 upgrade drills; K5.7 Argo CD on a second cluster (learning); K5.8 Flagger (optional) |
-| **K6** Cloud code, plan-only | both | §6.2 cloud modules, §6.4, §13.7 (cloud), §15 | K6.1 GCP modules; K6.2 AWS modules; K6.3 cloud environments and state bootstrap; K6.4 `gke` and `eks` overlays and clusters; K6.5 cloud workflows (off) |
-| **K7** Cloud day | platform | §6.5, §15 cost rules | K7.1 runbook; K7.2 one cloud session per provider, each on your go-ahead |
+| **K1** App on Kubernetes | `deploy/`, `.github/` | §8, §9 (plain manifests), §13.2 images, §5.1 memory | K1.1 multi-arch Dockerfiles and the migrations image; K1.2 `images.yml`; K1.3 Kustomize base for the core and the parity check; K1.4 kind by hand, Gateways and the smoke runtime switch; K1.5 `kind-e2e.yml` (core, PRs) |
+| **K2** Cluster as code | `platform/` | §6.1–§6.3, §7.2, §13.7 (local) | K2.1 `platform/` layout and Terraform CI; K2.2 `kind-cluster` module; K2.3 `flux-bootstrap` module and `clusters/local`; K2.4 `envs/local`, `make k8s-up/down`, nightly apply and destroy |
+| **K3** GitOps platform | `deploy/`, `platform/` | §7.3–§7.6, §9, §10, §13.3–§13.6, §14, R1 | K3.1 controllers and the reconciliation order; K3.2 data on operators; K3.3 secrets through ESO; K3.4 migrations as Jobs and the compat check; K3.5 image automation and notifications; K3.6 the money-out component; K3.7 the e2e stack driver and the nightly money-out run; K3.8 observability; K3.9 the leader test |
+| **K4** Zones | `deploy/`, `platform/` | §11.1–§11.4, §11.6, §12.1, §12.2, §12.5, §13.8 | K4.1 namespaces, zone nodes, Pod Security; K4.2 default deny and the allowed flows; K4.3 negative tests; K4.4 Flux tenants and CODEOWNERS; K4.5 Kyverno |
+| **K5** Identity and egress | `deploy/`, `platform/` | §11.4, §11.5, §12.3, §9 backups, C§ drills | K5.1 Istio ambient; K5.2 AuthorizationPolicies; K5.3 partner network and egress gateway; K5.4 backups and timed restore; K5.5 chaos drills on Kubernetes; K5.6 upgrade drills; K5.7 Argo CD on a second cluster (learning); K5.8 Flagger (optional) |
+| **K6** Cloud code, plan-only | `deploy/`, `platform/` | §6.2 cloud modules, §6.4, §13.7 (cloud), §15 | K6.1 GCP modules; K6.2 AWS modules; K6.3 cloud environments and state bootstrap; K6.4 `gke` and `eks` overlays and clusters; K6.5 cloud workflows (off) |
+| **K7** Cloud day | `platform/` | §6.5, §15 cost rules | K7.1 runbook; K7.2 one cloud session per provider, each on your go-ahead |
 
 The TRD allows K4–K6 to overlap once K3 is done. This plan keeps them in order because each phase ends with a regression gate; say so if you want K6 (which touches no running cluster) to run beside K4 or K5.
 
 ## 2. Working conventions
 
 - **Where things run:**
-  - **GitHub Actions runners** (amd64, public repos so minutes are free): `k8s-manifests.yml`, `kind-e2e.yml`, Terraform CI, the nightly runs.
+  - **GitHub Actions runners** (amd64, public repo so minutes are free): `k8s-manifests.yml`, `kind-e2e.yml`, Terraform CI, the nightly runs.
   - **The Mac** (arm64, Docker Desktop), through Remote Control: the phase gates, because "local first" means proven on the target machine; and anything an amd64 runner can't show (the arm64 images, the Docker VM's memory and networking, K5.3's partner network).
   - **Cloud sessions** (this one): writing code, Terraform `fmt/validate/test`, `kustomize build`, kubeconform and the compose suites. Their network allowlist has no `quay.io` (Strimzi, cert-manager images) and no `*.github.io` chart repos, so a kind cluster with the platform add-ons won't come up there: from K3 on, cluster runs happen on runners or the Mac. Adding those hosts to the environment's allowlist would let threads run K3+ clusters themselves.
 - **Tests, by layer:**
   - manifests: `make k8s-lint` (`kustomize build` of every overlay with and without `components/money-out`, `kubeconform -strict -summary` with the CRD schemas, `kyverno test deploy/k8s/policies/tests`, `scripts/k8s/parity.py`);
-  - Terraform (platform repo): `make tf-check` (`terraform fmt -check -recursive`, `validate` per module and env, `tflint --recursive`, `trivy config terraform/`, `terraform test` per module);
+  - Terraform: `make tf-check` (`terraform fmt -check -recursive`, `validate` per module and env, `tflint --recursive`, `trivy config platform/terraform/`, `terraform test` per module);
   - kind: `make k8s-up` then `make k8s-smoke` (`smoke`, `smoke-ledger`, `smoke-iam`, `smoke-console`, `smoke-fraud` with `SMOKE_RUNTIME=k8s`) and, from K4, `make k8s-negative`; from K3.7, `make k8s-e2e-money-out`;
   - the app's own suites, unchanged: `make vet test`, `make test-web`, `make test-integration`, `make test-money-out-e2e`, `make check-alerts`.
-- **Regression gate after each phase**, on the Mac on `main` of both repos:
+- **Regression gate after each phase**, on the Mac on `main`:
   1. the compose set from the earlier programmes: `make vet test`, `make test-web`, `make test-integration`, the five smokes, `make check-alerts`, `make test-money-out-e2e`;
   2. the platform set built so far: `make k8s-lint`, `make tf-check` (from K2), a clean `make k8s-up`, `make k8s-smoke`, `make k8s-negative` (from K4), `make k8s-e2e-money-out` (from K3), `make k8s-down` and the leftovers check (from K2);
   3. the last three nightly `kind-e2e.yml` runs green (from K3).
@@ -133,7 +134,7 @@ The TRD allows K4–K6 to overlap once K3 is done. This plan keeps them in order
 
 ### K1: App on Kubernetes
 
-The app repo only. The core services run on a kind cluster made by a script, applied with `kubectl apply -k`. No Terraform or Flux yet: K1 proves the services themselves are ready (probes, read-only filesystems, config split) before anything automates them.
+App-side only, no `platform/` yet. The core services run on a kind cluster made by a script, applied with `kubectl apply -k`. No Terraform or Flux yet: K1 proves the services themselves are ready (probes, read-only filesystems, config split) before anything automates them.
 
 #### Task K1.1: Multi-arch Dockerfiles and the migrations image
 
@@ -156,7 +157,7 @@ The app repo only. The core services run on a kind cluster made by a script, app
 - Create: `.github/workflows/images.yml`:
   - on `push` to `main` (publish) and on `pull_request` touching `Dockerfile*`, `go.mod`, `web/package*.json` or the workflow (build amd64 only, no push);
   - a matrix of 13 images: the 11 `cmd/*` binaries from `Dockerfile` with `CMD`, `ledger-console` from `Dockerfile.console`, `ledger-migrations` from `Dockerfile.migrate`;
-  - `docker/build-push-action` with both platforms, `provenance: mode=max`, `sbom: true`, the GHA cache; tags `main-<sha7>-<unix time>` (§13.2) plus `sha-<sha7>`;
+  - `docker/build-push-action` with both platforms, `provenance: mode=max`, `sbom: true`, the GHA cache; tags `main-<sha7>-<unix time>` (§13.2) and `sha-<sha7>`, and the moving tag `main` (for K3.5's automation), all on one digest;
   - `trivy image --severity CRITICAL --exit-code 1 --ignore-unfixed` on the pushed digest, before signing;
   - `cosign sign --yes <image>@<digest>` (keyless, the workflow's OIDC identity); `permissions: id-token: write, packages: write, contents: read`;
   - a final job that writes the digests to the run summary.
@@ -214,21 +215,21 @@ The app repo only. The core services run on a kind cluster made by a script, app
 
 ### K2: Cluster as code
 
-The platform repo appears. `terraform apply` makes the K1 cluster and hands it to Flux, which syncs a first, nearly empty `clusters/local`. The app keeps being applied by hand until K3.1.
+`platform/` appears. `terraform apply` makes the K1 cluster and hands it to Flux, which syncs a first, nearly empty `clusters/local`. The app keeps being applied by hand until K3.1.
 
-#### Task K2.1: Platform repo and Terraform CI
+#### Task K2.1: `platform/` layout and Terraform CI
 
-**Files (platform repo):**
-- Create: `README.md`, `mise.toml` (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign: Appendix B versions), `.gitignore` (state, `.terraform/`), `CODEOWNERS` (`* @dydanz`), `renovate.json`, `Makefile` (`tf-check`).
-- Create: `.github/workflows/terraform.yml`: on PR, `make tf-check` (§2).
+**Files:**
+- Create: `platform/README.md`, `platform/mise.toml` (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign: Appendix B versions), `.gitignore` entries (state, `.terraform/`, `*.tfvars` except examples), `CODEOWNERS` entry `/platform/ @dydanz`, `renovate.json` (Terraform, Helm and image managers for `platform/` and `deploy/k8s/`), `make tf-check`.
+- Create: `.github/workflows/terraform.yml`: on PRs touching `platform/terraform/**`, `make tf-check` (§2).
+- Modify: `.github/workflows/money-out-e2e.yml`, `lint-openapi.yml`: `paths-ignore: platform/**, deploy/k8s/**` so infrastructure-only PRs don't run the 45-minute compose e2e (they run their own checks).
 
-- [ ] **Step 1:** You create the repo (§0); a thread adds it to the session.
-- [ ] **Step 2:** The workflow passes on an empty `terraform/` (a placeholder module with one `terraform test`).
-- [ ] **Step 3:** Commit `chore: platform repo skeleton and Terraform CI`.
+- [ ] **Step 1:** The workflow passes on a placeholder module with one `terraform test`; a PR touching only `platform/` runs `terraform.yml` and not the compose e2e, and an app-only PR the reverse (both run logs in the evidence).
+- [ ] **Step 2:** Commit `chore(platform): layout, pinned tools and Terraform CI`.
 
 #### Task K2.2: `kind-cluster` module
 
-**Files (platform repo):** `terraform/modules/kind-cluster/` (`tehcyx/kind` for the cluster from §5.2, `kreuzwerger/docker` for the registry container and cloud-provider-kind, `hosts.toml` per node through the kind provider's node patches or a `docker exec` provisioner, node labels; outputs: kubeconfig path, registry address, Gateway ports); `terraform/tests/kind_cluster.tftest.hcl`.
+**Files:** `platform/terraform/modules/kind-cluster/` (`tehcyx/kind` for the cluster from §5.2, `kreuzwerger/docker` for the registry container and cloud-provider-kind, `hosts.toml` per node through the kind provider's node patches or a `docker exec` provisioner, node labels; outputs: kubeconfig path, registry address, Gateway ports); `platform/terraform/tests/kind_cluster.tftest.hcl`.
 
 - [ ] **Step 1: Write the failing tests** (mock providers): `four_nodes_one_per_zone`, `dmz_and_data_tainted`, `registry_on_loopback_only` (the published port binds `127.0.0.1`), `lb_exclusion_on_app_and_data`.
 - [ ] **Step 2–4:** FAIL, implement, PASS; plus a real `apply` and `destroy` in the module's CI job on the runner.
@@ -237,10 +238,10 @@ The platform repo appears. `terraform apply` makes the K1 cluster and hands it t
 
 #### Task K2.3: `flux-bootstrap` module and `clusters/local`
 
-**Files (platform repo):**
-- Create: `terraform/modules/flux-bootstrap/`: namespace `flux-system`, a temporary ServiceAccount and ClusterRoleBinding, a Job that installs Flux Operator and applies the `FluxInstance` only if missing (§6.2, §7.2), the Git credentials Secret (none needed while both repos are public), and removal of the temporary RBAC once the Job succeeds. Same module for every environment.
-- Create: `clusters/local/flux-system/flux-instance.yaml` (distribution 2.7.x, sync `clusters/local`), `clusters/local/sources/ledger-app.yaml` (`GitRepository` of the app repo, branch `main`), `clusters/local/README.md`.
-- Create: `terraform/tests/flux_bootstrap.tftest.hcl`.
+**Files:**
+- Create: `platform/terraform/modules/flux-bootstrap/`: namespace `flux-system`, a temporary ServiceAccount and ClusterRoleBinding, a Job that installs Flux Operator and applies the `FluxInstance` only if missing (§6.2, §7.2), the Git credentials Secret (none needed while the repo is public), and removal of the temporary RBAC once the Job succeeds. Same module for every environment.
+- Create: `platform/clusters/local/flux-system/flux-instance.yaml` (distribution 2.7.x, sync path `platform/clusters/local`), `platform/clusters/local/sources/ledger.yaml` (one `GitRepository` of this repo, branch `main`, with `spec.ignore` keeping only `deploy/`, `config/money-out/` and `platform/clusters/`, `platform/infrastructure/`, so an app-code commit yields the same artifact and nothing reconciles), `platform/clusters/local/README.md`.
+- Create: `platform/terraform/tests/flux_bootstrap.tftest.hcl`.
 
 - [ ] **Step 1: Tests:** mock `job_is_idempotent` (the Job's script checks before applying), `temporary_rbac_removed`; real: apply on kind → `flux get all -A` all `Ready`; apply again → no change; change the `FluxInstance` version in Git → Flux upgrades itself, no Terraform run.
 - [ ] **Step 2–4:** FAIL, implement, PASS.
@@ -249,14 +250,14 @@ The platform repo appears. `terraform apply` makes the K1 cluster and hands it t
 #### Task K2.4: `envs/local`, `make k8s-up/down`, nightly apply and destroy
 
 **Files:**
-- Create (platform): `terraform/envs/local/` (both modules, local state never shared), `.github/workflows/nightly-local.yml` (apply on the runner, wait for Flux `Ready`, destroy, then the leftovers check; artifact on failure).
-- Create (platform): `scripts/leftovers.sh`: no container on the `kind` network, no `ledger-*` container, no registry container, no kubeconfig context, no state resources.
-- Modify (app): `Makefile` `k8s-up` / `k8s-down` = `terraform -chdir=$(PLATFORM_DIR)/terraform/envs/local apply|destroy -auto-approve` with `PLATFORM_DIR ?= ../fintech-ledger-platform`; delete `scripts/k8s/kind-up.sh` and `kind-down.sh`; `kind-e2e.yml` keeps its own lightweight cluster creation (the runner checks out the platform repo and uses the same module).
+- Create: `platform/terraform/envs/local/` (both modules, local state never shared), `.github/workflows/nightly-local.yml` (apply on the runner, wait for Flux `Ready`, destroy, then the leftovers check; artifact on failure).
+- Create: `platform/scripts/leftovers.sh`: no container on the `kind` network, no `ledger-*` container, no registry container, no kubeconfig context, no state resources.
+- Modify: `Makefile` `k8s-up` / `k8s-down` = `terraform -chdir=platform/terraform/envs/local apply|destroy -auto-approve`; delete `scripts/k8s/kind-up.sh` and `kind-down.sh`; `kind-e2e.yml` creates its cluster with the same module.
 
 - [ ] **Step 1:** On the Mac, from a clean Docker: `make k8s-up` → Flux `Ready`; `make k8s-down` → `leftovers.sh` prints nothing and exits 0. Times recorded.
 - [ ] **Step 2:** Nightly workflow green on two consecutive nights before the gate.
 - [ ] **Step 3:** Mutation: comment out the registry's destroy (`lifecycle { prevent_destroy }` on a copy); `leftovers.sh` fails, naming it.
-- [ ] **Step 4:** Commit (platform) `feat: local environment with nightly apply and destroy`; (app) `build: make k8s-up/down through Terraform`.
+- [ ] **Step 4:** Commit `feat(platform): local environment, make k8s-up/down, nightly apply and destroy`.
 
 **End of K2:** regression gate, summary, go-ahead.
 
@@ -266,7 +267,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K3.1: Controllers and the reconciliation order
 
-**Files (platform):** `infrastructure/controllers/` (HelmRepository or OCIRepository plus HelmRelease for CNPG, Strimzi, ESO, cert-manager; pinned versions); `infrastructure/configs/base/` and `configs/local/` (Gateways, the `ClusterSecretStore`); `clusters/local/` Kustomizations `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` with `dependsOn` and `wait: true` (§7.3). (app) `deploy/k8s/base/routes/` loses the Gateways (now platform config); HTTPRoutes stay with the app.
+**Files:** `platform/infrastructure/controllers/` (HelmRepository or OCIRepository plus HelmRelease for CNPG, Strimzi, ESO, cert-manager; pinned versions); `platform/infrastructure/configs/base/` and `configs/local/` (Gateways, the `ClusterSecretStore`); `platform/clusters/local/` Kustomizations `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` with `dependsOn` and `wait: true` (§7.3). `deploy/k8s/base/routes/` loses the Gateways (now platform config); HTTPRoutes stay with the app.
 
 - [ ] **Step 1:** `make k8s-up` on a clean Mac: `flux get kustomizations -A` shows the chain `Ready` in order, with `kubectl get events` timestamps proving each started after its dependency was healthy.
 - [ ] **Step 2:** Mutation: break one CNPG HelmRelease value; `infra-configs` and everything after stay not ready, and nothing in `apps-core` is touched.
@@ -275,9 +276,9 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 #### Task K3.2: Data on operators
 
 **Files:**
-- (app) `deploy/k8s/data/`: CNPG `Cluster` `ledger-pg` (1 instance, Postgres 17) and a `Database` `money_out`; Strimzi `Kafka` with one dual-role `KafkaNodePool` (KRaft, v1 APIs) and `KafkaTopic`s for `ledger.events.v1` and the five `money-out.*` topics with compose's settings; Redis and versitygw StatefulSets (moved from K1.3's `dev-data/`); all stateful objects `prune: disabled` (§7.6); placement on the data node.
-- (app) Delete `deploy/k8s/dev-data/` and the `kafka-init` Job.
-- (app) `docker-compose.yml`: Kafka to the version Strimzi runs (§16 R4), so both runtimes test one broker version.
+- `deploy/k8s/data/`: CNPG `Cluster` `ledger-pg` (1 instance, Postgres 17) and a `Database` `money_out`; Strimzi `Kafka` with one dual-role `KafkaNodePool` (KRaft, v1 APIs) and `KafkaTopic`s for `ledger.events.v1` and the five `money-out.*` topics with compose's settings; Redis and versitygw StatefulSets (moved from K1.3's `dev-data/`); all stateful objects `prune: disabled` (§7.6); placement on the data node.
+- Delete `deploy/k8s/dev-data/` and the `kafka-init` Job.
+- `docker-compose.yml`: Kafka to the version Strimzi runs (§16 R4), so both runtimes test one broker version.
 
 - [ ] **Step 1:** `make test-integration` against compose with the new Kafka version, and against the kind cluster's Postgres, Kafka and Redis through port-forwards. Expected: PASS on both.
 - [ ] **Step 2:** `prune-keeps-state` (Review Focus 1): sync a test branch without the CNPG `Cluster` and the topics; after reconcile the database still answers `SELECT count(*) FROM ledger.transactions` with the pre-test count, and the topics keep their offsets.
@@ -287,21 +288,21 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 #### Task K3.3: Secrets through ESO
 
 **Files:**
-- (platform) `terraform/envs/local/seed-secrets.tf`: namespace `local-secrets`; one Secret per service from `.env.example`'s dev values; a Job running `bank-simulator keygen` once into Secrets (MOM's Ed25519 pair, bank A's RSA pair) (amendment 2); `ClusterSecretStore` `local` of provider `kubernetes` reading that namespace through a ServiceAccount with `get` on Secrets there only.
-- (app) `deploy/k8s/base/*/externalsecret.yaml` per service (the key classification of §8.3); the Redis `aclfile` rendered by an `ExternalSecret` template from the four passwords (§10); remove K1.3's `dev.env` `secretGenerator`.
-- (app) `scripts/k8s/secret-classes.py` in `make k8s-lint`: every `.env.example` key is either in a ConfigMap or an `ExternalSecret`, never both, never neither.
+- `platform/terraform/envs/local/seed-secrets.tf`: namespace `local-secrets`; one Secret per service from `.env.example`'s dev values; a Job running `bank-simulator keygen` once into Secrets (MOM's Ed25519 pair, bank A's RSA pair) (amendment 2); `ClusterSecretStore` `local` of provider `kubernetes` reading that namespace through a ServiceAccount with `get` on Secrets there only.
+- `deploy/k8s/base/*/externalsecret.yaml` per service (the key classification of §8.3); the Redis `aclfile` rendered by an `ExternalSecret` template from the four passwords (§10); remove K1.3's `dev.env` `secretGenerator`.
+- `scripts/k8s/secret-classes.py` in `make k8s-lint`: every `.env.example` key is either in a ConfigMap or an `ExternalSecret`, never both, never neither.
 
 - [ ] **Step 1:** `make k8s-smoke` green with secrets only from ESO; `kubectl get externalsecrets -A` all `SecretSynced`.
-- [ ] **Step 2:** `grep` over both repos for each generated key's fingerprint: not found. The `dev.env` file is gone.
+- [ ] **Step 2:** `git grep` (all history) for each generated key's fingerprint: not found. The `dev.env` file is gone.
 - [ ] **Step 3:** Mutation: move `REDIS_GUARD_PASSWORD` into a ConfigMap; `secret-classes.py` fails.
 - [ ] **Step 4:** Commit `feat(k8s): secrets through External Secrets, generated keys never in Git`.
 
 #### Task K3.4: Migrations as Jobs and the compatibility check
 
 **Files:**
-- (app) `deploy/k8s/base/migrations/`: Jobs for baseline, core, payout, money-out, named with the image tag so a new image recreates them (§7.5), in the `migrations` Kustomization with health checks.
-- (app) `.github/workflows/migrations-compat.yml`: on PRs touching `migrations/**`: migrate a fresh Postgres with the PR's migrations, then run the integration suite of the latest `main` before the PR (`git worktree` of the merge base) against it (§13.6, Review Focus 7).
-- (app) `spec/2026-11-10 Operations Guide.md`: expand then contract, with an example.
+- `deploy/k8s/base/migrations/`: Jobs for baseline, core, payout, money-out, named with the image tag so a new image recreates them (§7.5), in the `migrations` Kustomization with health checks.
+- `.github/workflows/migrations-compat.yml`: on PRs touching `migrations/**`: migrate a fresh Postgres with the PR's migrations, then run the integration suite of the latest `main` before the PR (`git worktree` of the merge base) against it (§13.6, Review Focus 7).
+- `spec/2026-11-10 Operations Guide.md`: expand then contract, with an example.
 
 - [ ] **Step 1:** A change of image tag recreates the Jobs, and `apps-core` waits for them (event timestamps).
 - [ ] **Step 2:** `migrations-compat` passes on its own PR.
@@ -311,26 +312,26 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 #### Task K3.5: Image automation, rollback, notifications
 
 **Files:**
-- (platform) `clusters/local/image-automation/`: `ImageRepository` and `ImagePolicy` per image (the `main-<sha>-<ts>` pattern, §13.3), one `ImageUpdateAutomation` writing to `clusters/local` with the deploy key (Q6); `Provider` `github` and `Alert`s reporting each Kustomization's rollout as a commit status on the app commit (§13.4).
-- (platform) `terraform/envs/local/seed-secrets.tf`: the deploy key and the commit-status token, read from files outside both repos (paths in `terraform.tfvars`, which is gitignored).
-- (app) `spec/k8s/README.md`: the delivery path and how to roll back.
+- `platform/clusters/local/image-automation/`: a `ResourceSetInputProvider` of type `OCIArtifactTag` per image (filter `includeTag: "^main$"`, `limit: 1`: it follows the moving `main` tag's digest, §13.3) and a `ResourceSet` that renders the app Kustomizations' `images:` as `image@digest` from them (fields checked against the pinned Flux Operator version) (Q6 as amended; nothing written to Git); `pins.yaml`, empty by default, whose entries win over the newest tag; `Provider` `github` and `Alert`s reporting each Kustomization's rollout as a commit status (§13.4).
+- `platform/terraform/envs/local/seed-secrets.tf`: the commit-status token, read from a file outside the repo (path in `terraform.tfvars`, gitignored).
+- `spec/k8s/README.md`: the delivery path, how to roll back, and how cloud promotion differs (PRs, K6).
 
-- [ ] **Step 1:** End to end on the Mac: merge a no-op app PR (a comment in a Go file) → `images.yml` publishes → the platform repo gets an automation commit within its interval → the pods roll to the new digest → the app commit shows a "rolled out on local" status. Each hop's timestamp in the evidence.
-- [ ] **Step 2:** `git revert` of the automation commit → the pods roll back to the previous digest.
-- [ ] **Step 3:** Mutation: an image tag that doesn't match the pattern (`latest`); the policy ignores it.
+- [ ] **Step 1:** End to end on the Mac: merge a no-op app PR (a comment in a Go file) → `images.yml` publishes → the input provider sees the tag within its interval → the pods roll to the new digest → the commit shows a "rolled out on local" status. Each hop's timestamp in the evidence, and `git log` showing no automation commit on `main`.
+- [ ] **Step 2:** Rollback two ways: a `pins.yaml` entry with the previous tag (merged by PR) → the pods roll back; and `git revert` of the app change → a new image with the old code rolls forward.
+- [ ] **Step 3:** Mutation: push a test image tagged `latest` to a `-test` package watched by a test provider; it isn't picked up (only `main` is).
 - [ ] **Step 4:** Commit `feat: image automation, rollback by revert, rollout status on GitHub`.
 
 #### Task K3.6: The money-out component
 
-**Files (app):** `deploy/k8s/components/money-out/` (payout-adapter ×2, MOM ×2, bank-middleware-a…d ×1 each with their `routing.yaml` ConfigMap from `config/money-out/`, migrations for payout and money-out, ExternalSecrets for their tokens and keys); `deploy/k8s/partners-sim/` (bank-sim-a…d in namespace `partners`, amendment 3); bank-middleware-c's callback route on a `partner` Gateway (§5.4); `overlays/local/money-out/` switching it on; parity allowlist entries removed.
+**Files:** `deploy/k8s/components/money-out/` (payout-adapter ×2, MOM ×2, bank-middleware-a…d ×1 each with their `routing.yaml` ConfigMap from `config/money-out/`, migrations for payout and money-out, ExternalSecrets for their tokens and keys); `deploy/k8s/partners-sim/` (bank-sim-a…d in namespace `partners`, amendment 3); bank-middleware-c's callback route on a `partner` Gateway (§5.4); `overlays/local/money-out/` switching it on; parity allowlist entries removed.
 
-- [ ] **Step 1:** Switching the component on in `clusters/local` brings up MOM, payout-adapter and the bank middlewares `Ready`; a single payout from `scripts/load/money-out.js` with `RATE=1 DURATION=30s` reaches `SUCCEEDED` (`GET /transfers/{id}` through a port-forward).
+- [ ] **Step 1:** Switching the component on in `platform/clusters/local` brings up MOM, payout-adapter and the bank middlewares `Ready`; a single payout from `scripts/load/money-out.js` with `RATE=1 DURATION=30s` reaches `SUCCEEDED` (`GET /transfers/{id}` through a port-forward).
 - [ ] **Step 2:** Switching it off removes the workloads and keeps the `money_out` database and topics (prune protection).
 - [ ] **Step 3:** Commit `feat(k8s): money-out as a Kustomize component`.
 
 #### Task K3.7: The e2e stack driver and the nightly money-out run
 
-**Files (app):**
+**Files:**
 - Create: `e2e/moneyout/stack.go`: an interface for the operations the suite does today (`run` a one-off command in a service's image, `exec psql`, `cp` a file out of a service, stop and start a service, restart Kafka); `composeStack` (today's calls, moved, unchanged) and `kubeStack` (`kubectl run`, `kubectl exec` into the CNPG primary, `kubectl cp`, scale to 0 and back, delete the broker pod); chosen by `E2E_STACK`, default `compose`.
 - Modify: `helpers_test.go`, `scenarios_test.go`, `orchestrator_test.go`, `health_gate_test.go`: call the driver.
 - Create: `make k8s-e2e-money-out`; nightly job in `kind-e2e.yml` with the component on.
@@ -342,8 +343,8 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 #### Task K3.8: Observability
 
 **Files:**
-- (platform) HelmReleases for Loki, Grafana and kube-prometheus-stack in `observability`; Alloy as a DaemonSet with Kubernetes pod discovery, keeping `logging=alloy` pods only, through the unchanged `loki.process "json"` stage (§14).
-- (app) `deploy/alloy/config.alloy` split into the discovery part (compose or Kubernetes) and the shared processing part, so the stage is one file for both; `deploy/grafana/kustomization.yaml` generating the dashboard and alert-rule ConfigMaps (amendment 7); `scripts/check-alerts.sh` takes `GRAFANA_URL` and `LOKI_URL`.
+- `platform/infrastructure/`: HelmReleases for Loki, Grafana and kube-prometheus-stack in `observability`; Alloy as a DaemonSet with Kubernetes pod discovery, keeping `logging=alloy` pods only, through the unchanged `loki.process "json"` stage (§14).
+- `deploy/alloy/config.alloy` split into the discovery part (compose or Kubernetes) and the shared processing part, so the stage is one file for both; `deploy/grafana/kustomization.yaml` generating the dashboard and alert-rule ConfigMaps (amendment 7); `scripts/check-alerts.sh` takes `GRAFANA_URL` and `LOKI_URL`.
 
 - [ ] **Step 1:** `make check-alerts` against kind (port-forwards): `all alert checks passed`, the same rule count as compose.
 - [ ] **Step 2:** Same data: after the same smoke run on compose and on kind, `sum by (event) (count_over_time({service=~".+"} | json [10m]))` returns the same events with the same `level` and `service` labels (counts may differ by retries; the event set may not).
@@ -352,7 +353,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K3.9: The leader test (§16 R1)
 
-**Files (app):** `scripts/k8s/leader-once.sh` (in `make k8s-smoke` from now on): two replicas of ledger-worker, iam-api, payout-adapter and MOM; after two job intervals, Loki shows exactly one `app.leader` `state=acquired` per `job` without a `released` between; then kill the leader pod and expect exactly one new `acquired` per job within `AcquireEvery` + 5 s.
+**Files:** `scripts/k8s/leader-once.sh` (in `make k8s-smoke` from now on): two replicas of ledger-worker, iam-api, payout-adapter and MOM; after two job intervals, Loki shows exactly one `app.leader` `state=acquired` per `job` without a `released` between; then kill the leader pod and expect exactly one new `acquired` per job within `AcquireEvery` + 5 s.
 
 - [ ] **Step 1:** PASS on kind with direct Postgres connections.
 - [ ] **Step 2:** Mutation (Review Focus 2): a CNPG `Pooler` in transaction mode in front of ledger-worker; the test fails with two `acquired` for one job.
@@ -364,7 +365,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K4.1: Namespaces, zone nodes, Pod Security
 
-**Files (app and platform):** namespaces `edge`, `core`, `money-out`, `data`, `observability` with `pod-security.kubernetes.io/enforce: restricted` (§12.5); tolerations and node affinity per zone (§5.2, §11.2); the data node takes data workloads only.
+**Files:** namespaces `edge`, `core`, `money-out`, `data`, `observability` with `pod-security.kubernetes.io/enforce: restricted` (§12.5); tolerations and node affinity per zone (§5.2, §11.2); the data node takes data workloads only.
 
 - [ ] **Step 1:** `kubectl get pods -A -o wide`: every pod on its zone's node; nothing else on the data or DMZ nodes.
 - [ ] **Step 2:** A privileged pod in `core` is refused by Pod Security (dry-run server side).
@@ -372,14 +373,14 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K4.2: Default deny and the allowed flows
 
-**Files (app):** `deploy/k8s/base/policies/`: `default-deny` in each zone namespace; one NetworkPolicy per row of §11.3, first by namespace, then narrowed to pod selectors (the TRD's second step); DNS allowed everywhere; the `money-out` egress limited to the `partners` namespace (until K5.3).
+**Files:** `deploy/k8s/base/policies/`: `default-deny` in each zone namespace; one NetworkPolicy per row of §11.3, first by namespace, then narrowed to pod selectors (the TRD's second step); DNS allowed everywhere; the `money-out` egress limited to the `partners` namespace (until K5.3).
 
 - [ ] **Step 1:** `make k8s-smoke`, `make k8s-e2e-money-out`, `make check-alerts`, the leader test: all green with policies on (a missing flow shows up here).
 - [ ] **Step 2:** Commit `feat(k8s): default-deny and the allowed flows`.
 
 #### Task K4.3: Negative tests
 
-**Files (app):** `deploy/k8s/tests/negative/`: one Job per row of §11.6 (a `curl` or `nc` with a 5 s timeout that succeeds only when the connection fails; the Gateway rows check `404` or no route); `make k8s-negative`; run by `kind-e2e.yml` on PRs.
+**Files:** `deploy/k8s/tests/negative/`: one Job per row of §11.6 (a `curl` or `nc` with a 5 s timeout that succeeds only when the connection fails; the Gateway rows check `404` or no route); `make k8s-negative`; run by `kind-e2e.yml` on PRs.
 
 - [ ] **Step 1:** All rows PASS.
 - [ ] **Step 2:** Mutation (Review Focus 4): delete `default-deny` in `data`; the `edge → Postgres` and `data → outside` rows fail.
@@ -387,7 +388,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K4.4: Flux tenants and CODEOWNERS
 
-**Files:** (platform) per zone a ServiceAccount `deployer` with a Role in its namespace only and the zone's Kustomization running as it (§7.4); platform Kustomizations keep Flux's account; `CODEOWNERS` per zone directory. (app) `CODEOWNERS` for `deploy/k8s/**` per zone. `scripts/k8s/tenant-confined.sh`: a test commit to the money-out overlay that adds a ConfigMap in `core`; the Kustomization fails with a forbidden error and nothing is created.
+**Files:** `platform/clusters/local/`: per zone a ServiceAccount `deployer` with a Role in its namespace only and the zone's Kustomization running as it (§7.4); platform Kustomizations keep Flux's account. `CODEOWNERS` entries per zone directory under `deploy/k8s/` and `platform/`. `scripts/k8s/tenant-confined.sh`: a test commit to the money-out overlay that adds a ConfigMap in `core`; the Kustomization fails with a forbidden error and nothing is created.
 
 - [ ] **Step 1:** `tenant-confined` PASS; `kubectl auth can-i --as system:serviceaccount:money-out:deployer create deployments -n core` says `no`.
 - [ ] **Step 2:** Mutation (Review Focus 5): bind the deployer to `cluster-admin`; the test fails.
@@ -395,7 +396,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K4.5: Kyverno admission
 
-**Files:** (platform) Kyverno HelmRelease; (app) `deploy/k8s/policies/kyverno/`: `verify-ledger-images` (§12.5, the field checked against the pinned Kyverno version), `require-requests-limits`, `disallow-latest`, `generate-default-deny` for new namespaces; `overlays/ci` patches the image rule to `Audit` (amendment 4); `deploy/k8s/policies/tests/` for `kyverno test` in `make k8s-lint`.
+**Files:** Kyverno HelmRelease in `platform/infrastructure/controllers/`; `deploy/k8s/policies/kyverno/`: `verify-ledger-images` (§12.5, the field checked against the pinned Kyverno version), `require-requests-limits`, `disallow-latest`, `generate-default-deny` for new namespaces; `overlays/ci` patches the image rule to `Audit` (amendment 4); `deploy/k8s/policies/tests/` for `kyverno test` in `make k8s-lint`.
 
 - [ ] **Step 1:** `kyverno test` PASS (each rule has a passing and a failing resource).
 - [ ] **Step 2:** On the Mac's `local` overlay: an unsigned image pushed to `ghcr.io/dydanz/…-test` is refused in `core` (`unsigned-image-refused`); a `:latest` image refused; a pod without limits refused; a new namespace gets `default-deny`.
@@ -408,7 +409,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K5.1: Istio ambient
 
-**Files (platform):** HelmReleases `base`, `istiod`, `cni`, `ztunnel` (ambient profile) in `istio-system`; zone namespaces labelled `istio.io/dataplane-mode: ambient`; `PeerAuthentication` STRICT mesh-wide. A check that kindnet's network policies and istio-cni work together on the pinned versions (documented incompatibilities are read first).
+**Files:** `platform/infrastructure/`: HelmReleases `base`, `istiod`, `cni`, `ztunnel` (ambient profile) in `istio-system`; zone namespaces labelled `istio.io/dataplane-mode: ambient`; `PeerAuthentication` STRICT mesh-wide. A check that kindnet's network policies and istio-cni work together on the pinned versions (documented incompatibilities are read first).
 
 - [ ] **Step 1:** Everything from the K4 gate still green; `istioctl ztunnel-config workloads` lists every app pod with `HBONE`.
 - [ ] **Step 2:** A plaintext call from a pod outside the mesh to ledger-api is refused.
@@ -416,7 +417,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K5.2: AuthorizationPolicies
 
-**Files (app):** waypoints for `core` and `money-out`; `AuthorizationPolicy` per row of §12.3 (ledger-api's callers by ServiceAccount and path, the bank middlewares for MOM only and the `partner` Gateway on `/callbacks/bank-c`, iam-api for the `public` Gateway and ledger-console); negative Jobs: fraud-engine's identity calling a debit path, a pod with the console's identity calling a bank middleware.
+**Files:** waypoints for `core` and `money-out`; `AuthorizationPolicy` per row of §12.3 (ledger-api's callers by ServiceAccount and path, the bank middlewares for MOM only and the `partner` Gateway on `/callbacks/bank-c`, iam-api for the `public` Gateway and ledger-console); negative Jobs: fraud-engine's identity calling a debit path, a pod with the console's identity calling a bank middleware.
 
 - [ ] **Step 1:** Positive paths: all suites green. Negative: `403 RBAC: access denied` for each wrong identity.
 - [ ] **Step 2:** Mutation: allow `*` on ledger-api; the fraud-engine negative test fails.
@@ -424,7 +425,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K5.3: Partner network and the egress gateway
 
-**Files:** (platform) `kind-cluster` module creates the Docker network `partners` and connects only the DMZ node (§11.5); bank-sim-a…d as plain containers on it (Terraform `docker_container`, image `ghcr.io/dydanz/bank-simulator`, keys from the seed secrets); the egress gateway in `edge` allowing the four bank endpoints only. (app) `money-out` egress policy now to the egress gateway only; `deploy/k8s/partners-sim/` removed; the bank-sim-c callback goes to the `partner` Gateway's published port.
+**Files:** the `kind-cluster` module creates the Docker network `partners` and connects only the DMZ node (§11.5); bank-sim-a…d as plain containers on it (Terraform `docker_container`, image `ghcr.io/dydanz/bank-simulator`, keys from the seed secrets); the egress gateway in `edge` allowing the four bank endpoints only; the `money-out` egress policy now to the egress gateway only; `deploy/k8s/partners-sim/` removed; the bank-sim-c callback goes to the `partner` Gateway's published port.
 
 - [ ] **Step 1:** The verification the TRD calls out: from a pod on the app node, `curl` to bank-sim-a fails; from the egress gateway it works. On Docker Desktop on the Mac, not only on the runner.
 - [ ] **Step 2:** `make k8s-e2e-money-out` green (bank C's async callback included).
@@ -433,14 +434,14 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K5.4: Backups and a timed restore
 
-**Files (app):** CNPG `ScheduledBackup` and `ObjectStore` (barman-cloud plugin) to a versitygw bucket; `scripts/k8s/restore-drill.sh`: write known transactions, back up, delete the cluster (prune off, so by hand), restore into a new cluster, restart ledger-worker (the reconciler runs a full sweep when it gains leadership) and compare balances and its `ledger.reconcile` summary.
+**Files:** CNPG `ScheduledBackup` and `ObjectStore` (barman-cloud plugin) to a versitygw bucket; `scripts/k8s/restore-drill.sh`: write known transactions, back up, delete the cluster (prune off, so by hand), restore into a new cluster, restart ledger-worker (the reconciler runs a full sweep when it gains leadership) and compare balances and its `ledger.reconcile` summary.
 
 - [ ] **Step 1:** Restore time recorded; the reconciler reports 0 mismatches; balances equal before and after.
 - [ ] **Step 2:** Commit `feat(k8s): Postgres backups and a timed restore drill`.
 
 #### Task K5.5: Chaos drills on Kubernetes
 
-**Files (app):** `scripts/chaos/` gains `RUNTIME=k8s`: the four C§3 faults as pod deletes and scale-to-zero (`redis`, `kafka` broker pod, `postgres` primary, `worker` leader), plus a node drain of the app node; results in `chaos-results/k8s-<run>-<fault>/`.
+**Files:** `scripts/chaos/` gains `RUNTIME=k8s`: the four C§3 faults as pod deletes and scale-to-zero (`redis`, `kafka` broker pod, `postgres` primary, `worker` leader), plus a node drain of the app node; results in `chaos-results/k8s-<run>-<fault>/`.
 
 - [ ] **Step 1:** Each drill's verdict per C§2 (PASS/FAIL/INVALID), next to the compose numbers from C§5; differences explained (for example CNPG's failover with one instance is a restart, not a promotion).
 - [ ] **Step 2:** Commit `test: chaos drills on Kubernetes`.
@@ -454,7 +455,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 #### Task K5.7: Argo CD on a second cluster (learning)
 
-**Files (platform):** `terraform/envs/local-argo/` (a second kind cluster, no Flux); Argo CD from its Helm chart; one `Application` per app overlay (§7.1); a short comparison in `docs/argo-vs-flux.md` (sync model, tenancy, image automation, what we'd lose).
+**Files:** `platform/terraform/envs/local-argo/` (a second kind cluster, no Flux); Argo CD from its Helm chart; one `Application` per app overlay (§7.1); a short comparison in `platform/docs/argo-vs-flux.md` (sync model, tenancy, image automation, what we'd lose).
 
 - [ ] **Step 1:** The core overlay syncs and `make k8s-smoke` passes against the second cluster.
 - [ ] **Step 2:** Commit `docs: Argo CD on a second cluster, compared`.
@@ -471,9 +472,9 @@ No cloud account is used: every check runs against mock providers or renders man
 
 #### Task K6.1: GCP modules
 
-**Files (platform):** `network-gcp`, `gke-cluster` (wraps `terraform-google-modules/kubernetes-engine`: Standard, zonal, private nodes, Workload Identity, Dataplane V2, one node pool per zone with taint and network tag), `data-gcp` (Cloud SQL Postgres 17 private IP with deletion protection, the archive bucket, Secret Manager secrets), `ci-oidc-gcp` (Workload Identity Federation for GitHub, one service account per workflow); `terraform/tests/*_gcp.tftest.hcl` with the §6.4 assertions.
+**Files:** `platform/terraform/modules/`: `network-gcp`, `gke-cluster` (wraps `terraform-google-modules/kubernetes-engine`: Standard, zonal, private nodes, Workload Identity, Dataplane V2, one node pool per zone with taint and network tag), `data-gcp` (Cloud SQL Postgres 17 private IP with deletion protection, the archive bucket, Secret Manager secrets), `ci-oidc-gcp` (Workload Identity Federation for GitHub, one service account per workflow); `platform/terraform/tests/*_gcp.tftest.hcl` with the §6.4 assertions.
 
-- [ ] **Step 1: Tests first:** `no_public_ips`, `api_not_open_to_world`, `workload_identity_on`, `deletion_protection_on`, `zone_pools_tainted_and_tagged`, `ci_identity_main_only` (the attribute condition names this repo, `refs/heads/main` and the `cloud` environment).
+- [ ] **Step 1: Tests first:** `no_public_ips`, `api_not_open_to_world`, `workload_identity_on`, `deletion_protection_on`, `zone_pools_tainted_and_tagged`, `ci_identity_main_only` (the attribute condition names this repository, `refs/heads/main` and the `cloud` environment).
 - [ ] **Step 2–4:** FAIL, implement, PASS; `tflint` with the Google ruleset and `trivy config` clean (or each finding justified in a `.trivyignore` entry with a reason).
 - [ ] **Step 5:** Mutation: drop the branch condition in `ci-oidc-gcp`; `ci_identity_main_only` fails.
 - [ ] **Step 6:** Commit `feat(terraform): GCP modules, plan-only`.
@@ -484,18 +485,18 @@ Same shape: `network-aws`, `eks-cluster` (wraps `terraform-aws-modules/eks`; nod
 
 #### Task K6.3: Cloud environments and the state bootstrap
 
-**Files (platform):** `envs/bootstrap-gcp`, `envs/bootstrap-aws` (state bucket, versioned, and the CI identity; local state, applied once by hand in K7); `envs/gcp-dev`, `envs/aws-dev` (GCS / S3 backends with partial configuration, so CI runs `init -backend=false` and `validate`; regions Jakarta, Q12). Commit `feat(terraform): cloud environments and state bootstrap`.
+**Files:** `platform/terraform/envs/bootstrap-gcp`, `envs/bootstrap-aws` (state bucket, versioned, and the CI identity; local state, applied once by hand in K7); `envs/gcp-dev`, `envs/aws-dev` (GCS / S3 backends with partial configuration, so CI runs `init -backend=false` and `validate`; regions Jakarta, Q12). Commit `feat(terraform): cloud environments and state bootstrap`.
 
 #### Task K6.4: `gke` and `eks` overlays and clusters
 
-**Files:** (app) `deploy/k8s/overlays/{gke,eks}/` (GatewayClass and Gateway annotations: external `public`, internal `ops`, source-allowlisted `partner`; workload-identity annotations on the ServiceAccounts of ledger-worker, ESO and CNPG backups; Postgres endpoints for Cloud SQL / RDS per Q4; `ARCHIVE_CREATE_BUCKET=false`); (platform) `infrastructure/configs/{gke,eks}/` (`ClusterSecretStore` for Secret Manager / Secrets Manager), `clusters/gke-dev/`, `clusters/eks-dev/`.
+**Files:** `deploy/k8s/overlays/{gke,eks}/` (GatewayClass and Gateway annotations: external `public`, internal `ops`, source-allowlisted `partner`; workload-identity annotations on the ServiceAccounts of ledger-worker, ESO and CNPG backups; Postgres endpoints for Cloud SQL / RDS per Q4; `ARCHIVE_CREATE_BUCKET=false`); `platform/infrastructure/configs/{gke,eks}/` (`ClusterSecretStore` for Secret Manager / Secrets Manager), `platform/clusters/gke-dev/`, `platform/clusters/eks-dev/` (image digests pinned in each, changed only by PR).
 
-- [ ] **Step 1:** `make k8s-lint` renders and validates all three overlays, with and without money-out; the platform repo's manifest check renders every `clusters/*`. The diff between `local` and `gke` overlays is limited to the §3 P3 list (a script prints the kinds that differ; anything else fails).
+- [ ] **Step 1:** `make k8s-lint` renders and validates all three overlays, with and without money-out; `make k8s-lint` also renders every `platform/clusters/*`. The diff between `local` and `gke` overlays is limited to the §3 P3 list (a script prints the kinds that differ; anything else fails).
 - [ ] **Step 2:** Commit `feat(k8s): GKE and EKS overlays and cluster definitions`.
 
 #### Task K6.5: Cloud workflows, off
 
-**Files (platform):** `.github/workflows/cloud-plan-apply.yml` (OIDC to WIF or an IAM role; `plan` on PR posted as a comment; `apply` on merge behind the `cloud` environment with a required reviewer), `cloud-destroy.yml` (scheduled, the safety net, §15), `drift.yml` (nightly `plan -detailed-exitcode`); all guarded by `vars.CLOUD_ENABLED == 'true'`, unset.
+**Files:** `.github/workflows/cloud-plan-apply.yml` (paths `platform/terraform/**`) (OIDC to WIF or an IAM role; `plan` on PR posted as a comment; `apply` on merge behind the `cloud` environment with a required reviewer), `cloud-destroy.yml` (scheduled, the safety net, §15), `drift.yml` (nightly `plan -detailed-exitcode`); `images.yml` gains a job that opens a PR with the new digests for `platform/clusters/{gke,eks}-dev` (with a GitHub App token, because a PR opened with `GITHUB_TOKEN` runs no workflows); all guarded by `vars.CLOUD_ENABLED == 'true'`, unset.
 
 - [ ] **Step 1:** With the variable unset, every cloud job is skipped (run log shows `skipped`), and `actionlint` passes.
 - [ ] **Step 2:** Commit `ci: cloud plan, apply and destroy workflows, disabled`.
@@ -508,7 +509,7 @@ Nothing here runs without your explicit go-ahead for that session, a budget aler
 
 #### Task K7.1: Runbook
 
-**Files (platform):** `docs/cloud-day.md`: prerequisites (account, billing, budget alerts at 50 / 90 / 100 % of a set amount, the free credits checked on the day), bootstrap stack apply, `CLOUD_ENABLED`, first `apply` of `gcp-dev` or `aws-dev`, Flux takes over, the smokes through the external Gateway, destroy, and a "what's left" check (billing console and `gcloud`/`aws` listing commands). A section for §6.5's expected first-day failures (APIs not enabled, quotas, org policies, IAM propagation) with what to record.
+**Files:** `platform/docs/cloud-day.md`: prerequisites (account, billing, budget alerts at 50 / 90 / 100 % of a set amount, the free credits checked on the day), bootstrap stack apply, `CLOUD_ENABLED`, first `apply` of `gcp-dev` or `aws-dev`, Flux takes over, the smokes through the external Gateway, destroy, and a "what's left" check (billing console and `gcloud`/`aws` listing commands). A section for §6.5's expected first-day failures (APIs not enabled, quotas, org policies, IAM propagation) with what to record.
 
 #### Task K7.2: One cloud session per provider
 

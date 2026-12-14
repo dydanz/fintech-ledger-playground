@@ -88,13 +88,11 @@
 | 2. Flux bootstrap | Terraform, one module | **Yes** | Flux Operator + `FluxInstance` | same | same |
 | 3. Platform add-ons | Flux `HelmRelease`s | **Yes** (small per-env values) | CNPG, Strimzi, External Secrets, cert-manager, Kyverno, Grafana stack; Istio later | same | same |
 | 4. Environment overlay | Flux, Kustomize | No | Gateway class, `ClusterSecretStore`, identity annotations, data endpoints, image tags | | |
-| 5. App manifests | App repo | **Yes** | Kustomize base + the money-out component | same | same |
+| 5. App manifests | `deploy/k8s/` | **Yes** | Kustomize base + the money-out component | same | same |
 
-### 4.2 Repositories
+### 4.2 Repository
 
-**Decided pending Q2:** two repositories.
-
-The app repo (this one) gains:
+**Decided 2026-12-15 (Q2):** one repository, this one. *(plan; the draft proposed two.)*
 
 ```
 deploy/k8s/
@@ -107,32 +105,30 @@ deploy/k8s/
   components/
     money-out/         payout-adapter, MOM, bank-middleware-a…d (= the compose profile)
   overlays/
-    local/  gke/  eks/   each with one folder per zone: core/, money-out/
+    local/  ci/  gke/  eks/   each with one folder per zone: core/, money-out/
+platform/
+  terraform/
+    modules/  kind-cluster/  gke-cluster/  eks-cluster/  network-gcp/  network-aws/
+              data-gcp/  data-aws/  ci-oidc-gcp/  ci-oidc-aws/  flux-bootstrap/
+    envs/     bootstrap-gcp/  bootstrap-aws/  local/  gcp-dev/  aws-dev/
+    tests/    *.tftest.hcl
+  clusters/
+    local/  gke-dev/  eks-dev/         FluxInstance, zone tenants, app Kustomizations (cloud: image digests)
+  infrastructure/
+    controllers/                       HelmReleases: CNPG, Strimzi, ESO, cert-manager, Kyverno, Grafana stack
+    configs/base/  configs/{local,gke,eks}/   Gateways, secret stores, data clusters, policies
 .github/workflows/
-  images.yml  k8s-manifests.yml  kind-e2e.yml
+  images.yml  k8s-manifests.yml  kind-e2e.yml  terraform.yml  nightly-local.yml  cloud-plan-apply.yml
 ```
 
-A new platform repo, `fintech-ledger-platform`:
+Why one:
+- **One change, one PR.** A service, its manifests and the infrastructure it needs change and are reviewed together; no cross-repo checkout in CI.
+- **Less to run.** No second repository, no Git credential for Flux while the repository is public, free Actions minutes for every workflow.
 
-```
-terraform/
-  modules/  kind-cluster/  gke-cluster/  eks-cluster/  network-gcp/  network-aws/
-            data-gcp/  data-aws/  ci-oidc-gcp/  ci-oidc-aws/  flux-bootstrap/
-  envs/     bootstrap-gcp/  bootstrap-aws/  local/  gcp-dev/  aws-dev/
-  tests/    *.tftest.hcl
-clusters/
-  local/  gke-dev/  eks-dev/         FluxInstance, zone tenants, app Kustomizations (image tags)
-infrastructure/
-  controllers/                       HelmReleases: CNPG, Strimzi, ESO, cert-manager, Kyverno, Grafana stack
-  configs/base/  configs/{local,gke,eks}/   Gateways, secret stores, data clusters, policies
-.github/workflows/
-  terraform.yml  manifests.yml  cloud-plan-apply.yml
-```
-
-Why two:
-- **No CI loops.** Image-tag commits from automation land in the platform repo and don't retrigger the app repo's CI.
-- **Different permissions.** Who may change what runs where is not the same set of people as who may change the code.
-- **Overlays stay next to the code.** The app repo knows how each service differs per environment; the platform repo decides which overlay each cluster runs and at which digest.
+What two repositories would have bought, and how one keeps it:
+- **No CI loops.** Nothing commits to `main` but merged PRs: local image updates are Git-less (§13.3, Q6), and cloud promotion is a PR. Workflows are path-filtered, so a `platform/`-only change doesn't run the compose e2e and an app-only change doesn't run Terraform.
+- **Separate permissions.** CODEOWNERS on `platform/clusters/`, `platform/terraform/` and each zone's directories (§13.8), with branch protection, if more people join.
+- **Quiet reconciliation.** Flux's `GitRepository` ignores everything but `deploy/`, `config/money-out/`, `platform/clusters/` and `platform/infrastructure/`, so an app-code commit produces the same artifact and nothing reconciles.
 
 ## 5. Local environment
 
@@ -140,7 +136,7 @@ Why two:
 
 - Apple Silicon (arm64). Docker Desktop or OrbStack; kind works with both.
 - Memory for the Docker VM: **estimated** 12 GB for the core services and the platform, 16 GB or more with money-out, the monitoring stack and Istio. Phase 1 measures it and updates this line.
-- Tools are pinned in a `Brewfile` or `mise.toml` in the platform repo (Appendix B).
+- Tools are pinned in `platform/mise.toml` (Appendix B).
 
 ### 5.2 Cluster
 
@@ -280,7 +276,7 @@ Argo CD is worth learning too: AWS offers it as a managed EKS capability that ru
 
 ### 7.2 Installation
 
-Flux Operator and a `FluxInstance` (distribution `2.7.x` or later), syncing the platform repo path `clusters/<env>`. Git authentication with a GitHub App (preferred) or a deploy key (Q6). Upgrading Flux is a change to the `FluxInstance` in Git.
+Flux Operator and a `FluxInstance` (distribution `2.7.x` or later), syncing `platform/clusters/<env>` of this repository. No Git credential while the repository is public; a read-only deploy key or GitHub App if it becomes private. Upgrading Flux is a change to the `FluxInstance` in Git.
 
 ### 7.3 Reconciliation order
 
@@ -310,7 +306,7 @@ spec:
   wait: true
   images:
     - name: ghcr.io/dydanz/ledger-api
-      newTag: main-d0b5ef9-1765612345   # {"$imagepolicy": "flux-system:ledger-api:tag"}
+      newTag: main-d0b5ef9-1765612345   # cloud: pinned by a promotion PR; local: set by the ResourceSet (§13.3)
 ```
 
 ### 7.5 Migrations
@@ -505,7 +501,7 @@ Kubernetes RBAC per namespace, so each zone has its owners. Locally there's one 
 
 ### 12.2 Pipeline → cluster
 
-Flux tenants per zone (§7.4) and CODEOWNERS on each zone's directories in both repos (§13.9). Nothing in CI can apply to a cluster (§13.1).
+Flux tenants per zone (§7.4) and CODEOWNERS on each zone's directories (§13.8). Nothing in CI can apply to a cluster (§13.1).
 
 ### 12.3 Service → service (phase 5)
 
@@ -562,7 +558,7 @@ CI builds, tests, scans, signs and publishes, then records desired state in Git.
 - **It works for a laptop cluster.** GitHub's runners can't reach the Mac, but Flux on the Mac reaches GitHub. The same pipeline deploys to kind now and to GKE or EKS later.
 - **No cluster credentials in CI.** A compromised workflow can't run `kubectl` anywhere.
 
-### 13.2 App repo pipelines
+### 13.2 App pipelines
 
 | Trigger | Workflow | Steps |
 | :--- | :--- | :--- |
@@ -575,7 +571,7 @@ CI builds, tests, scans, signs and publishes, then records desired state in Git.
 `images.yml`, in outline:
 - One matrix job per image: the eleven binaries built from `Dockerfile` with `CMD`, `ledger-console` from `Dockerfile.console`, and `ledger-migrations` from `Dockerfile.migrate` *(plan)*: golang-migrate, the `migrations/` tree and `baseline.sh` in one image, used by compose's `migrate*` services and by the Kubernetes Jobs (§7.5), because a cluster has no bind mount.
 - `linux/amd64` and `linux/arm64`. **Small Dockerfile change:** build stages take `--platform=$BUILDPLATFORM` and set `GOARCH=$TARGETARCH`, so Go cross-compiles instead of running under emulation (the web stage likewise: its output is static files).
-- Tag `main-<sha7>-<unix time>`. Flux can't order plain SHA tags; the timestamp gives it something to sort (§13.3).
+- Tag `main-<sha7>-<unix time>` (Flux can't order plain SHA tags; the timestamp gives it something to sort), and *(plan)* move the tag `main` to the new digest for local automation (§13.3). The Kyverno rule refusing `:latest` doesn't apply: pods run by digest.
 - `trivy` on the pushed digest; a critical finding fails the job before signing.
 - cosign keyless signing with the workflow's OIDC identity; SBOM and provenance attestation attached.
 
@@ -585,22 +581,25 @@ The scan gates the signature, and the signature gates admission (§12.5): an ima
 
 | Environment | Trigger | Mechanism | Approval |
 | :--- | :--- | :--- | :--- |
-| local | A new tag in GHCR | Flux image automation in the local cluster commits the tag to `clusters/local` in the platform repo (Q6) | none |
-| gke-dev, eks-dev | `images.yml` succeeds | Opens a PR in the platform repo with the new digests for `clusters/<env>` | CODEOWNERS; merging is the deploy |
+| local | A new tag in GHCR | *(plan)* Flux Operator's ResourceSet image automation: a `ResourceSetInputProvider` of type `OCIArtifactTag` follows the moving `main` tag's digest in the cluster and a `ResourceSet` sets `image@digest` on the app Kustomizations. Nothing is written to Git; a `pins.yaml` in `platform/clusters/local/`, changed by PR, overrides it (Q6) | none |
+| gke-dev, eks-dev | `images.yml` succeeds | Opens a PR with the new digests for `platform/clusters/<env>` | CODEOWNERS; merging is the deploy |
 | prod (later) | A release tag | A PR promoting the digests verified in dev | Two approvals, not the author |
 
 ```yaml
-apiVersion: image.toolkit.fluxcd.io/v1
-kind: ImagePolicy
+# local (plan): the moving tag `main`, which images.yml moves on every main build;
+# the provider passes the tag's digest, and the ResourceSet sets image@digest.
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
 metadata: { name: ledger-api, namespace: flux-system }
 spec:
-  imageRepositoryRef: { name: ledger-api }
-  filterTags:
-    pattern: '^main-[a-f0-9]+-(?P<ts>[0-9]+)$'
-    extract: '$ts'
-  policy:
-    numerical: { order: asc }
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/ledger-api
+  filter:
+    includeTag: "^main$"
+    limit: 1
 ```
+
+The `main-<sha7>-<unix time>` tags stay: they name each build for people and for the cloud promotion PRs.
 
 ### 13.4 Feedback
 
@@ -608,7 +607,7 @@ Flux's notification-controller reports each Kustomization's rollout back as a Gi
 
 ### 13.5 Rollback and progressive delivery
 
-Rollback is a `git revert` in the platform repo. Flagger canary releases over Gateway API come in phase 5, but canary analysis needs a request error-rate metric, and the services export none yet (README "Known gaps"). Until then, phase 5 uses a Loki-derived recording rule or skips analysis.
+Rollback is a `git revert` of the promotion PR (cloud), or a `pins.yaml` entry (local). Flagger canary releases over Gateway API come in phase 5, but canary analysis needs a request error-rate metric, and the services export none yet (README "Known gaps"). Until then, phase 5 uses a Loki-derived recording rule or skips analysis.
 
 ### 13.6 Migrations in delivery
 
@@ -616,11 +615,11 @@ Rollback is a `git revert` in the platform repo. Flagger canary releases over Ga
 - **Expand, then contract.** A release only adds (columns, tables, indexes); removal comes in a later release, once nothing reads the old shape. Rolling back the app doesn't roll back the schema.
 - The ledger's source-of-truth tables are insert-only, guarded by triggers and grants (`L§3.2`); a migration never rewrites history and must pass `make test-integration` on the previous release's code as well as the new one.
 
-### 13.7 Platform repo pipelines
+### 13.7 Platform pipelines
 
 | Trigger | Steps |
 | :--- | :--- |
-| PR | `terraform fmt -check`, `validate`, `tflint`, `trivy config`, `terraform test` (mocks); `kustomize build` every `clusters/*` directory and `kubeconform`. |
+| PR touching `platform/` | `terraform fmt -check`, `validate`, `tflint`, `trivy config`, `terraform test` (mocks); `kustomize build` every `platform/clusters/*` directory and `kubeconform`. |
 | PR (cloud enabled) | GitHub OIDC → Workload Identity Federation or an IAM role; `terraform plan` for `gcp-dev` / `aws-dev`, posted as a PR comment. |
 | Merge (cloud enabled) | `terraform apply` behind the GitHub environment `cloud`, which needs a manual approval. |
 | Nightly | `terraform apply` then `destroy` of `envs/local` on a runner, to prove the module end to end; `terraform plan -detailed-exitcode` on the cloud environments to catch drift. |
@@ -629,13 +628,13 @@ The cloud workflows exist from phase 6 but stay off behind a repository variable
 
 ### 13.8 Separation of duties
 
-- CODEOWNERS on `clusters/*` and on each zone's directories; branch protection; no self-approval.
+- CODEOWNERS on `platform/clusters/*`, `platform/terraform/` and on each zone's directories; branch protection; no self-approval.
 - The audit trail is Git history, Flux's events, and the GitHub audit log. Nothing changes in a cluster without a commit.
 
 ## 14. Observability
 
 - **Alloy** moves from Docker discovery to Kubernetes: a DaemonSet tails pod logs, keeps only pods labelled `logging=alloy` (the existing opt-in), and passes them through the existing `loki.process "json"` stage unchanged. The `level` and `service` stream labels come from the log lines, so every dashboard, alert rule and LogQL query in `deploy/grafana` works as is.
-- **Grafana** is provisioned from `deploy/grafana` (dashboards and alert rules as ConfigMaps, generated by a `deploy/grafana/kustomization.yaml` *(plan)*, since a Kustomize root can't read files above itself). The app repo stays the single source.
+- **Grafana** is provisioned from `deploy/grafana` (dashboards and alert rules as ConfigMaps, generated by a `deploy/grafana/kustomization.yaml` *(plan)*, since a Kustomize root can't read files above itself). `deploy/grafana` stays the single source.
 - **kube-prometheus-stack** adds cluster and platform metrics; Flux, CNPG and Strimzi expose their own.
 - **Hubble** (if Cilium) shows network flows per zone.
 - **No new application events.** The logging rules and the event catalog are unchanged. Platform signals (Flux, Kyverno denials, NetworkPolicy drops) are metrics and Kubernetes events, not application log events.
@@ -676,7 +675,7 @@ The cloud workflows exist from phase 6 but stay off behind a repository variable
 | **R7** | ADR-002: each bank-middleware replica has its own nonce cache. | A replay to another replica passes its cache. | One replica each (Q8); only MOM's identity can reach them (§12.3). |
 | **R8** | Laptop resources. | The full stack plus Istio may not fit. | Money-out and Istio are optional per overlay; measure in phase 1 (§5.1). |
 | **R9** | Mocked plans don't prove the cloud accepts a module. | Surprises on the first cloud day. | Phase 7 runbook; one environment at a time; destroy the same day. |
-| **R10** | Flux image automation in the local cluster needs write access to the platform repo. | A laptop holds a credential that can push to the platform repo. | A deploy key or GitHub App limited to that repo; or Flux Operator's in-cluster image automation, which writes nothing to Git (Q6). |
+| **R10** | Git-based image automation would need write access to the repository. | A laptop would hold a credential that can push to `main`. | *(plan)* Not used: Flux Operator's in-cluster image automation writes nothing to Git (Q6). |
 | **R11** | The community ingress-nginx controller was retired in March 2026: no fixes, security ones included. | Unpatched edge. | Not used: Gateway API (§5.4). |
 | **R12** | LocalStack needs an auth token since 2026.03.0. | A sign-up for every developer and CI. | Not used (§6.4). |
 | **R13** | Compose and Kubernetes are two descriptions of the same stack. | They drift. | `k8s-manifests.yml` checks that every compose service has a Kubernetes counterpart; the kind e2e runs the same smoke scripts as compose. |
@@ -689,7 +688,7 @@ Phases run in order; 4–6 can overlap once phase 3 is done. Pacing is part-time
 | :--- | :--- | :--- |
 | **0. Decisions** | Answers to §18; tools pinned; this TRD approved. | A development plan exists: [phases K1–K7](<2026-12-15 Development Plan - Platform, IaC & GitOps.md>), one per row below. |
 | **1. App on Kubernetes** | `images.yml` (multi-arch, signed, GHCR) and the Dockerfile change (§13.2); `deploy/k8s/base` for the core services; data stores as plain manifests; kind with the registry; `kubectl apply -k` by hand. | `make smoke` and `make smoke-ledger` pass against kind. Docker VM memory measured (§5.1). |
-| **2. Cluster as code** | Platform repo; `kind-cluster` and `flux-bootstrap` modules; `envs/local`; Terraform CI with mocks. | `terraform apply` on a clean Mac gives a cluster that syncs from Git; `terraform destroy` leaves nothing. |
+| **2. Cluster as code** | `platform/`; `kind-cluster` and `flux-bootstrap` modules; `envs/local`; Terraform CI with mocks. | `terraform apply` on a clean Mac gives a cluster that syncs from Git; `terraform destroy` leaves nothing. |
 | **3. GitOps platform** | Operators (CNPG, Strimzi, ESO, cert-manager); the reconciliation order (§7.3); migrations as Jobs; secrets through ESO; image automation and notifications; the money-out component; observability (§14); the R1 leader test. | A merged app PR reaches kind with no manual step; `git revert` rolls it back; switching on money-out brings up MOM, payout-adapter and the bank middlewares; dashboards show the same data as compose. |
 | **4. Zones** | Namespaces and zone nodes; default deny and §11.3's flows; Flux tenants; Pod Security `restricted`; Kyverno (signatures, limits, generated default deny); negative tests in CI. Cilium and Hubble optional. | Every row of §11.6 fails as it must, in CI; an unsigned image is refused; a tenant can't write outside its namespace. |
 | **5. Identity and egress** | Istio ambient; AuthorizationPolicies (§12.3); the egress gateway; the partner network (§11.5); chaos drills as pod and node kills; CNPG backup and timed restore; upgrade drills (kind node image, Flux); Argo CD on a second cluster. | A call from the wrong identity is refused; bank traffic only leaves through the egress gateway; the Chaos Runbook's drills recover on Kubernetes. |
@@ -701,11 +700,11 @@ Phases run in order; 4–6 can overlap once phase 3 is done. Pacing is part-time
 | # | Question | Recommended |
 | :--- | :--- | :--- |
 | **Q1** | Terraform or OpenTofu? | **Terraform ≥ 1.7** (mock providers). OpenTofu is the drop-in if its licence matters. |
-| **Q2** | One repository or two? | **Two** (§4.2): no CI loops, separate permissions. |
+| **Q2** | One repository or two? | **Decided 2026-12-15: one** (§4.2). The draft recommended two (no CI loops, separate permissions); §4.2 says how one repository keeps both. |
 | **Q3** | Flux or Argo CD? | **Flux** (§7.1); Argo CD on a second cluster in phase 5. |
 | **Q4** | Managed data services in the cloud, or operators in the cluster? | **Postgres managed** (Cloud SQL / RDS), to learn the managed path and its IAM; **Kafka and Redis in the cluster** (cost, R3). |
 | **Q5** | The archive on GCP (R2)? | **versitygw for dev**; a GCS adapter only if GCP is chosen for real. |
-| **Q6** | How does local image automation get Git write access (R10)? | **A deploy key limited to the platform repo** for the playground; evaluate Flux Operator's Git-less automation for a team setup. |
+| **Q6** | How does local image automation get Git write access (R10)? | *(plan, follows Q2)* **It doesn't need any:** Flux Operator's Git-less image automation for `local`; PRs for the cloud environments. |
 | **Q7** | Istio ambient, or Cilium alone, for service identity? | **Istio ambient**: mature `AuthorizationPolicy` and an egress gateway. Cilium only as the network plugin, for Hubble. |
 | **Q8** | More than one bank-middleware replica? | **No**, until ADR-002's per-replica nonce cache is addressed (R7). |
 | **Q9** | ESO or SOPS for secrets? | **ESO** (§10). |
@@ -764,7 +763,7 @@ As of 2026-12-13. Renovate proposes upgrades; each is a PR with test evidence.
 - kind: [Local registry](https://kind.sigs.k8s.io/docs/user/local-registry/); [Releases](https://github.com/kubernetes-sigs/kind/releases); [kindnet network policies](https://kindnet.sigs.k8s.io/docs/user/network-policies/)
 - containerd: [Registry hosts configuration](https://containerd.io/docs/2.2/hosts/)
 - [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind)
-- Flux: [Installation](https://fluxcd.io/flux/installation/); [Terraform bootstrap with Flux Operator](https://v2-8.docs.fluxcd.io/blog/2026/04/terraform-flux-operator-bootstrap/); [Flux 2.7 (image automation GA)](https://v2-7.docs.fluxcd.io/blog/2025/09/flux-v2.7.0/); [Image policies](https://fluxcd.io/docs/components/image/imagepolicies/)
+- Flux: [Installation](https://fluxcd.io/flux/installation/); [ResourceSets for image update automation](https://fluxoperator.dev/docs/resourcesets/image-automation/); [Terraform bootstrap with Flux Operator](https://v2-8.docs.fluxcd.io/blog/2026/04/terraform-flux-operator-bootstrap/); [Flux 2.7 (image automation GA)](https://v2-7.docs.fluxcd.io/blog/2025/09/flux-v2.7.0/); [Image policies](https://fluxcd.io/docs/components/image/imagepolicies/)
 - Terraform: [Test mocking](https://developer.hashicorp.com/terraform/language/tests/mocking)
 - AWS: [EKS Capabilities](https://docs.aws.amazon.com/eks/latest/userguide/capabilities.html); [Argo CD on EKS](https://docs.aws.amazon.com/eks/latest/userguide/argocd.html); [Load Balancer Controller Gateway API GA](https://aws.amazon.com/ko/blogs/networking-and-content-delivery/aws-load-balancer-controller-adds-general-availability-support-for-kubernetes-gateway-api/); [Free Tier](https://aws.amazon.com/free/)
 - Google Cloud: [GKE pricing](https://cloud.google.com/kubernetes-engine/pricing); [Object Retention Lock](https://cloud.google.com/storage/docs/object-lock)
