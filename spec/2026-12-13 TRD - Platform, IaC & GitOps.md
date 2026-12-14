@@ -2,7 +2,7 @@
 
 | | |
 | :--- | :--- |
-| **Status** | **Proposed 2026-12-13.** Nothing is built. The open questions in §18 need answers before a development plan is written. |
+| **Status** | **Proposed 2026-12-13.** Nothing is built. The [development plan](<2026-12-15 Development Plan - Platform, IaC & GitOps.md>) (2026-12-15) takes every §18 recommendation as accepted and amends this TRD where marked *(plan)*. |
 | **Date** | 2026-12-13 |
 | **Scope** | How the existing services are built, deployed, secured and run on Kubernetes: first on an Apple Silicon Mac at no cost, later on GKE or EKS from the same code. No change to application behaviour, APIs or log events. |
 | **Builds on** | [Ledger TRD](<2026-11-06 TRD - Immutable Ledger & Event-Sourced Balance System.md>) (`L§`; §12 is today's compose deployment), [IAM TRD](<2026-12-05 TRD - IAM (AuthN, AuthZ & Accountability).md>) §6.4 (Redis ACL users), [Money-Out TRD](<money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>) and [ADR-002](money-out/adr/002-signing.md) (request signing), [Operations Guide](<2026-11-10 Operations Guide.md>), [Chaos Runbook](<2026-11-09 Chaos Runbook - Immutable Ledger.md>) |
@@ -185,6 +185,7 @@ cloud-provider-kind plays the cloud's role:
 - On macOS the containers live inside Docker's VM, so their addresses aren't reachable from the Mac. It adds a `kindccm-…` container that publishes the port on `localhost`. It must run with `sudo` on macOS.
 - It implements Gateway API (`Gateway`, `HTTPRoute`, GatewayClass `cloud-provider-kind`), passes the upstream conformance tests, and installs the Gateway API CRDs.
 - It honours `node.kubernetes.io/exclude-from-external-load-balancers`.
+- *(plan)* The `kind-cluster` module runs it as a container with load-balancer port mapping, so no `sudo`; the host process with `sudo` is the fallback if Docker Desktop can't publish the ports that way.
 
 Limits: no internal versus external load balancer, no Service annotations, and the project calls itself very alpha. Locally we test routing and policy; cloud-only edge features (WAF, managed certificates, internal load balancers) are in the GKE and EKS overlays only.
 
@@ -334,7 +335,7 @@ The compose one-shots become Kubernetes Jobs in the `migrations` step: `migrate-
 | payout-adapter | `money-out` | 2 | HTTP | None |
 | money-out-middleware | `money-out` | 2 | HTTP | None |
 | bank-middleware-a…d | `money-out` | 1 each (§16 R7) | HTTP | bank-middleware-c's callback path on Gateway `partner` |
-| bank-sim-a…d | outside the cluster (§11.5) | 1 each | Docker | Partner network only |
+| bank-sim-a…d | outside the cluster (§11.5); *(plan)* namespace `partners` in the cluster until phase 5 | 1 each | Docker | Partner network only |
 
 Exec probes work on distroless images: the kubelet runs `/app healthcheck` directly, with no shell.
 
@@ -378,13 +379,13 @@ Notes:
 
 | Environment | Store | Authentication |
 | :--- | :--- | :--- |
-| local | ESO `fake` provider, holding the dev values from `.env.example`, which are already public and never real | none |
+| local | ESO `kubernetes` provider *(plan)*, reading a `local-secrets` namespace that `envs/local` seeds with the dev values from `.env.example` (already public, never real) and the keys generated for this cluster. A `fake` store would keep its values in Git, where generated keys can't go. | a ServiceAccount that reads `local-secrets` only |
 | GKE | Secret Manager | Workload Identity |
 | EKS | Secrets Manager | EKS Pod Identity |
 
 Special cases:
 - **Redis ACL users.** An `ExternalSecret` template renders the `aclfile` from the four passwords, so the per-service users of IAM TRD §6.4 survive unchanged.
-- **MOM's signing keys (ADR-002).** Locally, `bank-simulator keygen` generates them once and a bootstrap script loads them into the local store. In the cloud they are generated outside the cluster and stored in the secret manager. Rotation uses two live `kid`s, as ADR-002 already allows.
+- **MOM's signing keys (ADR-002).** Locally, `bank-simulator keygen` generates them once, in a Job owned by `envs/local`, into the `local-secrets` namespace *(plan)*. In the cloud they are generated outside the cluster and stored in the secret manager. Rotation uses two live `kid`s, as ADR-002 already allows.
 - **Flux's Git credentials.** Created by `flux-bootstrap` (§6.2).
 
 SOPS was the alternative: it keeps encrypted secrets in Git and needs no extra controller. It loses "the provider changes, the object doesn't", which is what makes the overlays portable.
@@ -567,12 +568,12 @@ CI builds, tests, scans, signs and publishes, then records desired state in Git.
 | :--- | :--- | :--- |
 | PR | `money-out-e2e.yml`, `lint-openapi.yml` | Unchanged. Compose stays the fast feedback. |
 | PR | `k8s-manifests.yml` | `kustomize build` every overlay, with and without the money-out component; `kubeconform -strict` with the CRD schemas; `kyverno test` on the policies; a check that every compose service has a Kubernetes counterpart (§16 R13). |
-| PR | `kind-e2e.yml` | kind on the runner, Flux Operator, the local cluster config with the app source pinned to the PR's commit; `make smoke`, `make smoke-ledger`; the negative tests (§11.6). Core only on PRs. |
+| PR | `kind-e2e.yml` | kind on the runner, Flux Operator, the local cluster config with the app source pinned to the PR's commit: *(plan)* the changed images are built on the runner and loaded into kind, the PR's manifests are pushed as an OCI artifact to the cluster's registry, and overlay `ci` sets the signature rule to `Audit` (PR images are unsigned; the negative test proves `Enforce` in `local`). `make smoke`, `make smoke-ledger`; the negative tests (§11.6). Core only on PRs. |
 | Nightly | `kind-e2e.yml` | The same with the money-out component and `make test-money-out-e2e`'s scenarios. The full stack doesn't fit a PR's time budget: the compose e2e alone has hit its 45 min limit. |
 | Push to `main` | `images.yml` | Build, scan, sign and publish the images (below). |
 
 `images.yml`, in outline:
-- One matrix job per binary: the eleven built from `Dockerfile` with `CMD`, plus `ledger-console` from `Dockerfile.console`.
+- One matrix job per image: the eleven binaries built from `Dockerfile` with `CMD`, `ledger-console` from `Dockerfile.console`, and `ledger-migrations` from `Dockerfile.migrate` *(plan)*: golang-migrate, the `migrations/` tree and `baseline.sh` in one image, used by compose's `migrate*` services and by the Kubernetes Jobs (§7.5), because a cluster has no bind mount.
 - `linux/amd64` and `linux/arm64`. **Small Dockerfile change:** build stages take `--platform=$BUILDPLATFORM` and set `GOARCH=$TARGETARCH`, so Go cross-compiles instead of running under emulation (the web stage likewise: its output is static files).
 - Tag `main-<sha7>-<unix time>`. Flux can't order plain SHA tags; the timestamp gives it something to sort (§13.3).
 - `trivy` on the pushed digest; a critical finding fails the job before signing.
@@ -634,7 +635,7 @@ The cloud workflows exist from phase 6 but stay off behind a repository variable
 ## 14. Observability
 
 - **Alloy** moves from Docker discovery to Kubernetes: a DaemonSet tails pod logs, keeps only pods labelled `logging=alloy` (the existing opt-in), and passes them through the existing `loki.process "json"` stage unchanged. The `level` and `service` stream labels come from the log lines, so every dashboard, alert rule and LogQL query in `deploy/grafana` works as is.
-- **Grafana** is provisioned from `deploy/grafana` (dashboards and alert rules as ConfigMaps). The app repo stays the single source.
+- **Grafana** is provisioned from `deploy/grafana` (dashboards and alert rules as ConfigMaps, generated by a `deploy/grafana/kustomization.yaml` *(plan)*, since a Kustomize root can't read files above itself). The app repo stays the single source.
 - **kube-prometheus-stack** adds cluster and platform metrics; Flux, CNPG and Strimzi expose their own.
 - **Hubble** (if Cilium) shows network flows per zone.
 - **No new application events.** The logging rules and the event catalog are unchanged. Platform signals (Flux, Kyverno denials, NetworkPolicy drops) are metrics and Kubernetes events, not application log events.
@@ -686,7 +687,7 @@ Phases run in order; 4–6 can overlap once phase 3 is done. Pacing is part-time
 
 | Phase | Builds | Done when |
 | :--- | :--- | :--- |
-| **0. Decisions** | Answers to §18; tools pinned; this TRD approved. | A development plan exists. |
+| **0. Decisions** | Answers to §18; tools pinned; this TRD approved. | A development plan exists: [phases K1–K7](<2026-12-15 Development Plan - Platform, IaC & GitOps.md>), one per row below. |
 | **1. App on Kubernetes** | `images.yml` (multi-arch, signed, GHCR) and the Dockerfile change (§13.2); `deploy/k8s/base` for the core services; data stores as plain manifests; kind with the registry; `kubectl apply -k` by hand. | `make smoke` and `make smoke-ledger` pass against kind. Docker VM memory measured (§5.1). |
 | **2. Cluster as code** | Platform repo; `kind-cluster` and `flux-bootstrap` modules; `envs/local`; Terraform CI with mocks. | `terraform apply` on a clean Mac gives a cluster that syncs from Git; `terraform destroy` leaves nothing. |
 | **3. GitOps platform** | Operators (CNPG, Strimzi, ESO, cert-manager); the reconciliation order (§7.3); migrations as Jobs; secrets through ESO; image automation and notifications; the money-out component; observability (§14); the R1 leader test. | A merged app PR reaches kind with no manual step; `git revert` rolls it back; switching on money-out brings up MOM, payout-adapter and the bank middlewares; dashboards show the same data as compose. |
