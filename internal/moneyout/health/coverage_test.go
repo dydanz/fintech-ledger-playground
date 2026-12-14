@@ -33,6 +33,7 @@ func shipped(t *testing.T) *routing.Config {
 var (
 	wednesday10 = time.Date(2026, 12, 9, 10, 0, 0, 0, wib) // RTGS and SKNBI open
 	saturday10  = time.Date(2026, 12, 12, 10, 0, 0, 0, wib)
+	wednesday07 = time.Date(2026, 12, 9, 7, 0, 0, 0, wib) // RTGS open, SKNBI not yet (08:00)
 )
 
 func viewWith(down ...string) map[Route]RouteHealth {
@@ -64,8 +65,9 @@ func names(rs []Route) string {
 // O6.1 (T§11.3 money-out-single-route): a class's routes are its rails on
 // each enabled bank middleware, inside their windows, INTRABANK left out;
 // a route that isn't down counts as up (degraded too). A class in its
-// hours with one route up is single_route, with none no_route; outside
-// its hours (nothing open) it's fine.
+// hours with one route up of two or more open is single_route, with none
+// no_route; outside its hours (nothing open) it's fine, and so is a class
+// whose windows open one route while that route is up.
 func TestClassCoverage(t *testing.T) {
 	cfg := shipped(t)
 	cases := []struct {
@@ -87,6 +89,10 @@ func TestClassCoverage(t *testing.T) {
 			"bank-middleware-d/SKNBI bank-middleware-d/RTGS", "bank-middleware-d/SKNBI", ReasonSingleRoute},
 		{"high_value, D down", "high_value", wednesday10, viewWith("bank-middleware-d/RTGS", "bank-middleware-d/SKNBI"),
 			"bank-middleware-d/SKNBI bank-middleware-d/RTGS", "", ReasonNoRoute},
+		{"high_value before SKNBI opens: RTGS alone, by its windows", "high_value", wednesday07, viewWith(),
+			"bank-middleware-d/RTGS", "bank-middleware-d/RTGS", ""},
+		{"high_value before SKNBI opens, RTGS down", "high_value", wednesday07, viewWith("bank-middleware-d/RTGS"),
+			"bank-middleware-d/RTGS", "", ReasonNoRoute},
 		{"high_value on a Saturday: outside its hours", "high_value", saturday10, viewWith("bank-middleware-d/RTGS"), "", "", ""},
 		{"standard on a Saturday: BI-FAST only", "standard", saturday10, viewWith("bank-middleware-a/BIFAST", "bank-middleware-c/BIFAST"),
 			"bank-middleware-a/BIFAST bank-middleware-c/BIFAST bank-middleware-d/BIFAST", "bank-middleware-d/BIFAST", ReasonSingleRoute},

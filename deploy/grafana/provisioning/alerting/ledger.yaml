@@ -525,7 +525,7 @@ groups:
               refId: A
               queryType: instant
               # Orchestrator O6.1 (T§11.3): transfer.class_routes is logged by each instance when a class in its hours
-              # comes down to one route not down (single_route) or none (no_route), and when it has two again. 1 while
+              # comes down to one route not down of two or more open (single_route) or none (no_route), and when it has two again. 1 while
               # the class's last line in 24 h is a failure. One alert instance per class.
               expr: >-
                 last_over_time({service="money-out-middleware"} | json | event="transfer.class_routes"
