@@ -8,8 +8,9 @@ import (
 	"fintech-ledger-playground/internal/moneyout/routing"
 )
 
-// Coverage reasons: a class in its hours with one route not down, or none
-// (orchestrator O6.1, T§11.3 money-out-single-route).
+// Coverage reasons: a class in its hours left with one route not down of
+// two or more open, or with none (orchestrator O6.1, T§11.3
+// money-out-single-route).
 const (
 	ReasonSingleRoute = "single_route"
 	ReasonNoRoute     = "no_route"
@@ -24,16 +25,23 @@ type ClassCoverage struct {
 	Up    []Route `json:"up"`
 }
 
-// Status is "" while the class has two routes up or is outside its hours
-// (no route open), else ReasonSingleRoute or ReasonNoRoute.
+// Status is "" while the class has two routes up, is outside its hours
+// (no route open), or has the one route its windows open and that route is
+// up; else ReasonSingleRoute (one up of two or more open: the others went
+// down) or ReasonNoRoute (none up). A single open route is the
+// configuration's doing, not an incident: high_value has only RTGS from
+// 06:30 until SKNBI opens at 08:00 every weekday (found by the O6 Mac
+// regression, a ticket each weekday morning).
 func (c ClassCoverage) Status() string {
 	switch {
 	case len(c.Open) == 0 || len(c.Up) >= 2:
 		return ""
-	case len(c.Up) == 1:
-		return ReasonSingleRoute
-	default:
+	case len(c.Up) == 0:
 		return ReasonNoRoute
+	case len(c.Open) == 1:
+		return ""
+	default:
+		return ReasonSingleRoute
 	}
 }
 

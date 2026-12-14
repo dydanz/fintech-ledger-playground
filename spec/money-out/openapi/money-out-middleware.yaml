@@ -162,7 +162,7 @@ paths:
                       type: object
                       properties:
                         service_class: {type: string}
-                        status: {type: string, enum: [ok, single_route, no_route], description: "ok while two or more routes are up, or none is open (outside the class's hours)"}
+                        status: {type: string, enum: [ok, single_route, no_route], description: "ok while two or more routes are up, none is open (outside the class's hours), or the class's windows open only one route and it is up; single_route: one up of two or more open; no_route: none up"}
                         open:
                           type: array
                           description: "The class's routes inside their rail's window: its rails (every rail when it lists none) on each enabled bank middleware"

@@ -473,7 +473,7 @@ All in the `transfer` domain (money-out-middleware), following the convention. E
 - **Alerts** in `deploy/grafana/provisioning/alerting/ledger.yaml` (checked with `make check-alerts`):
   - `money-out-sla-burn` (page): SLI-2 error budget burning at 14× over 1 h and 5 min (multi-window burn rate), per class.
   - `money-out-route-degraded` (ticket): a route `degraded` or quarantined for over 15 min.
-  - `money-out-single-route` (ticket): a class with only one route not `down` during its hours.
+  - `money-out-single-route` (ticket): a class with only one route not `down` during its hours. *Amended (O6, Mac regression):* only when the others that are open went down; a class whose rail windows open a single route (`high_value`: RTGS from 06:30, SKNBI from 08:00) isn't flagged while that route is up.
   - `money-out-pin-unavailable` (ticket): transfers deferred or failed because a hard pin's routes are down.
 
 ## 12. Milestones

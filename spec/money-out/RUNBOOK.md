@@ -262,7 +262,7 @@ The engine v2 spreads transfers on purpose (orchestrator O5.6, `routing.yaml` `d
 3. **Every route of the class slow**: look for a common cause on the dashboard's "Orchestrator" row: bulkheads full (§3g), MOM's own jobs behind (dispatcher, inquiries), or a closed window (§3h).
 4. **Transfers parked or failing at the deadline**: §3f.
 
-**`money-out-single-route` (ticket)**: a class in its hours has only one route not `down` (`single_route`), or none (`no_route`), on `transfer.class_routes`; the others' breakers are open, they're drained, or in maintenance. Transfers still go out on the one left, but the class's SLA now rests on that bank (T§3.3). `GET /routes/health` `classes` shows which. Undrain a route drained by mistake (§3a), or follow the bank's incident; INTRABANK doesn't count (it carries only its own bank's customers). It clears when two routes are up again, or the class's hours end.
+**`money-out-single-route` (ticket)**: a class in its hours has only one route not `down` of two or more open (`single_route`), or none (`no_route`), on `transfer.class_routes`; the others' breakers are open, they're drained, or in maintenance. Transfers still go out on the one left, but the class's SLA now rests on that bank (T§3.3). `GET /routes/health` `classes` shows which. Undrain a route drained by mistake (§3a), or follow the bank's incident; INTRABANK doesn't count (it carries only its own bank's customers). It clears when two routes are up again, or the class's hours end.
 
 **`money-out-route-degraded` (ticket)**: a route has been `degraded` for over 15 minutes: §3e.
 
