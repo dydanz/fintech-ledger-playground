@@ -12,7 +12,7 @@ A web console, **ledger-console**, shows whether money is being handled correctl
 **Money-out** (bank transfers out of the core) is an optional extension, started with `make up-money-out` (compose profile `money-out`):
 
 - **payout-adapter:** the core's outbound port. It debits the user into `payout_clearing`, sends a `do_transfer` command, and voids the debit if the transfer fails.
-- **money-out-middleware (MOM):** routes each transfer to a bank, dispatches it with signed requests, inquires about unknown outcomes, and reconciles daily. It has its own database.
+- **money-out-middleware (MOM):** an orchestrator that routes each transfer to a bank on measured route health, declared SLAs, cost and the client's policies, keeps one slow bank from holding the others, dispatches with signed requests, inquires about unknown outcomes, and reconciles daily. It has its own database, and reports a per-class SLA (`GET /sla`) with burn-rate alerts.
 - **bank-middleware-a … d:** one per bank, each translating MOM's bank-agnostic interface to its bank's API; **bank-sim-a … d** simulate the four banks locally.
 
 Its design, configuration and runbook are in [`spec/money-out/`](spec/money-out/), starting with [ARCHITECTURE.md](spec/money-out/ARCHITECTURE.md).
@@ -107,6 +107,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | Load test results (§13.4) | [Load Test Results](<spec/2026-11-08 Load Test Results - Immutable Ledger.md>) |
 | Chaos drills and findings (§13.5) | [Chaos Runbook](<spec/2026-11-09 Chaos Runbook - Immutable Ledger.md>) |
 | Money-out: architecture, configuration, runbook, TRD, APIs | [`spec/money-out/`](spec/money-out/): [Architecture](spec/money-out/ARCHITECTURE.md), [Configuration](spec/money-out/CONFIGURATION.md), [Runbook](spec/money-out/RUNBOOK.md), [TRD](<spec/money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), [OpenAPI](spec/money-out/openapi/) |
+| Money-out orchestrator: routing, SLA, cost, resiliency | [Orchestrator TRD](<spec/money-out/2026-12-10 TRD - MOM Orchestrator.md>), [O1 baseline](<spec/money-out/2026-12-10 Orchestrator Baseline.md>), [O6 SLA report](<spec/money-out/2026-12-13 Orchestrator SLA Report.md>); `make load-money-out` reruns the load scenarios |
 | Example passing runs | [`examples/`](examples/) |
 
 ## Layout
@@ -123,7 +124,7 @@ internal/fraud/      velocity rules
 internal/worker/     leader election for ledger-worker jobs
 internal/archive/    Parquet export to write-once S3
 internal/payout/     payout-adapter (money-out)
-internal/moneyout/   money-out-middleware: routing, dispatch, breakers, recon
+internal/moneyout/   money-out-middleware: routing engine, route health, pricing, policies, dispatch, breakers, recon
 internal/bankmw/     bank middleware runtime and the four bank adapters
 internal/banksim/    the four bank simulators
 migrations/          SQL schema (golang-migrate)
