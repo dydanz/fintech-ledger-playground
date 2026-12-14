@@ -2,7 +2,7 @@
 
 | | |
 | :--- | :--- |
-| **Status** | **Approved 2026-12-10** (#149): the §13 recommendations are taken as accepted. Amended while planning (marked *Amended*); plan: [Development Plan - MOM Orchestrator](<2026-12-10 Development Plan - MOM Orchestrator.md>). Nothing is built yet. |
+| **Status** | **Built** (2026-12-10 to 2026-12-13): phases O1 to O6 of the [Development Plan - MOM Orchestrator](<2026-12-10 Development Plan - MOM Orchestrator.md>), issues #151, #157, #166, #171, #176 and #183; measured in the [O1 baseline](<2026-12-10 Orchestrator Baseline.md>) and the [O6 SLA report](<2026-12-13 Orchestrator SLA Report.md>). Approved 2026-12-10 (#149), with the §13 recommendations taken as accepted. Sections changed while planning or building are marked *Amended*. What the code does now is in [ARCHITECTURE.md](ARCHITECTURE.md) §4 and §5 and [CONFIGURATION.md](CONFIGURATION.md); this document keeps the reasons. Its `A§` references are to ARCHITECTURE.md as it was at `4649439`. |
 | **Date** | 2026-12-10 |
 | **Builds on** | [TRD: Money-Out](<2026-11-25 TRD - Money-Out Bank Transfer.md>) (`T§`), [ARCHITECTURE.md](ARCHITECTURE.md) (`A§`), [CONFIGURATION.md](CONFIGURATION.md), the code on `main` at `4649439` |
 | **Logging rules** | `.claude/rules/observability-logging.md` |
@@ -473,7 +473,7 @@ All in the `transfer` domain (money-out-middleware), following the convention. E
 - **Alerts** in `deploy/grafana/provisioning/alerting/ledger.yaml` (checked with `make check-alerts`):
   - `money-out-sla-burn` (page): SLI-2 error budget burning at 14× over 1 h and 5 min (multi-window burn rate), per class.
   - `money-out-route-degraded` (ticket): a route `degraded` or quarantined for over 15 min.
-  - `money-out-single-route` (ticket): a class with only one route not `down` during its hours.
+  - `money-out-single-route` (ticket): a class with only one route not `down` during its hours. *Amended (O6, Mac regression):* only when the others that are open went down; a class whose rail windows open a single route (`high_value`: RTGS from 06:30, SKNBI from 08:00) isn't flagged while that route is up.
   - `money-out-pin-unavailable` (ticket): transfers deferred or failed because a hard pin's routes are down.
 
 ## 12. Milestones

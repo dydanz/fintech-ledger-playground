@@ -122,7 +122,7 @@ The routes that can carry each class are its `routing.yaml` rails on each enable
 | :--- | :--- | :--- |
 | `instant` | A BIFAST, A RTOL, C BIFAST, D BIFAST | three or two routes left: never single-bank |
 | `standard` | A BIFAST, C BIFAST, D BIFAST (SKNBI only at D) | two routes left |
-| `high_value` | D SKNBI, D RTGS | **single-bank**: only bank D has SKNBI and RTGS. With D down there is no route; on a weekday in hours `money-out-single-route` raises a ticket for it all day, and a D outage fails or defers every `high_value` transfer (deferrable, 30 min deadline) |
+| `high_value` | D SKNBI, D RTGS | **single-bank**: only bank D has SKNBI and RTGS. With D down there is no route: `money-out-single-route` raises a `no_route` ticket, and a D outage fails or defers every `high_value` transfer (deferrable, 30 min deadline). The alert counts routes, not banks, so it doesn't flag the single bank while D's two routes are up, nor RTGS alone before SKNBI opens (*corrected after the report: the first version said it raised a ticket all day*) |
 
 No class used a single bank middleware in any scenario of the final pass (`single_bank_middleware`, set only when a class used one, is absent from every `GET /sla` row), because `high_value` never reached a bank: the run was on a Sunday, outside the SKNBI and RTGS windows, so every `high_value` transfer failed `CUTOFF` at routing (SLI-3 0 %, decided within 200 ms; SLI-2 counts them as final in time). Its SLA under D down or slow is therefore not measured by this report. The plan's single-bank answer for it is the class_routes ticket, not a second route: no other bank stub offers SKNBI or RTGS.
 
