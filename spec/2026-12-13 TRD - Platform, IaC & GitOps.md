@@ -135,7 +135,7 @@ What two repositories would have bought, and how one keeps it:
 ### 5.1 Host
 
 - Apple Silicon (arm64). Docker Desktop or OrbStack; kind works with both.
-- Memory for the Docker VM: **estimated** 12 GB for the core services and the platform, 16 GB or more with money-out, the monitoring stack and Istio. Phase 1 measures it and updates this line.
+- Memory for the Docker VM: **estimated** 12 GB for the core services and the platform, 16 GB or more with money-out, the monitoring stack and Istio. *(plan, measured in K1.4 on the Mac mini, arm64, Docker Desktop VM 11.67 GiB / 10 CPUs, kind v0.33.0)* The core services with the plain data stores (phase 1, no platform add-ons): the four kind nodes use **2.68 GiB idle** after the smokes (control plane 1.08 GiB, app node 1.13 GiB, data 0.28 GiB, dmz 0.20 GiB; plus ~0.11 GiB for cloud-provider-kind, the registry and two Gateway proxies) and **2.80 GiB** under `ledger-credits` at 50/s for 2 minutes (app node 1.26 GiB, ~27 % of a CPU). The 12 GB estimate leaves room for the platform phases; each later phase gate measures again.
 - Tools are pinned in `platform/mise.toml` (Appendix B).
 
 ### 5.2 Cluster
