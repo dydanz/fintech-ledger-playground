@@ -1,0 +1,8 @@
+# Accepted trivy findings for images.yml (platform plan K1.2). Empty by rule
+# unless a finding has no fix yet or doesn't apply. Each entry is one CVE id,
+# with a comment above it giving the reason, who accepted it, and an expiry:
+#
+#   # reason: <why it doesn't apply>; accepted by <who> on <date>; expires <date>
+#   # CVE-2026-00000 exp:2027-01-31
+#
+# trivy reads `exp:YYYY-MM-DD` and reports the finding again after that date.

@@ -1,0 +1,195 @@
+# Container images (platform TRD §13.2, plan K1.2).
+#
+# Push to main: build all 13 images for linux/amd64 and linux/arm64, push them
+# to GHCR with an SBOM and provenance, scan each pushed digest with trivy on
+# both platforms (a CRITICAL finding with a fix fails the job; accepted
+# findings go in .trivyignore, each with a reason and an expiry), and only then
+# sign the digest with cosign keyless (this workflow's OIDC identity). The
+# scan gates the signature, and the signature gates admission (TRD §12.5).
+#
+# Pull request: build each image for amd64 only, load it, and run the same
+# scan; nothing is pushed or signed.
+#
+# Tags on one digest: main-<sha7>-<commit unix time> (sortable, TRD §13.3),
+# sha-<sha7>, and the moving tag `main` (local image automation, plan K3.5).
+#
+# Third-party actions are pinned by commit SHA (the trivy-action tags were
+# force-pushed to malicious commits in March 2026, GHSA-69fq-xp46-6x23).
+name: images
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "Dockerfile.*"
+      - ".dockerignore"
+      - "go.mod"
+      - "go.sum"
+      - "web/package.json"
+      - "web/package-lock.json"
+      - ".github/workflows/images.yml"
+      - ".trivyignore"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  # A publish run on main is never cancelled half-way; PR runs are.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  TRIVY_VERSION: v0.77.0
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      sha7: ${{ steps.tag.outputs.sha7 }}
+      publish: ${{ steps.tag.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: tag
+        run: |
+          sha7=$(git rev-parse --short=7 HEAD)
+          ts=$(git show -s --format=%ct HEAD)
+          echo "sha7=$sha7" >> "$GITHUB_OUTPUT"
+          echo "tag=main-$sha7-$ts" >> "$GITHUB_OUTPUT"
+          # Publish only from main (push, or a manual run on main).
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  image:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write     # push to GHCR (main only)
+      id-token: write     # cosign keyless signing (main only)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: iam-api, dockerfile: Dockerfile, cmd: iam-api }
+          - { name: ledger-api, dockerfile: Dockerfile, cmd: ledger-api }
+          - { name: ledger-worker, dockerfile: Dockerfile, cmd: ledger-worker }
+          - { name: fraud-engine, dockerfile: Dockerfile, cmd: fraud-engine }
+          - { name: payout-adapter, dockerfile: Dockerfile, cmd: payout-adapter }
+          - { name: money-out-middleware, dockerfile: Dockerfile, cmd: money-out-middleware }
+          - { name: bank-middleware-a, dockerfile: Dockerfile, cmd: bank-middleware-a }
+          - { name: bank-middleware-b, dockerfile: Dockerfile, cmd: bank-middleware-b }
+          - { name: bank-middleware-c, dockerfile: Dockerfile, cmd: bank-middleware-c }
+          - { name: bank-middleware-d, dockerfile: Dockerfile, cmd: bank-middleware-d }
+          - { name: bank-simulator, dockerfile: Dockerfile, cmd: bank-simulator }
+          - { name: ledger-console, dockerfile: Dockerfile.console, cmd: "" }
+          - { name: ledger-migrations, dockerfile: Dockerfile.migrate, cmd: "" }
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+      PUBLISH: ${{ needs.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # PR: amd64 only, loaded into the runner's Docker for the scan.
+      - name: Build (PR, amd64, not pushed)
+        if: env.PUBLISH != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.cmd && format('CMD={0}', matrix.cmd) || '' }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:pr-${{ needs.meta.outputs.sha7 }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+
+      # main: both platforms, pushed, with SBOM and provenance attached.
+      - name: Build and push (main, amd64 + arm64)
+        id: push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.cmd && format('CMD={0}', matrix.cmd) || '' }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: |
+            ${{ env.IMAGE }}:${{ needs.meta.outputs.tag }}
+            ${{ env.IMAGE }}:sha-${{ needs.meta.outputs.sha7 }}
+            ${{ env.IMAGE }}:main
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+      - name: Image reference to scan
+        id: ref
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "ref=$IMAGE@${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$IMAGE:pr-${{ needs.meta.outputs.sha7 }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scan (amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ steps.ref.outputs.ref }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Scan (arm64)
+        if: env.PUBLISH == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ steps.ref.outputs.ref }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      # Reached only when both scans passed.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: env.PUBLISH == 'true'
+      - name: Sign
+        if: env.PUBLISH == 'true'
+        run: cosign sign --yes "${{ steps.ref.outputs.ref }}"
+
+      - name: Summary
+        if: env.PUBLISH == 'true'
+        run: |
+          echo "- ${{ matrix.name }}: \`${{ env.IMAGE }}:${{ needs.meta.outputs.tag }}\` = \`${{ steps.push.outputs.digest }}\`, scanned and signed" >> "$GITHUB_STEP_SUMMARY"

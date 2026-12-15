@@ -95,6 +95,17 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | `make chaos FAULT=redis\|kafka\|postgres\|worker` | Fault drill; use a throwaway `COMPOSE_PROJECT_NAME` |
 | `make up-money-out` · `make logs-money-out` / `logs-payout` | Start the stack with money-out · follow MOM's or payout-adapter's logs |
 | `make test-money-out-e2e` | Money-out's end-to-end suite (P§5's 16 scenarios) in its own compose project, torn down after |
+| `make images` · `make images-multiarch` | Build the compose images one at a time · all 13 images for amd64 and arm64 |
+
+## Published images
+
+On every merge to `main`, `images.yml` publishes the 13 images to `ghcr.io/dydanz/<image>` (for example `ghcr.io/dydanz/ledger-api`) for `linux/amd64` and `linux/arm64`. Each is tagged `main-<sha7>-<unix time>`, `sha-<sha7>` and `main`. Each one carries an SBOM and provenance, is scanned by trivy (a critical finding with a fix stops it), and is then signed with cosign keyless. To check one:
+
+```bash
+cosign verify ghcr.io/dydanz/ledger-api:main \
+  --certificate-identity https://github.com/dydanz/fintech-ledger-playground/.github/workflows/images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## Documentation
 
