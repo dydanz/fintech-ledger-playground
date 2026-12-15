@@ -1,4 +1,4 @@
-.PHONY: up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -13,8 +13,8 @@ rename-volumes: ## one-time copy of the old auth-api_* volumes into fintech-ledg
 reset: ## drop all volumes (the next `up` migrates an empty database)
 	docker compose down -v
 
-migrate: ## apply pending migrations (`up` does this too)
-	docker compose run --rm migrate-baseline && docker compose run --rm migrate
+migrate: ## apply pending migrations (`up` does this too); rebuilds the migrations image first, since migrations/ is baked into it
+	docker compose build migrate && docker compose run --rm migrate-baseline && docker compose run --rm migrate
 
 # Dry run by default; review the ledger.rebuild lines, then ARGS=--apply.
 # Scope to one account with ARGS="--account <id>". Exit 3: a dry run found differences.
@@ -74,6 +74,26 @@ load-credits: ## k6 credits at RATE/s for DURATION; prints the max outbox lag (n
 
 check-alerts: ## ledger and money-out alert rules loaded, dashboard queries run, alerts trip on synthetic lines (needs make up)
 	./scripts/check-alerts.sh
+
+# Images (platform plan K1.1). One build at a time: building every service at
+# once ran the Mac's Docker VM out of memory. `make images` builds what compose
+# runs, for this machine; `make images-multiarch` builds every image for
+# PLATFORMS without loading it (PUSH=1 pushes to IMAGE_PREFIX, e.g. a local
+# registry: IMAGE_PREFIX=localhost:5001/ PUSH=1). CI publishes with images.yml.
+BUILD_SERVICES := iam-api ledger-api ledger-worker ledger-console fraud-engine migrate payout-adapter money-out-middleware bank-middleware-a bank-middleware-b bank-middleware-c bank-middleware-d bank-sim-a
+IMAGE_CMDS := iam-api ledger-api ledger-worker fraud-engine payout-adapter money-out-middleware bank-middleware-a bank-middleware-b bank-middleware-c bank-middleware-d bank-simulator
+PLATFORMS ?= linux/amd64,linux/arm64
+IMAGE_PREFIX ?=
+IMAGE_TAG ?= dev
+images: ## build every compose image for this machine, one at a time
+	@set -e; for s in $(BUILD_SERVICES); do echo "== $$s"; docker compose --profile money-out build $$s; done
+
+images-multiarch: ## build all 13 images for PLATFORMS (default amd64 + arm64), one at a time; PUSH=1 pushes them to IMAGE_PREFIX
+	@set -e; out="$(if $(PUSH),--push,--output type=image,push=false)"; \
+	for c in $(IMAGE_CMDS); do echo "== $$c"; \
+		docker buildx build --platform $(PLATFORMS) --build-arg CMD=$$c -t $(IMAGE_PREFIX)$$c:$(IMAGE_TAG) $$out . ; done; \
+	echo "== ledger-console"; docker buildx build --platform $(PLATFORMS) -f Dockerfile.console -t $(IMAGE_PREFIX)ledger-console:$(IMAGE_TAG) $$out . ; \
+	echo "== ledger-migrations"; docker buildx build --platform $(PLATFORMS) -f Dockerfile.migrate -t $(IMAGE_PREFIX)ledger-migrations:$(IMAGE_TAG) $$out .
 
 kafka-topics: ## topics, partitions and configs on the local broker
 	docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe

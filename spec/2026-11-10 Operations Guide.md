@@ -157,7 +157,8 @@ sum by (route) (rate({service="iam-api"} | json | message="http_request" [1m]))
 - **Volumes from before the runner:** migrations 001–004 used to run as Postgres init scripts. Such volumes are baselined automatically on the first `make up`: `deploy/migrate/baseline.sh` records the version already in place, then `migrate` applies the rest.
 - **A new migration** is an `NNN_name.up.sql` / `NNN_name.down.sql` pair with the next number. `make test-integration` applies every up file to a throwaway database.
 - **Starting over:** `make reset` drops all volumes; the next `up` migrates an empty database.
-- **Production:** run the same `migrate` image, or the CLI, against the database before deploying the services.
+- **The image:** every schema service (`migrate`, `migrate-baseline`, `migrate-payout`, `migrate-money-out`, `money-out-db-init`) runs `ledger-migrations` (`Dockerfile.migrate`): golang-migrate, the `migrations/` tree and `baseline.sh`, with no bind mount. So a changed migration needs the image rebuilt: `make up` and `make migrate` both do that. Kubernetes runs the same image as Jobs (platform plan K1.3).
+- **Production:** run the same `ledger-migrations` image against the database before deploying the services.
 
 **Money-out migrations** (`make up-money-out`) are separate from the core's:
 - `migrations/money_out/` is MOM's own database `money_out`, applied by `migrate-money-out` (its version table is that database's `schema_migrations`).
