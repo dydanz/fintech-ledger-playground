@@ -4,6 +4,8 @@
 # by kind-e2e.yml on failure; handy by hand too.
 set -uo pipefail
 dir="${1:-.local/k8s-dump}"
+ctx=$(kubectl config current-context 2>/dev/null || true)
+[[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger (scripts/k8s/kind-up.sh)"; exit 1; }
 mkdir -p "$dir/logs"
 kubectl get nodes -L zone -o wide >"$dir/nodes.txt" 2>&1
 kubectl get pods -A -o wide >"$dir/pods.txt" 2>&1

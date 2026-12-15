@@ -6,6 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 CORE_OVERLAY="${CORE_OVERLAY:-deploy/k8s/overlays/local/core}"
+ctx=$(kubectl config current-context 2>/dev/null || true)
+[[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger (scripts/k8s/kind-up.sh)"; exit 1; }
 step() { echo "== $*"; SECONDS=0; "$@"; echo "   (${SECONDS}s)"; }
 
 step kubectl apply -k deploy/k8s/overlays/local/data
