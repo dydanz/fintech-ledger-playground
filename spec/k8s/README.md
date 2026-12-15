@@ -76,8 +76,14 @@ CI runs the same on every PR that touches `deploy/k8s/`, `scripts/k8s/`,
 
 ## The local cluster
 
-Tools: Docker (the Mac's Docker Desktop VM needs about 12 GB, see TRD §5.1),
+Tools: Docker (the core stack's four nodes use about 2.7 GiB; TRD §5.1),
 kind v0.33, kubectl, kustomize.
+
+`kind create cluster` makes `kind-ledger` the current kubectl context. If
+your kubeconfig also holds real clusters, keep the kind one apart:
+`export KUBECONFIG=$PWD/.local/kubeconfig` before `kind-up.sh` and in every
+shell that works on it. `make k8s-smoke` refuses any context but
+`kind-ledger`.
 
 ```bash
 make images                                   # the 13 images, one at a time
