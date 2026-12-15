@@ -23,7 +23,6 @@ FROM postgres:17-alpine AS pg
 
 FROM scratch
 COPY --from=pg \
-  --exclude=usr/local/bin/gosu \
   --exclude=usr/local/bin/docker-*.sh \
   / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
