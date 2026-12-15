@@ -108,7 +108,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | Chaos drills and findings (§13.5) | [Chaos Runbook](<spec/2026-11-09 Chaos Runbook - Immutable Ledger.md>) |
 | Money-out: architecture, configuration, runbook, TRD, APIs | [`spec/money-out/`](spec/money-out/): [Architecture](spec/money-out/ARCHITECTURE.md), [Configuration](spec/money-out/CONFIGURATION.md), [Runbook](spec/money-out/RUNBOOK.md), [TRD](<spec/money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), [OpenAPI](spec/money-out/openapi/) |
 | Money-out orchestrator: routing, SLA, cost, resiliency | [Orchestrator TRD](<spec/money-out/2026-12-10 TRD - MOM Orchestrator.md>), [O1 baseline](<spec/money-out/2026-12-10 Orchestrator Baseline.md>), [O6 SLA report](<spec/money-out/2026-12-13 Orchestrator SLA Report.md>); `make load-money-out` reruns the load scenarios |
-| Platform (proposed): Kubernetes, IaC, GitOps, network zones, CI/CD; local on kind, ready for GKE/EKS | [Platform TRD](<spec/2026-12-13 TRD - Platform, IaC & GitOps.md>) |
+| Platform (proposed): Kubernetes, IaC, GitOps, network zones, CI/CD; local on kind, ready for GKE/EKS | [Platform TRD](<spec/2026-12-13 TRD - Platform, IaC & GitOps.md>), [Development Plan](<spec/2026-12-15 Development Plan - Platform, IaC & GitOps.md>) |
 | Example passing runs | [`examples/`](examples/) |
 
 ## Layout
