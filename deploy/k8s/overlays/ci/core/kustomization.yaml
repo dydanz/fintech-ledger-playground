@@ -1,0 +1,40 @@
+# The core services on kind in CI (.github/workflows/kind-e2e.yml): the local
+# overlay with the images the workflow just built and loaded (tag `ci`, never
+# pulled) and smaller requests, so everything fits one runner. The data
+# stores and Gateways use overlays/local/{data,edge} as they are.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../local/core
+images:
+- name: ghcr.io/dydanz/iam-api
+  newTag: ci
+- name: ghcr.io/dydanz/ledger-api
+  newTag: ci
+- name: ghcr.io/dydanz/ledger-worker
+  newTag: ci
+- name: ghcr.io/dydanz/fraud-engine
+  newTag: ci
+- name: ghcr.io/dydanz/ledger-console
+  newTag: ci
+- name: ghcr.io/dydanz/ledger-migrations
+  newTag: ci
+patches:
+- target:
+    kind: Deployment
+  patch: |-
+    - op: replace
+      path: /spec/template/spec/containers/0/resources/requests
+      value: {cpu: 10m, memory: 32Mi}
+    - op: add
+      path: /spec/template/spec/containers/0/imagePullPolicy
+      value: Never
+- target:
+    kind: Job
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/imagePullPolicy
+      value: Never
+    - op: add
+      path: /spec/template/spec/initContainers/0/imagePullPolicy
+      value: Never
