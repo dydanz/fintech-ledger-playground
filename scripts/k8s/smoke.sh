@@ -65,6 +65,7 @@ for s in $SMOKES; do
     "scripts/$s.sh" >"$LOGS/$s.log" 2>&1
   rc=$?
   grep -E '^(ok|FAIL)' "$LOGS/$s.log" | tail -3
+  grep -E 'NOT CHECKED' "$LOGS/$s.log"
   echo "$s: exit $rc, $(grep -c '^ok' "$LOGS/$s.log") ok lines (log: $LOGS/$s.log)"
   [ "$rc" -eq 0 ] || fail=1
 done

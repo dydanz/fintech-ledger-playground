@@ -137,18 +137,27 @@ echo "ok   the top-up is on the Monitor, labelled normal"
 # The fraud decision reaches Loki through Alloy, usually within seconds. Right
 # after make up recreates fraud-engine, Alloy finds the new container on its
 # next Docker discovery (every minute) and ships its lines then: allow 90 s.
+# A stack without Loki (Kubernetes until K3.8) answers signals.available
+# false: the log-backed step can't be there, so it is reported as skipped,
+# never passed. Compose has Loki, so there it is always checked.
 step=
-for _ in $(seq 1 90); do
-  req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN" >/dev/null
-  step=$(python3 -c 'import json, sys
+expect 200 "$(req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN")" "the freezing top-up's timeline"
+signals=$(python3 -c 'import json, sys; print(str(json.load(open(sys.argv[1]))["signals"]["available"]).lower())' "$BODY")
+if [[ "$signals" == false ]]; then
+  echo "ok   fraud step on the timeline NOT CHECKED: activity signals unavailable (no Loki on this stack, signals.available=false)"
+else
+  for _ in $(seq 1 90); do
+    req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN" >/dev/null
+    step=$(python3 -c 'import json, sys
 for s in json.load(open(sys.argv[1]))["timeline"]:
     if s["title"].startswith("Fraud engine"):
         print(s["actor"] + ": " + s["detail"])' "$BODY")
-  [[ -n "$step" ]] && break
-  sleep 1
-done
-[[ -n "$step" ]] || { echo "FAIL no fraud step on the freezing top-up's timeline within 90 s"; cat "$BODY"; echo; exit 1; }
-echo "ok   the freezing top-up's timeline shows the fraud decision ($step)"
+    [[ -n "$step" ]] && break
+    sleep 1
+  done
+  [[ -n "$step" ]] || { echo "FAIL no fraud step on the freezing top-up's timeline within 90 s"; cat "$BODY"; echo; exit 1; }
+  echo "ok   the freezing top-up's timeline shows the fraud decision ($step)"
+fi
 
 # Removed again, with the reason in the DELETE body (Review Focus 3): the
 # next request is refused, and the audit log has both changes.
