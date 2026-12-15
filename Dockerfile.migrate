@@ -15,8 +15,19 @@
 
 FROM migrate/migrate:v4.20.1 AS migrate
 
-# postgres:17-alpine for psql (baseline.sh, money-out-db-init); no server runs.
-FROM postgres:17-alpine
+# postgres:17-alpine's filesystem for psql (baseline.sh, money-out-db-init),
+# without the server's entrypoint helpers: gosu (only used to drop privileges
+# when starting a server, and the image's one fixable CRITICAL in trivy) and
+# the docker-*.sh scripts. No server runs here.
+FROM postgres:17-alpine AS pg
+
+FROM scratch
+COPY --from=pg \
+  --exclude=usr/local/bin/gosu \
+  --exclude=usr/local/bin/docker-*.sh \
+  / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=en_US.utf8
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
 COPY migrations/ /migrations/
 COPY --chmod=0555 deploy/migrate/baseline.sh /baseline.sh
