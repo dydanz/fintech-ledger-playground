@@ -57,7 +57,7 @@ spec:
           failureThreshold: 3
         readinessProbe:
           httpGet:
-            path: /readyz
+            path: /readyz-mutant
             port: http
           periodSeconds: 5
           timeoutSeconds: 3
