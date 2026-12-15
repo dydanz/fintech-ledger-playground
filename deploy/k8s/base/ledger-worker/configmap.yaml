@@ -1,0 +1,23 @@
+# ledger-worker's non-secret settings (TRD §8.3): the compose defaults, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ledger-worker
+  labels:
+    app.kubernetes.io/name: ledger-worker
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: ledger-worker
+  WORKER_HTTP_ADDR: :8082
+  KAFKA_BROKERS: kafka.data.svc.cluster.local:9092
+  KAFKA_TOPIC_EVENTS: ledger.events.v1
+  LEDGER_CURRENCIES: IDR
+  LOG_LEVEL: info
+  RECONCILE_INTERVAL: 1m
+  LEDGER_ARCHIVE_AFTER: 61320h
+  LEDGER_LEGAL_HOLD: ''
+  ARCHIVE_BUCKET_URI: s3://ledger-archive
+  ARCHIVE_S3_ENDPOINT: archive-store.data.svc.cluster.local:7070
+  ARCHIVE_S3_SECURE: 'false'
+  ARCHIVE_CREATE_BUCKET: 'true'
+  ARCHIVE_RETENTION_DAYS: '1'

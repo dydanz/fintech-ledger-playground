@@ -1,0 +1,13 @@
+# Keeps one replica up through a node drain (TRD §8.2).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ledger-worker
+  labels:
+    app.kubernetes.io/name: ledger-worker
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ledger-worker

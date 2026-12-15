@@ -1,0 +1,17 @@
+# ledger-api's non-secret settings (TRD §8.3): the compose defaults, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ledger-api
+  labels:
+    app.kubernetes.io/name: ledger-api
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: ledger-api
+  LEDGER_HTTP_ADDR: :8081
+  REDIS_ADDR: redis.data.svc.cluster.local:6379
+  REDIS_USERNAME: ledger
+  LEDGER_OVERDRAFT_CLIENTS: ops
+  LEDGER_UNFREEZE_CLIENTS: ops
+  LEDGER_CURRENCIES: IDR
+  LOG_LEVEL: info

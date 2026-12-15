@@ -1,0 +1,19 @@
+# The data stores on the local kind cluster (K1.4: kubectl apply -k), until
+# the operators take over in K3.2. Secrets: the public dev values of
+# .env.example and docker-compose.yml's defaults (users.acl is compose's
+# Redis command line as an ACL file).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: data
+resources:
+- namespace.yaml
+- ../../../dev-data
+secretGenerator:
+- name: postgres
+  envs: [secrets/postgres.env]
+- name: redis
+  envs: [secrets/redis.env]
+- name: redis-acl
+  files: [secrets/users.acl]
+- name: archive-store
+  envs: [secrets/archive-store.env]

@@ -96,6 +96,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | `make up-money-out` · `make logs-money-out` / `logs-payout` | Start the stack with money-out · follow MOM's or payout-adapter's logs |
 | `make test-money-out-e2e` | Money-out's end-to-end suite (P§5's 16 scenarios) in its own compose project, torn down after |
 | `make images` · `make images-multiarch` | Build the compose images one at a time · all 13 images for amd64 and arm64 |
+| `make k8s-lint` | Check the Kubernetes manifests: kustomize build + kubeconform, Kyverno policy tests, compose parity ([spec/k8s](spec/k8s/README.md)) |
 
 ## Published images
 
@@ -119,7 +120,7 @@ cosign verify ghcr.io/dydanz/ledger-api:main \
 | Chaos drills and findings (§13.5) | [Chaos Runbook](<spec/2026-11-09 Chaos Runbook - Immutable Ledger.md>) |
 | Money-out: architecture, configuration, runbook, TRD, APIs | [`spec/money-out/`](spec/money-out/): [Architecture](spec/money-out/ARCHITECTURE.md), [Configuration](spec/money-out/CONFIGURATION.md), [Runbook](spec/money-out/RUNBOOK.md), [TRD](<spec/money-out/2026-11-25 TRD - Money-Out Bank Transfer.md>), [OpenAPI](spec/money-out/openapi/) |
 | Money-out orchestrator: routing, SLA, cost, resiliency | [Orchestrator TRD](<spec/money-out/2026-12-10 TRD - MOM Orchestrator.md>), [O1 baseline](<spec/money-out/2026-12-10 Orchestrator Baseline.md>), [O6 SLA report](<spec/money-out/2026-12-13 Orchestrator SLA Report.md>); `make load-money-out` reruns the load scenarios |
-| Platform (proposed): Kubernetes, IaC, GitOps, network zones, CI/CD; local on kind, ready for GKE/EKS | [Platform TRD](<spec/2026-12-13 TRD - Platform, IaC & GitOps.md>), [Development Plan](<spec/2026-12-15 Development Plan - Platform, IaC & GitOps.md>) |
+| Platform (proposed): Kubernetes, IaC, GitOps, network zones, CI/CD; local on kind, ready for GKE/EKS | [Platform TRD](<spec/2026-12-13 TRD - Platform, IaC & GitOps.md>), [Development Plan](<spec/2026-12-15 Development Plan - Platform, IaC & GitOps.md>), [Kubernetes manifests](spec/k8s/README.md) |
 | Example passing runs | [`examples/`](examples/) |
 
 ## Layout

@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -129,6 +129,9 @@ REDOCLY ?= redocly/cli:1.34.5
 lint-openapi: ## lint spec/money-out/openapi/ with $(REDOCLY) (CI: .github/workflows/lint-openapi.yml)
 	docker run --rm -v "$(CURDIR)/spec/money-out/openapi":/spec:ro -w /spec $(REDOCLY) \
 		lint bank-middleware.yaml money-out-middleware.yaml payout-adapter.yaml
+
+k8s-lint: ## Kubernetes manifests: kustomize build + kubeconform -strict of every overlay, kyverno test, compose parity (CI: .github/workflows/k8s-manifests.yml)
+	scripts/k8s/lint.sh
 
 test-integration:
 	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_KAFKA_BROKERS='$(TEST_KAFKA_BROKERS)' TEST_S3_ENDPOINT='$(TEST_S3_ENDPOINT)' TEST_S3_ACCESS_KEY='$(TEST_S3_ACCESS_KEY)' TEST_S3_SECRET_KEY='$(TEST_S3_SECRET_KEY)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' TEST_REDIS_USERNAME='$(TEST_REDIS_USERNAME)' TEST_REDIS_PASSWORD='$(TEST_REDIS_PASSWORD)' TEST_REDIS_GUARD_PASSWORD='$(TEST_REDIS_GUARD_PASSWORD)' TEST_REDIS_LEDGER_PASSWORD='$(TEST_REDIS_LEDGER_PASSWORD)' TEST_REDIS_FRAUD_PASSWORD='$(TEST_REDIS_FRAUD_PASSWORD)' go test -race -count=1 -tags integration ./...

@@ -1,0 +1,24 @@
+# Compose services with no Kubernetes counterpart yet, each with the reason
+# and the task that adds it (spec/2026-12-15 Development Plan - Platform,
+# IaC & GitOps, task K1.3; TRD §16 R13). scripts/k8s/parity.py fails on a
+# compose service that is neither rendered nor listed here, and on an entry
+# that is no longer needed (the service is gone, or now has a counterpart).
+k6: "a load-test tool run on demand (`make load-*`), not a service"
+loki: "observability stack, K3.8"
+alloy: "observability stack, K3.8"
+grafana: "observability stack, K3.8"
+money-out-keys-init: "key generation moves to the secret store's seed Job, K3.3"
+money-out-db-init: "money-out component, K3.6"
+migrate-money-out: "money-out component, K3.6"
+migrate-payout: "money-out component, K3.6"
+money-out-kafka-init: "money-out component, K3.6"
+money-out-middleware: "money-out component, K3.6"
+payout-adapter: "money-out component, K3.6"
+bank-middleware-a: "money-out component, K3.6"
+bank-middleware-b: "money-out component, K3.6"
+bank-middleware-c: "money-out component, K3.6"
+bank-middleware-d: "money-out component, K3.6"
+bank-sim-a: "bank simulators in namespace partners, K3.6"
+bank-sim-b: "bank simulators in namespace partners, K3.6"
+bank-sim-c: "bank simulators in namespace partners, K3.6"
+bank-sim-d: "bank simulators in namespace partners, K3.6"
