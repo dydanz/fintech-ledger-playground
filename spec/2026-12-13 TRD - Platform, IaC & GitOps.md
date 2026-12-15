@@ -140,7 +140,7 @@ What two repositories would have bought, and how one keeps it:
 
 ### 5.2 Cluster
 
-kind v0.31, whose default node image is Kubernetes 1.35 (containerd 2.x). One control plane and three workers, one per zone (§11). The `kind-cluster` module renders this configuration:
+kind v0.33, whose default node image is Kubernetes 1.37 (containerd 2.x) *(plan, K1.4: v0.33.0 was current when phase 1 started; the TRD said v0.31 / 1.35)*. One control plane and three workers, one per zone (§11). The `kind-cluster` module renders this configuration:
 
 ```yaml
 kind: Cluster
@@ -748,8 +748,8 @@ As of 2026-12-13. Renovate proposes upgrades; each is a PR with test evidence.
 
 | Component | Version |
 | :--- | :--- |
-| kind | v0.31.x (Kubernetes 1.35 node image, by digest) |
-| cloud-provider-kind | latest release at phase 1 |
+| kind | v0.33.x (Kubernetes 1.37 node image, by digest) *(plan, K1.4)* |
+| cloud-provider-kind | v0.12.0, the latest release at phase 1 (image `registry.k8s.io/cloud-provider-kind/cloud-controller-manager`) *(plan, K1.4)* |
 | Flux | Operator latest; `FluxInstance` distribution `2.7.x` or later |
 | Terraform | ≥ 1.7 |
 | Strimzi | 1.x (v1 APIs) |

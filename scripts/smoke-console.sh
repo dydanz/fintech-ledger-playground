@@ -14,7 +14,8 @@
 # The admin comes from scripts/lib/smoke-admin.sh (IAM_ADMIN_EMAIL and
 # IAM_ADMIN_PASSWORD, or a throwaway super admin bootstrapped on a fresh
 # stack and shared with smoke-iam). Run it from the repo, with the stack's
-# COMPOSE_PROJECT_NAME.
+# COMPOSE_PROJECT_NAME; SMOKE_RUNTIME=k8s runs it against the current kubectl
+# context instead (make k8s-smoke).
 set -euo pipefail
 
 BASE="${CONSOLE_URL:-http://localhost:8090}/console/api"
@@ -100,6 +101,8 @@ can_login() { # $1 email, $2 password: does it log in?
   creds=$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$1" "$2")
   [[ "$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$creds")" == 200 ]]
 }
+# shellcheck source=lib/runtime.sh
+source "$(dirname "$0")/lib/runtime.sh"
 # shellcheck source=lib/smoke-admin.sh
 source "$(dirname "$0")/lib/smoke-admin.sh"
 smoke_admin smoke-console can_login

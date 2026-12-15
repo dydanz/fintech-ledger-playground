@@ -97,6 +97,7 @@ browser ─► ledger-console ─► iam-api, ledger-api (reads), Loki (what hap
 | `make test-money-out-e2e` | Money-out's end-to-end suite (P§5's 16 scenarios) in its own compose project, torn down after |
 | `make images` · `make images-multiarch` | Build the compose images one at a time · all 13 images for amd64 and arm64 |
 | `make k8s-lint` | Check the Kubernetes manifests: kustomize build + kubeconform, Kyverno policy tests, compose parity ([spec/k8s](spec/k8s/README.md)) |
+| `scripts/k8s/kind-up.sh` · `make k8s-smoke` · `scripts/k8s/kind-down.sh` | The core stack on a local kind cluster, the smokes against it, and teardown ([spec/k8s](spec/k8s/README.md#the-local-cluster)) |
 
 ## Published images
 

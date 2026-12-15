@@ -4,8 +4,9 @@ How the app runs on Kubernetes: what is where under `deploy/k8s/`, and how to
 check and apply it. The design is the
 [Platform TRD](<../2026-12-13 TRD - Platform, IaC & GitOps.md>); the order of work is the
 [development plan](<../2026-12-15 Development Plan - Platform, IaC & GitOps.md>).
-This page grows with each phase. It describes **K1.3**: plain manifests, no
-cluster tooling yet (kind arrives in K1.4, Flux in K2–K3).
+This page grows with each phase. It describes **K1.3–K1.4**: plain manifests
+applied by hand to a kind cluster made by a script (Terraform takes over in
+K2, Flux in K3).
 
 ## Layout
 
@@ -16,8 +17,12 @@ cluster tooling yet (kind arrives in K1.4, Flux in K2–K3).
 | `deploy/k8s/dev-data/` | Postgres 17, Redis 7.4, Kafka 4.1.0 (one KRaft node), the `kafka-init` Job and versitygw, as plain StatefulSets with compose's images and settings. They stand in for the operators until K3.2 (CNPG, Strimzi). |
 | `deploy/k8s/overlays/local/core/` | Namespace `core`, image tags, one replica each, and the Secrets from `secrets/*.env`. |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` and the data stores' Secrets, including Redis's `users.acl`. |
+| `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
+| `deploy/k8s/edge/`, `overlays/local/edge/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`). |
+| `deploy/kind/cluster.yaml` | The kind cluster: a control plane and workers `dmz`, `app`, `data` (TRD §5.2). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist. |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-up.sh`, `kind-load.sh`, `kind-down.sh`; `smoke.sh` (`make k8s-smoke`). |
+| `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
 ### What every app workload has (TRD §8)
 
@@ -69,21 +74,69 @@ It needs `kustomize`, `kubeconform`, `kyverno` and `python3` with PyYAML on
 CI runs the same on every PR that touches `deploy/k8s/`, `scripts/k8s/`,
 `docker-compose.yml` or the `Makefile`.
 
-## Applying (by hand, until K1.4)
+## The local cluster
 
-On any cluster with a default StorageClass (kind has one):
+Tools: Docker (the Mac's Docker Desktop VM needs about 12 GB, see TRD §5.1),
+kind v0.33, kubectl, kustomize.
 
 ```bash
+make images                                   # the 13 images, one at a time
+LOAD_IMAGES=1 scripts/k8s/kind-up.sh          # cluster, registry, cloud-provider-kind, images
 kubectl apply -k deploy/k8s/overlays/local/data
 kubectl -n data rollout status statefulset/postgres statefulset/redis statefulset/kafka statefulset/archive-store
 kubectl -n data wait --for=condition=complete job/kafka-init --timeout=5m
+kubectl apply -k deploy/k8s/overlays/local/edge
 kubectl apply -k deploy/k8s/overlays/local/core
 kubectl -n core wait --for=condition=complete job/migrate-core --timeout=5m
 kubectl -n core rollout status deployment
+make k8s-smoke
+scripts/k8s/kind-down.sh                      # removes the cluster, registry and proxies
 ```
 
-The images are GHCR's `main` tag (published by `images.yml` from K1.2). K1.4's
-`scripts/k8s/kind-up.sh` loads locally built images under the same names.
+`kind-up.sh` (idempotent) makes:
+
+- `ledger-registry` (`registry:3`) on `127.0.0.1:5001`, with a containerd
+  `hosts.toml` on every node, so `docker push localhost:5001/<image>` and
+  pods using `localhost:5001/<image>` work (TRD §5.3);
+- the cluster `ledger` from `deploy/kind/cluster.yaml`, context `kind-ledger`;
+  the app and data nodes labelled
+  `node.kubernetes.io/exclude-from-external-load-balancers`;
+- `ledger-cloud-provider-kind`: cloud-provider-kind v0.12.0 as a container
+  with the Docker socket and `--enable-lb-port-mapping`, so no `sudo`. It
+  installs the Gateway API CRDs and the GatewayClass `cloud-provider-kind`,
+  and runs each Gateway as an Envoy container whose port 80 is published on
+  an ephemeral localhost port;
+- with `LOAD_IMAGES=1`, `kind-load.sh`: the images `make images` built,
+  loaded into the nodes as `ghcr.io/dydanz/<name>:main`, the names the
+  overlays use (so nothing is pulled from GHCR).
+
+Without `LOAD_IMAGES`, the nodes pull GHCR's `main` images (public once the
+packages are made public after K1.2).
+
+### Reaching the services
+
+| Service | Locally | Why |
+| :--- | :--- | :--- |
+| iam-api | Gateway `public`: `docker port $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.gateway.name=ledger/edge/public) 80` | Public API. |
+| ledger-console | `kubectl -n core port-forward svc/ledger-console 8090` → `http://localhost:8090` | It answers only on the hosts in `CONSOLE_ALLOWED_HOSTS` (host and port, a DNS-rebinding guard), and the `ops` Gateway's local port changes. Through `ops` it answers `/healthz` and refuses the rest with `host_not_allowed`. |
+| ledger-api | `kubectl -n core port-forward svc/ledger-api 8081` | Internal by design: no route. |
+
+### `make k8s-smoke`
+
+Runs `smoke`, `smoke-ledger`, `smoke-iam`, `smoke-console` and
+`smoke-fraud` (`SMOKES=` picks some) with `SMOKE_RUNTIME=k8s`: iam-api through
+Gateway `public`, ledger-api and the console through port-forwards on their
+compose ports. It also checks the `ops` Gateway: `/healthz` reaches the
+console, and the console refuses the Gateway's own host. Logs go to
+`.local/k8s-smoke/`.
+
+`SMOKE_RUNTIME=k8s` changes what the smokes need from the stack itself
+(`scripts/lib/runtime.sh`): an env value of a service is read from its
+Deployment, ConfigMap and Secret; `iam-api bootstrap-superadmin` runs in a
+one-off pod with iam-api's image, ServiceAccount, ConfigMap, Secret and
+security settings (`kubectl run --rm -i`, the password on stdin); the
+throwaway admin is cached in `.smoke/admin-k8s-kind-ledger`. Unset, the smokes
+run on compose as before.
 
 A Job's pod template can't change, so applying a new `ledger-migrations` tag
 fails while the old `migrate-core` Job exists. Jobs delete themselves ten

@@ -9,3 +9,4 @@ resources:
 - ledger-worker
 - fraud-engine
 - ledger-console
+- routes
