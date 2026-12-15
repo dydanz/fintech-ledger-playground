@@ -1,0 +1,27 @@
+# fraud-engine's non-secret settings (TRD §8.3): the compose defaults, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fraud-engine
+  labels:
+    app.kubernetes.io/name: fraud-engine
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: fraud-engine
+  FRAUD_HTTP_ADDR: :8083
+  KAFKA_BROKERS: kafka.data.svc.cluster.local:9092
+  KAFKA_TOPIC_EVENTS: ledger.events.v1
+  REDIS_ADDR: redis.data.svc.cluster.local:6379
+  REDIS_USERNAME: fraud
+  LEDGER_API_URL: http://ledger-api.core.svc.cluster.local:8081
+  FRAUD_TOPUP_MAX: '3'
+  FRAUD_TOPUP_WINDOW: 5m
+  FRAUD_DEBIT_WINDOW: 1h
+  FRAUD_DEBIT_MAX_COUNT: '30'
+  FRAUD_DEBIT_LIMITS: IDR:50000000
+  FRAUD_PAYOUT_CLIENTS: payout
+  FRAUD_PAYOUT_WINDOW: 1h
+  FRAUD_PAYOUT_MAX_COUNT: '10'
+  FRAUD_PAYOUT_LIMITS: IDR:500000000
+  FRAUD_FREEZE_RETRY: 30s
+  LOG_LEVEL: info

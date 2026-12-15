@@ -1,0 +1,64 @@
+# Kubernetes manifests: kustomize build + kubeconform of every overlay, the
+# Kyverno policy unit checks, and compose/Kubernetes parity (make k8s-lint;
+# plan task K1.3). Runs when the manifests, the compose file they mirror, or
+# the checks themselves change.
+name: k8s-manifests
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+    - deploy/k8s/**
+    - docker-compose.yml
+    - scripts/k8s/**
+    - Makefile
+    - .github/workflows/k8s-manifests.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-manifests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  KUSTOMIZE_VERSION: v5.8.3
+  KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  KYVERNO_VERSION: v1.19.2
+  KYVERNO_SHA256: 357eaf1df8bc24ddd5a73979fadeaae6a032e8710f11af264229756e4956bf4a
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install kustomize, kubeconform, kyverno (pinned, checksummed)
+      run: |
+        set -euo pipefail
+        bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$RUNNER_TEMP"
+        get() { # url sha256 file
+          curl -fsSL -o "$3" "$1"
+          echo "$2  $3" | sha256sum -c -
+        }
+        get "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" "$KUSTOMIZE_SHA256" kustomize.tgz
+        get "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" "$KUBECONFORM_SHA256" kubeconform.tgz
+        get "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz" "$KYVERNO_SHA256" kyverno.tgz
+        tar -xzf kustomize.tgz -C "$bin" kustomize
+        tar -xzf kubeconform.tgz -C "$bin" kubeconform
+        tar -xzf kyverno.tgz -C "$bin" kyverno
+        echo "$bin" >> "$GITHUB_PATH"
+
+    - name: make k8s-lint
+      run: |
+        kustomize version; kubeconform -v; kyverno version | head -1
+        python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
+        make k8s-lint

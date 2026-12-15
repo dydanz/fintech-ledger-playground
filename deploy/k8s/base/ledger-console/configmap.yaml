@@ -1,0 +1,20 @@
+# ledger-console's non-secret settings (TRD §8.3): the compose defaults, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ledger-console
+  labels:
+    app.kubernetes.io/name: ledger-console
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: ledger-console
+  CONSOLE_HTTP_ADDR: :8090
+  CONSOLE_AUTH_API_URL: http://iam-api.core.svc.cluster.local:8080
+  CONSOLE_LEDGER_API_URL: http://ledger-api.core.svc.cluster.local:8081
+  CONSOLE_DEMO_ACTIONS: 'true'
+  CONSOLE_LOKI_URL: http://loki.observability.svc.cluster.local:3100
+  CONSOLE_GRAFANA_URL: http://localhost:3000
+  CONSOLE_ALLOWED_HOSTS: localhost:8090,127.0.0.1:8090
+  REDIS_ADDR: redis.data.svc.cluster.local:6379
+  REDIS_USERNAME: guard
+  LOG_LEVEL: info

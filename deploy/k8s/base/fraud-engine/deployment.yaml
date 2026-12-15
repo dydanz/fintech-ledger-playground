@@ -1,0 +1,77 @@
+# fraud-engine: Kafka consumer that freezes accounts through ledger-api. One replica: one consumer group member is enough here.
+# Shutdown: SHUTDOWN_TIMEOUT is 15 s, so the grace period is 30 s (TRD §8.2).
+# The Secret `fraud-engine` holds REDIS_PASSWORD, FRAUD_CLIENT_TOKEN (TRD §8.3); each overlay provides it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraud-engine
+  labels:
+    app.kubernetes.io/name: fraud-engine
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fraud-engine
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fraud-engine
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      serviceAccountName: fraud-engine
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: fraud-engine
+        image: ghcr.io/dydanz/fraud-engine
+        ports:
+        - name: http
+          containerPort: 8083
+        envFrom:
+        - configMapRef:
+            name: fraud-engine
+        - secretRef:
+            name: fraud-engine
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL

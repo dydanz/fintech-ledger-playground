@@ -1,0 +1,83 @@
+# The baseline every app workload meets (TRD §8.2, §12.2). K1.3 runs it only
+# as a unit check (`kyverno test deploy/k8s/policies/tests`, in make k8s-lint);
+# K4.5 installs Kyverno and enforces it at admission, scoped to the app
+# namespaces (the dev data stores in `data` are replaced by operators in K3.2).
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: common-rules
+  annotations:
+    policies.kyverno.io/title: App workload baseline
+    policies.kyverno.io/description: >-
+      Non-root pods with the RuntimeDefault seccomp profile; every container
+      (init containers too) with a read-only root filesystem, no privilege
+      escalation, all capabilities dropped, and CPU and memory limits.
+spec:
+  background: true
+  rules:
+  - name: run-as-non-root
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    validate:
+      failureAction: Audit
+      cel:
+        expressions:
+        - expression: >-
+            has(object.spec.securityContext) &&
+            has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot == true &&
+            has(object.spec.securityContext.seccompProfile) && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault'
+          message: The pod must set securityContext.runAsNonRoot true and seccompProfile RuntimeDefault.
+  - name: read-only-root-filesystem
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    validate:
+      failureAction: Audit
+      cel:
+        expressions:
+        - expression: >-
+            object.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true) &&
+            (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true))
+          message: Every container must set securityContext.readOnlyRootFilesystem true.
+  - name: no-privilege-escalation
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    validate:
+      failureAction: Audit
+      cel:
+        expressions:
+        - expression: >-
+            object.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false) &&
+            (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false))
+          message: Every container must set securityContext.allowPrivilegeEscalation false.
+  - name: drop-all-capabilities
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    validate:
+      failureAction: Audit
+      cel:
+        expressions:
+        - expression: >-
+            object.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop) &&
+            (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.securityContext) && has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop))
+          message: Every container must drop ALL capabilities.
+  - name: resource-limits
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+    validate:
+      failureAction: Audit
+      cel:
+        expressions:
+        - expression: >-
+            object.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits) &&
+            (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits))
+          message: Every container must set CPU and memory limits.

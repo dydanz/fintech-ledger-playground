@@ -1,0 +1,11 @@
+# The core services and their schema migration, without namespace, image tags
+# or Secrets: an overlay adds those (deploy/k8s/overlays/<env>/core).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- migrations
+- iam-api
+- ledger-api
+- ledger-worker
+- fraud-engine
+- ledger-console

@@ -1,0 +1,77 @@
+# ledger-console: The web console and /console/api. Reached through Gateway `ops` (K1.4).
+# Shutdown: SHUTDOWN_TIMEOUT is 15 s, so the grace period is 30 s (TRD §8.2).
+# The Secret `ledger-console` holds CONSOLE_ONBOARDING_TOKEN, CONSOLE_PAYMENTS_TOKEN, CONSOLE_READ_TOKEN, CONSOLE_PROXY_TOKEN, REDIS_PASSWORD (TRD §8.3); each overlay provides it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-console
+  labels:
+    app.kubernetes.io/name: ledger-console
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ledger-console
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ledger-console
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      serviceAccountName: ledger-console
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: ledger-console
+        image: ghcr.io/dydanz/ledger-console
+        ports:
+        - name: http
+          containerPort: 8090
+        envFrom:
+        - configMapRef:
+            name: ledger-console
+        - secretRef:
+            name: ledger-console
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL

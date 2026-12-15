@@ -1,0 +1,17 @@
+# iam-api's non-secret settings (TRD §8.3): the compose defaults, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iam-api
+  labels:
+    app.kubernetes.io/name: iam-api
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: iam-api
+  HTTP_ADDR: :8080
+  REDIS_ADDR: redis.data.svc.cluster.local:6379
+  REDIS_USERNAME: iam
+  BCRYPT_COST: '12'
+  IAM_LOGIN_IP_FAILURES: '20'
+  IAM_LOGIN_IP_WINDOW: 10m
+  LOG_LEVEL: info

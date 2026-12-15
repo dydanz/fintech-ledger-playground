@@ -1,0 +1,128 @@
+# Unit check of common-rules against the base manifests (plan task K1.3).
+# Every app workload passes every rule; bad-example fails every rule.
+# Run: kyverno test deploy/k8s/policies/tests
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: common-rules
+policies:
+- ../../common-rules.yaml
+resources:
+- ../../../base/iam-api/deployment.yaml
+- ../../../base/ledger-api/deployment.yaml
+- ../../../base/ledger-worker/deployment.yaml
+- ../../../base/fraud-engine/deployment.yaml
+- ../../../base/ledger-console/deployment.yaml
+- ../../../base/migrations/job.yaml
+- bad-deployment.yaml
+results:
+- policy: common-rules
+  rule: autogen-run-as-non-root
+  kind: Deployment
+  resources:
+  - iam-api
+  - ledger-api
+  - ledger-worker
+  - fraud-engine
+  - ledger-console
+  result: pass
+- policy: common-rules
+  rule: autogen-run-as-non-root
+  kind: Job
+  resources:
+  - migrate-core
+  result: pass
+- policy: common-rules
+  rule: autogen-run-as-non-root
+  kind: Deployment
+  resources:
+  - bad-example
+  result: fail
+- policy: common-rules
+  rule: autogen-read-only-root-filesystem
+  kind: Deployment
+  resources:
+  - iam-api
+  - ledger-api
+  - ledger-worker
+  - fraud-engine
+  - ledger-console
+  result: pass
+- policy: common-rules
+  rule: autogen-read-only-root-filesystem
+  kind: Job
+  resources:
+  - migrate-core
+  result: pass
+- policy: common-rules
+  rule: autogen-read-only-root-filesystem
+  kind: Deployment
+  resources:
+  - bad-example
+  result: fail
+- policy: common-rules
+  rule: autogen-no-privilege-escalation
+  kind: Deployment
+  resources:
+  - iam-api
+  - ledger-api
+  - ledger-worker
+  - fraud-engine
+  - ledger-console
+  result: pass
+- policy: common-rules
+  rule: autogen-no-privilege-escalation
+  kind: Job
+  resources:
+  - migrate-core
+  result: pass
+- policy: common-rules
+  rule: autogen-no-privilege-escalation
+  kind: Deployment
+  resources:
+  - bad-example
+  result: fail
+- policy: common-rules
+  rule: autogen-drop-all-capabilities
+  kind: Deployment
+  resources:
+  - iam-api
+  - ledger-api
+  - ledger-worker
+  - fraud-engine
+  - ledger-console
+  result: pass
+- policy: common-rules
+  rule: autogen-drop-all-capabilities
+  kind: Job
+  resources:
+  - migrate-core
+  result: pass
+- policy: common-rules
+  rule: autogen-drop-all-capabilities
+  kind: Deployment
+  resources:
+  - bad-example
+  result: fail
+- policy: common-rules
+  rule: autogen-resource-limits
+  kind: Deployment
+  resources:
+  - iam-api
+  - ledger-api
+  - ledger-worker
+  - fraud-engine
+  - ledger-console
+  result: pass
+- policy: common-rules
+  rule: autogen-resource-limits
+  kind: Job
+  resources:
+  - migrate-core
+  result: pass
+- policy: common-rules
+  rule: autogen-resource-limits
+  kind: Deployment
+  resources:
+  - bad-example
+  result: fail

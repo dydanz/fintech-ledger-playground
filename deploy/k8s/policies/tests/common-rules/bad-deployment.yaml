@@ -1,0 +1,23 @@
+# A Deployment that breaks every rule of common-rules: the test expects each
+# rule to fail on it, so a rule that stops checking anything is caught.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-example
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bad-example
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bad-example
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/dydanz/ledger-api:main
+        securityContext:
+          allowPrivilegeEscalation: true
+          readOnlyRootFilesystem: false
+          capabilities:
+            add: [NET_ADMIN]
