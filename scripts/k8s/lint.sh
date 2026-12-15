@@ -10,12 +10,15 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 K8S_VERSION="${K8S_VERSION:-1.37.0}"   # kind v0.33.0's default node image
+# Custom resources (Gateway API, later Flux, CNPG, …) validate against the
+# datree CRDs catalog; anything still without a schema fails (no -ignore-missing-schemas).
+CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 fail=0
 
 echo "== kubeconform (Kubernetes $K8S_VERSION)"
 mapfile -t overlays < <(find deploy/k8s/overlays -name kustomization.yaml -printf '%h\n' | sort)
 for o in "${overlays[@]}"; do
-  if out=$(kustomize build "$o" | kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" 2>&1); then
+  if out=$(kustomize build "$o" | kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" -schema-location default -schema-location "$CRD_SCHEMAS" 2>&1); then
     echo "ok   $o: ${out##*$'\n'}"
   else
     echo "FAIL $o"; echo "$out"; fail=1

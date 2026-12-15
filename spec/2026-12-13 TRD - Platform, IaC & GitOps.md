@@ -135,12 +135,12 @@ What two repositories would have bought, and how one keeps it:
 ### 5.1 Host
 
 - Apple Silicon (arm64). Docker Desktop or OrbStack; kind works with both.
-- Memory for the Docker VM: **estimated** 12 GB for the core services and the platform, 16 GB or more with money-out, the monitoring stack and Istio. Phase 1 measures it and updates this line.
+- Memory for the Docker VM: **estimated** 12 GB for the core services and the platform, 16 GB or more with money-out, the monitoring stack and Istio. *(plan, measured in K1.4 on the Mac mini, arm64, Docker Desktop VM 11.67 GiB / 10 CPUs, kind v0.33.0)* The core services with the plain data stores (phase 1, no platform add-ons): the four kind nodes use **2.68 GiB idle** after the smokes (control plane 1.08 GiB, app node 1.13 GiB, data 0.28 GiB, dmz 0.20 GiB; plus ~0.11 GiB for cloud-provider-kind, the registry and two Gateway proxies) and **2.80 GiB** under `ledger-credits` at 50/s for 2 minutes (app node 1.26 GiB, ~27 % of a CPU). The 12 GB estimate leaves room for the platform phases; each later phase gate measures again.
 - Tools are pinned in `platform/mise.toml` (Appendix B).
 
 ### 5.2 Cluster
 
-kind v0.31, whose default node image is Kubernetes 1.35 (containerd 2.x). One control plane and three workers, one per zone (§11). The `kind-cluster` module renders this configuration:
+kind v0.33, whose default node image is Kubernetes 1.37 (containerd 2.x) *(plan, K1.4: v0.33.0 was current when phase 1 started; the TRD said v0.31 / 1.35)*. One control plane and three workers, one per zone (§11). The `kind-cluster` module renders this configuration:
 
 ```yaml
 kind: Cluster
@@ -748,8 +748,8 @@ As of 2026-12-13. Renovate proposes upgrades; each is a PR with test evidence.
 
 | Component | Version |
 | :--- | :--- |
-| kind | v0.31.x (Kubernetes 1.35 node image, by digest) |
-| cloud-provider-kind | latest release at phase 1 |
+| kind | v0.33.x (Kubernetes 1.37 node image, by digest) *(plan, K1.4)* |
+| cloud-provider-kind | v0.12.0, the latest release at phase 1 (image `registry.k8s.io/cloud-provider-kind/cloud-controller-manager`) *(plan, K1.4)* |
 | Flux | Operator latest; `FluxInstance` distribution `2.7.x` or later |
 | Terraform | ≥ 1.7 |
 | Strimzi | 1.x (v1 APIs) |

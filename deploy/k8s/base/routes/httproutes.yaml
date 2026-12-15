@@ -1,0 +1,39 @@
+# What each Gateway exposes (TRD §5.4). ledger-api has no route by design: it
+# is internal (127.0.0.1 in compose); tests reach it with kubectl port-forward.
+#
+# ledger-console answers only on the hosts in CONSOLE_ALLOWED_HOSTS (a DNS
+# rebinding guard, host:port as the browser sends it). The `ops` Gateway's
+# local port is ephemeral, so locally the console is used through
+# `kubectl -n core port-forward svc/ledger-console 8090` (the compose URL);
+# through the Gateway it answers /healthz and refuses the rest with
+# host_not_allowed, which make k8s-smoke checks. A cloud overlay sets the ops
+# hostname there.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: iam-api
+  labels:
+    app.kubernetes.io/name: iam-api
+spec:
+  parentRefs:
+  - name: public
+    namespace: edge
+  rules:
+  - backendRefs:
+    - name: iam-api
+      port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ledger-console
+  labels:
+    app.kubernetes.io/name: ledger-console
+spec:
+  parentRefs:
+  - name: ops
+    namespace: edge
+  rules:
+  - backendRefs:
+    - name: ledger-console
+      port: 8090

@@ -1,0 +1,45 @@
+# The entry points (TRD §5.4), in namespace `edge`. Locally cloud-provider-kind
+# runs each Gateway as an Envoy container on the kind network, with the
+# listener's port published on an ephemeral localhost port (make k8s-smoke
+# reads it). In the cloud the overlays put them behind load balancers:
+# `public` external, `ops` internal. `partner` comes with money-out (K3.6).
+#
+# Routes attach only from namespace `core` for now; each HTTPRoute lives next
+# to its Service, so no ReferenceGrant is needed.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  labels:
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  gatewayClassName: cloud-provider-kind
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: core
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: ops
+  labels:
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  gatewayClassName: cloud-provider-kind
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: core

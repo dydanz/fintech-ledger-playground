@@ -10,7 +10,8 @@
 # The admin comes from scripts/lib/smoke-admin.sh: IAM_ADMIN_EMAIL and
 # IAM_ADMIN_PASSWORD if set, else a throwaway super admin bootstrapped on a
 # fresh stack and shared with smoke-console through .smoke/. Run it from
-# the repo, with the stack's COMPOSE_PROJECT_NAME.
+# the repo, with the stack's COMPOSE_PROJECT_NAME; SMOKE_RUNTIME=k8s runs it
+# against the current kubectl context instead (make k8s-smoke).
 set -euo pipefail
 
 BASE="${IAM_URL:-http://localhost:8080}/api/v1"
@@ -51,6 +52,8 @@ can_login() { # $1 email, $2 password: does it log in?
   creds=$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$1" "$2")
   [[ "$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$creds")" == 200 ]]
 }
+# shellcheck source=lib/runtime.sh
+source "$(dirname "$0")/lib/runtime.sh"
 # shellcheck source=lib/smoke-admin.sh
 source "$(dirname "$0")/lib/smoke-admin.sh"
 smoke_admin smoke-iam can_login
@@ -102,10 +105,8 @@ echo "ok   audit shows the 4 changes with their reasons"
 # The addresses are made up (198.18.0.0/15, for tests), vouched for with the
 # console's token as ledger-console does, so this machine's own address is
 # never limited.
-IAM_ENV=$(docker compose config --format json | python3 -c 'import json, sys
-env = json.load(sys.stdin)["services"]["iam-api"].get("environment", {})
-print(env.get("IAM_LOGIN_IP_FAILURES", "20"), env.get("CONSOLE_PROXY_TOKEN") or "")')
-read -r IP_FAILURES PROXY_TOKEN <<<"$IAM_ENV"
+IP_FAILURES=$(rt_service_env iam-api IAM_LOGIN_IP_FAILURES); IP_FAILURES=${IP_FAILURES:-20}
+PROXY_TOKEN=$(rt_service_env iam-api CONSOLE_PROXY_TOKEN)
 if [[ "$IP_FAILURES" == 0 ]]; then
   echo "ok   per-address login limit off (IAM_LOGIN_IP_FAILURES=0): skipped"
 elif [[ -z "$PROXY_TOKEN" ]]; then

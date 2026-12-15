@@ -14,7 +14,8 @@
 # The admin comes from scripts/lib/smoke-admin.sh (IAM_ADMIN_EMAIL and
 # IAM_ADMIN_PASSWORD, or a throwaway super admin bootstrapped on a fresh
 # stack and shared with smoke-iam). Run it from the repo, with the stack's
-# COMPOSE_PROJECT_NAME.
+# COMPOSE_PROJECT_NAME; SMOKE_RUNTIME=k8s runs it against the current kubectl
+# context instead (make k8s-smoke).
 set -euo pipefail
 
 BASE="${CONSOLE_URL:-http://localhost:8090}/console/api"
@@ -100,6 +101,8 @@ can_login() { # $1 email, $2 password: does it log in?
   creds=$(python3 -c 'import json, sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$1" "$2")
   [[ "$(req -X POST "$BASE/auth/login" -H 'Content-Type: application/json' -d "$creds")" == 200 ]]
 }
+# shellcheck source=lib/runtime.sh
+source "$(dirname "$0")/lib/runtime.sh"
 # shellcheck source=lib/smoke-admin.sh
 source "$(dirname "$0")/lib/smoke-admin.sh"
 smoke_admin smoke-console can_login
@@ -134,18 +137,27 @@ echo "ok   the top-up is on the Monitor, labelled normal"
 # The fraud decision reaches Loki through Alloy, usually within seconds. Right
 # after make up recreates fraud-engine, Alloy finds the new container on its
 # next Docker discovery (every minute) and ships its lines then: allow 90 s.
+# A stack without Loki (Kubernetes until K3.8) answers signals.available
+# false: the log-backed step can't be there, so it is reported as skipped,
+# never passed. Compose has Loki, so there it is always checked.
 step=
-for _ in $(seq 1 90); do
-  req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN" >/dev/null
-  step=$(python3 -c 'import json, sys
+expect 200 "$(req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN")" "the freezing top-up's timeline"
+signals=$(python3 -c 'import json, sys; print(str(json.load(open(sys.argv[1]))["signals"]["available"]).lower())' "$BODY")
+if [[ "$signals" == false ]]; then
+  echo "ok   fraud step on the timeline NOT CHECKED: activity signals unavailable (no Loki on this stack, signals.available=false)"
+else
+  for _ in $(seq 1 90); do
+    req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN" >/dev/null
+    step=$(python3 -c 'import json, sys
 for s in json.load(open(sys.argv[1]))["timeline"]:
     if s["title"].startswith("Fraud engine"):
         print(s["actor"] + ": " + s["detail"])' "$BODY")
-  [[ -n "$step" ]] && break
-  sleep 1
-done
-[[ -n "$step" ]] || { echo "FAIL no fraud step on the freezing top-up's timeline within 90 s"; cat "$BODY"; echo; exit 1; }
-echo "ok   the freezing top-up's timeline shows the fraud decision ($step)"
+    [[ -n "$step" ]] && break
+    sleep 1
+  done
+  [[ -n "$step" ]] || { echo "FAIL no fraud step on the freezing top-up's timeline within 90 s"; cat "$BODY"; echo; exit 1; }
+  echo "ok   the freezing top-up's timeline shows the fraud decision ($step)"
+fi
 
 # Removed again, with the reason in the DELETE body (Review Focus 3): the
 # next request is refused, and the audit log has both changes.
