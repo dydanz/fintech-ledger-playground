@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+
+# ledger-migrations: golang-migrate, every migration tree and the baseline
+# script in one image, so compose and Kubernetes apply the same artefact
+# (a cluster has no bind mount). Platform plan K1.1.
+#   docker build -f Dockerfile.migrate -t ledger-migrations:local .
+#
+# Paths:   /migrations (core), /migrations/payout, /migrations/money_out
+# Commands: migrate -path /migrations/<tree> -database <url> up
+#           /baseline.sh          (PGHOST, PGUSER, PGPASSWORD, PGDATABASE)
+#           psql                  (money-out-db-init)
+#
+# Both base images are multi-arch and nothing is RUN, so a multi-platform
+# build needs no emulation.
+
+FROM migrate/migrate:v4.20.1 AS migrate
+
+# postgres:17-alpine's filesystem for psql (baseline.sh, money-out-db-init),
+# without the server's entrypoint helpers: gosu (only used to drop privileges
+# when starting a server, and the image's one fixable CRITICAL in trivy) and
+# the docker-*.sh scripts. No server runs here.
+FROM postgres:17-alpine AS pg
+
+FROM scratch
+COPY --from=pg \
+  --exclude=usr/local/bin/gosu \
+  --exclude=usr/local/bin/docker-*.sh \
+  / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=en_US.utf8
+COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
+COPY migrations/ /migrations/
+COPY --chmod=0555 deploy/migrate/baseline.sh /baseline.sh
+# The image's postgres user, by number so Kubernetes can check runAsNonRoot.
+USER 70:70
+ENTRYPOINT ["migrate"]

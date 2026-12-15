@@ -2,6 +2,8 @@
 .env
 *.md
 deploy/
+# Dockerfile.migrate needs the baseline script.
+!deploy/migrate/baseline.sh
 scripts/
 docker-compose.yml
 Dockerfile

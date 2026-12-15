@@ -9,6 +9,15 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# The schema image (Dockerfile.migrate): golang-migrate, every migrations/
+# tree and deploy/migrate/baseline.sh, the same artefact the Kubernetes Jobs
+# run (platform plan K1.1). Every one-shot schema service uses it.
+x-migrations: &migrations
+  build:
+    context: .
+    dockerfile: Dockerfile.migrate
+  image: ledger-migrations:local
+
 # Test-only bank simulators (spec/money-out plan M2.1), one image for all four.
 x-bank-simulator: &bank-simulator
   build:
@@ -355,12 +364,10 @@ services:
   # migrations/*.up.sql in order and records the version in
   # public.schema_migrations. Every service that uses Postgres waits for it.
   migrate:
-    image: migrate/migrate:v4.20.1
+    <<: *migrations
     # The command is the subcommand: `docker compose run --rm migrate version`.
     entrypoint: ["migrate", "-path", "/migrations", "-database", "postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable"]
     command: ["up"]
-    volumes:
-      - ./migrations:/migrations:ro
     depends_on:
       migrate-baseline:
         condition: service_completed_successfully
@@ -372,15 +379,13 @@ services:
   # Records the version of a database created by the old init scripts, once
   # (deploy/migrate/baseline.sh). A no-op on new and already-baselined databases.
   migrate-baseline:
-    image: postgres:17-alpine
+    <<: *migrations
     entrypoint: ["/baseline.sh"]
     environment:
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER:-auth}
       PGPASSWORD: ${POSTGRES_PASSWORD:-auth_dev_password}
       PGDATABASE: ${POSTGRES_DB:-auth}
-    volumes:
-      - ./deploy/migrate/baseline.sh:/baseline.sh:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -532,7 +537,7 @@ services:
   # money-out-middleware's own database on the same server (TRD §5). A
   # one-shot CREATE DATABASE, because init scripts run only on a new volume.
   money-out-db-init:
-    image: postgres:17-alpine
+    <<: *migrations
     profiles: [money-out]
     entrypoint: ["sh", "-c", "psql -tAc \"SELECT 1 FROM pg_database WHERE datname = 'money_out'\" | grep -q 1 || psql -c 'CREATE DATABASE money_out'"]
     environment:
@@ -549,12 +554,10 @@ services:
     restart: "no"
 
   migrate-money-out:
-    image: migrate/migrate:v4.20.1
+    <<: *migrations
     profiles: [money-out]
-    entrypoint: ["migrate", "-path", "/migrations", "-database", "postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/money_out?sslmode=disable"]
+    entrypoint: ["migrate", "-path", "/migrations/money_out", "-database", "postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/money_out?sslmode=disable"]
     command: ["up"]
-    volumes:
-      - ./migrations/money_out:/migrations:ro
     depends_on:
       money-out-db-init:
         condition: service_completed_successfully
@@ -636,12 +639,10 @@ services:
   # payout_clearing SYSTEM ledger and schema payout), after the core's own
   # migrations, with its own version table so the core's stays untouched.
   migrate-payout:
-    image: migrate/migrate:v4.20.1
+    <<: *migrations
     profiles: [money-out]
-    entrypoint: ["migrate", "-path", "/migrations", "-database", "postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable&x-migrations-table=payout_schema_migrations"]
+    entrypoint: ["migrate", "-path", "/migrations/payout", "-database", "postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth_dev_password}@postgres:5432/${POSTGRES_DB:-auth}?sslmode=disable&x-migrations-table=payout_schema_migrations"]
     command: ["up"]
-    volumes:
-      - ./migrations/payout:/migrations:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
