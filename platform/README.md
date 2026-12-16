@@ -29,6 +29,7 @@ Flux on any cluster (TRD §6.2, §7.2), the same module for every environment. I
 
 - Input `instance_yaml`: `file("platform/clusters/<env>/flux-system/flux-instance.yaml")`, applied byte for byte. It must be named `flux` in `flux-system`, sync `platform/clusters/<env>` and ask for Flux 2.7 or later.
 - Input `sync_ref` (optional): a branch for the cluster to follow instead of `main`. It goes into the ConfigMap `flux-runtime-info`, which the bootstrap and Flux both substitute into the manifests (`${sync_ref:=refs/heads/main}`), so the cluster stays on that branch after Flux takes over. CI uses it to test a branch before it merges.
+- Input `runtime_vars` (optional, K3.2): more variables for `flux-runtime-info`, e.g. `apps_overlay = "ci"`, which `platform/clusters/local/apps.yaml` reads to deploy `overlays/ci/core` (the images `kind-e2e.yml` built) instead of `overlays/local/core`.
 - Input `distribution_version` (optional): bootstrap another Flux than Git's; the integration test uses an older one to show Flux upgrading itself.
 - The caller configures the `kubernetes` and `helm` providers (from `kind-cluster`'s outputs locally). No Git credential while the repository is public.
 
@@ -46,11 +47,11 @@ flux get all -A
 make k8s-down                     # terraform destroy, then platform/scripts/leftovers.sh must find nothing
 ```
 
-`K8S_FLUX=0` skips Flux (`kind-e2e.yml` does: it applies the PR's own manifests). `SYNC_REF=refs/heads/<branch>` makes Flux follow a pushed branch. `LOAD_IMAGES=1` loads the images `make images` built.
+`K8S_FLUX=0` skips Flux: a bare cluster, with no operators and so no app (since K3.2 the data stores need the operators). `SYNC_REF=refs/heads/<branch>` makes Flux follow a pushed branch. `APPS_OVERLAY=ci` makes Flux deploy `overlays/ci/core` (env input `apps_overlay`). `LOAD_IMAGES=1` loads the images `make images` built (`IMAGE_TAG`). `kind-e2e.yml` runs `make k8s-up SYNC_REF=<the PR's branch> APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci`.
 
 `platform/scripts/leftovers.sh` prints each thing a destroy left (a container on the `kind` network, a `ledger-*` container, a load-balancer proxy, the `kind-ledger` context, a resource in the state) and exits 1; on a clean machine it prints nothing.
 
-`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits until Flux has deployed everything in order (`scripts/k8s/flux-order.sh`), runs `make k8s-smoke` against it, then `make k8s-down`: every night at 02:30 WIB, on PRs that change the environment or what Flux deploys, and when started by hand; Flux then follows the PR's or the chosen branch.
+`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits until Flux has deployed everything in order (`scripts/k8s/flux-order.sh`), runs `make k8s-smoke` against it, `make k8s-test-integration` against its Postgres, Kafka and Redis, and `scripts/k8s/prune-keeps-state.sh` (a commit that drops the database and the topics deletes nothing, TRD §7.6), then `make k8s-down`: every night at 02:30 WIB, on PRs that change the environment or what Flux deploys, and when started by hand; Flux then follows the PR's or the chosen branch.
 
 ## `infrastructure/`: what Flux installs before the app
 

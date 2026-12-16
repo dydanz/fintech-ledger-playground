@@ -1,0 +1,122 @@
+# Kafka on Strimzi (TRD §9): the cluster `ledger`, one KRaft node acting as
+# broker and controller (the node pool `dual-role`), v1 APIs. Kafka 4.4.0,
+# Strimzi 1.4.0's default, which docker-compose.yml runs too (TRD §16 R4).
+#
+# - Listener `plain` (9092): what the services use, through the Service
+#   ledger-kafka-bootstrap. Listener `host` (9094) advertises 127.0.0.1:9094
+#   for `kubectl port-forward pod/ledger-dual-role-0 9094` (the tests on the
+#   host, as compose publishes it).
+# - Compose's broker settings: auto-create off, replication factors 1, no
+#   initial rebalance delay. Topics are KafkaTopic objects (topics.yaml).
+# - kustomize.toolkit.fluxcd.io/prune: disabled (TRD §7.6) on the Kafka and
+#   its node pool: a commit that drops them never takes the broker away. The
+#   volume is kept if they are deleted (deleteClaim: false).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  replicas: 1
+  roles:
+  - controller
+  - broker
+  storage:
+    type: jbod
+    volumes:
+    - id: 0
+      type: persistent-claim
+      size: 2Gi
+      deleteClaim: false
+      kraftMetadata: shared
+  resources:
+    requests:
+      cpu: 200m
+      memory: 768Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 512m
+  template:
+    pod:
+      metadata:
+        labels:
+          logging: alloy
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: zone
+                operator: In
+                values: [data]
+      tolerations:
+      - key: zone
+        operator: Equal
+        value: data
+        effect: NoSchedule
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: ledger
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  kafka:
+    version: 4.4.0
+    metadataVersion: 4.4-IV2
+    listeners:
+    - name: plain
+      port: 9092
+      type: internal
+      tls: false
+    - name: host
+      port: 9094
+      type: internal
+      tls: false
+      configuration:
+        brokers:
+        - broker: 0
+          advertisedHost: 127.0.0.1
+          advertisedPort: 9094
+    config:
+      auto.create.topics.enable: false
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      group.initial.rebalance.delay.ms: 0
+  entityOperator:
+    topicOperator:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+    template:
+      pod:
+        metadata:
+          labels:
+            logging: alloy
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+              - matchExpressions:
+                - key: zone
+                  operator: In
+                  values: [data]
+        tolerations:
+        - key: zone
+          operator: Equal
+          value: data
+          effect: NoSchedule

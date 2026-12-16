@@ -1,0 +1,99 @@
+# The topics, as compose's kafka-init and money-out-kafka-init create them:
+# 12 partitions, 7-day retention, min.insync.replicas 1 (ledger.events.v1:
+# L§12.1; the money-out topics: TRD §7 of money-out, keyed by transfer_id).
+# The Topic Operator creates them in the cluster `ledger`; auto-create stays
+# off. The money-out topics exist whether the money-out component is on or
+# not (K3.6), as compose's do once its profile has run.
+#
+# kustomize.toolkit.fluxcd.io/prune: disabled (TRD §7.6): the Topic Operator
+# deletes a topic, with its messages and offsets, when its KafkaTopic goes,
+# so a commit that drops one must never delete it.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: ledger.events.v1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  partitions: 12
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: money-out.commands.v1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  partitions: 12
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: money-out.results.v1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  partitions: 12
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: money-out.core-acks.v1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  partitions: 12
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: money-out.bank-events.v1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  partitions: 12
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: money-out.journal.v1
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    strimzi.io/cluster: ledger
+spec:
+  partitions: 12
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1

@@ -5,7 +5,8 @@
 #                                    (COMPOSE_PROJECT_NAME and .env apply).
 #   SMOKE_RUNTIME=k8s:               the current kubectl context; the core
 #                                    services in K8S_NAMESPACE (default core),
-#                                    Postgres in K8S_DATA_NAMESPACE (data).
+#                                    Postgres (the CNPG cluster ledger-pg)
+#                                    in K8S_DATA_NAMESPACE (data).
 #
 # rt_name                  a name for this stack (the compose project, or
 #                          k8s-<context>), for per-stack caches
@@ -15,7 +16,8 @@
 #                          (compose: docker compose run --rm -T; k8s: a pod
 #                          with the Deployment's image, ServiceAccount,
 #                          ConfigMap, Secret and security settings)
-# rt_psql ARGS...          psql as the database owner on the app database
+# rt_psql ARGS...          psql on the app database (compose: as its owner;
+#                          k8s: as postgres on the CNPG primary's socket)
 SMOKE_RUNTIME="${SMOKE_RUNTIME:-compose}"
 K8S_NAMESPACE="${K8S_NAMESPACE:-core}"
 K8S_DATA_NAMESPACE="${K8S_DATA_NAMESPACE:-data}"
@@ -88,8 +90,11 @@ print(json.dumps({"apiVersion": "v1", "spec": spec}))' "$@")
 rt_psql() {
   # shellcheck disable=SC2016 # expanded by the shell in the container
   if [[ "$SMOKE_RUNTIME" == k8s ]]; then
-    kubectl -n "$K8S_DATA_NAMESPACE" exec -i postgres-0 -c postgres -- \
-      sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' psql "$@"
+    # The CNPG primary of ledger-pg (K3.2), as the local superuser on its
+    # socket, in the ledger's database (compose's POSTGRES_DB).
+    local pod
+    pod=$(kubectl -n "$K8S_DATA_NAMESPACE" get pod -l cnpg.io/cluster=ledger-pg,cnpg.io/instanceRole=primary -o name)
+    kubectl -n "$K8S_DATA_NAMESPACE" exec -i "$pod" -c postgres -- psql -X -v ON_ERROR_STOP=1 -d auth "$@"
   else
     docker compose exec -T postgres sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' psql "$@"
   fi

@@ -1,0 +1,78 @@
+# Postgres 17 on CloudNativePG (TRD §9): one instance on the data node, the
+# ledger's database `auth` owned by `auth` (compose's POSTGRES_DB and
+# POSTGRES_USER), and `money_out` as a declarative Database (compose's
+# money-out-db-init). The apps connect to the Service ledger-pg-rw directly,
+# never through a pooler (TRD §16 R1).
+#
+# - The Secret postgres-app (kubernetes.io/basic-auth: username, password)
+#   comes from the overlay. `auth` also gets CREATEDB as a managed role, so
+#   `make test-integration` (internal/testutil/pgtest makes one database per
+#   test) runs against this cluster as it does against compose's superuser.
+# - kustomize.toolkit.fluxcd.io/prune: disabled (TRD §7.6): a commit that
+#   drops these objects never deletes the database. CNPG deletes a Cluster's
+#   volumes with it; the Database keeps money_out (reclaim policy retain).
+# - The settings are compose's command line (docker-compose.yml `postgres`).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: ledger-pg
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    app.kubernetes.io/name: ledger-pg
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.12-minimal-trixie@sha256:818f7c571aef296e5b78771330b3418f63302754686927948213cdb24770cc2b
+  bootstrap:
+    initdb:
+      database: auth
+      owner: auth
+      secret:
+        name: postgres-app
+  managed:
+    roles:
+    - name: auth
+      ensure: present
+      login: true
+      createdb: true
+      passwordSecret:
+        name: postgres-app
+  postgresql:
+    parameters:
+      shared_buffers: 128MB
+      max_wal_size: 1GB
+      checkpoint_timeout: 5min
+      wal_compression: "off"
+  storage:
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  inheritedMetadata:
+    labels:
+      logging: alloy
+  affinity:
+    nodeSelector:
+      zone: data
+    tolerations:
+    - key: zone
+      operator: Equal
+      value: data
+      effect: NoSchedule
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: money-out
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  name: money_out
+  owner: auth
+  cluster:
+    name: ledger-pg
+  databaseReclaimPolicy: retain

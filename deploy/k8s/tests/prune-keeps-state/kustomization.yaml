@@ -1,0 +1,34 @@
+# Test fixture for scripts/k8s/prune-keeps-state.sh (plan K3.2 Step 2, TRD
+# §7.6): the local `data` as a bad commit would leave it, without the CNPG
+# Cluster, its Database and the topics. The script points Flux's `data`
+# Kustomization here; with prune on, Flux must still leave those objects, and
+# what they hold, alone.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../overlays/local/data
+patches:
+- target:
+    kind: Cluster
+  patch: |-
+    $patch: delete
+    apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    metadata:
+      name: any
+- target:
+    kind: Database
+  patch: |-
+    $patch: delete
+    apiVersion: postgresql.cnpg.io/v1
+    kind: Database
+    metadata:
+      name: any
+- target:
+    kind: KafkaTopic
+  patch: |-
+    $patch: delete
+    apiVersion: kafka.strimzi.io/v1
+    kind: KafkaTopic
+    metadata:
+      name: any

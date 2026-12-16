@@ -4,8 +4,7 @@
 # `migrate-baseline` and `migrate` services, in the same order.
 #
 # A Job's pod template can't change, so a new image tag needs the old Job gone
-# first: Flux recreates it (the force annotation below), and
-# scripts/k8s/deploy.sh deletes it before applying. The finished Job stays, so
+# first: Flux recreates it (the force annotation below). The finished Job stays, so
 # Flux doesn't see it missing and rerun it at every reconcile. K3.4 names it by
 # image. Migrations are idempotent: a rerun on an up-to-date schema is
 # "no change".

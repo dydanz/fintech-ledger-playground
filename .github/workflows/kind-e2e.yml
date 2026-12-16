@@ -1,18 +1,21 @@
 # The core stack on kind for every PR that can change it (plan task K1.5):
-# build the 6 core images one at a time, load them into a kind cluster made
-# by `make k8s-up K8S_FLUX=0` (platform/terraform/envs/local, the same
-# kind-cluster module as the Mac, K2.4), apply data, Gateways and
-# overlays/ci/core, run
-# make k8s-smoke. On failure the cluster's events, pods and logs are an
-# artifact. Budget: under 20 minutes, so it can become a required check.
+# build the 6 core images one at a time, make the cluster with Flux following
+# the PR's branch (make k8s-up, platform/terraform/envs/local, the same
+# module as the Mac), load the images as :ci, and let Flux deploy the
+# operators, the data stores and overlays/ci/core in order
+# (APPS_OVERLAY=ci); then make k8s-smoke. Since K3.2 the data stores need the
+# operators, so there's no Flux-less path any more. On failure the cluster's
+# events, pods, logs and Flux state are an artifact. Budget: under 25
+# minutes.
 name: kind-e2e
 
 on:
   pull_request:
     paths:
     - deploy/k8s/**
-    - platform/infrastructure/configs/**
-    - platform/terraform/modules/kind-cluster/**
+    - platform/infrastructure/**
+    - platform/clusters/local/**
+    - platform/terraform/modules/**
     - platform/terraform/envs/local/**
     - platform/mise.toml
     - Dockerfile*
@@ -38,12 +41,15 @@ concurrency:
 jobs:
   core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
       # The cluster's own kubeconfig (envs/local writes it; the scripts refuse
       # any context but kind-ledger).
       KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
+      # Flux follows the PR's branch (pushed: same repository), or the
+      # dispatched ref.
+      SYNC_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -54,7 +60,7 @@ jobs:
       with:
         version: 2026.12.9
         working_directory: platform
-        install_args: terraform kubectl kind
+        install_args: terraform kubectl kind flux2
 
     - name: Put the pinned tools on PATH for every step
       working-directory: platform
@@ -132,16 +138,18 @@ jobs:
         cache-from: type=gha,scope=kind-ledger-migrations
         cache-to: type=gha,mode=max,scope=kind-ledger-migrations
 
-    - name: Cluster (make k8s-up without Flux, images loaded as :ci)
+    # The images load while Flux installs the operators: apps-core, the
+    # first to use them, waits for the data stores, minutes later.
+    - name: Cluster (make k8s-up, Flux on this branch, overlays/ci/core, images loaded as :ci)
       run: |
         SECONDS=0
-        make k8s-up K8S_FLUX=0 LOAD_IMAGES=1 IMAGE_TAG=ci
+        make k8s-up SYNC_REF="$SYNC_REF" APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci
         echo "k8s-up: ${SECONDS}s"
 
-    - name: Deploy data, Gateways and core (overlays/ci/core)
+    - name: Flux deploys operators, data and core in order
       run: |
         SECONDS=0
-        CORE_OVERLAY=deploy/k8s/overlays/ci/core scripts/k8s/deploy.sh
+        scripts/k8s/flux-order.sh
         echo "deploy: ${SECONDS}s"
 
     - name: make k8s-smoke
@@ -154,6 +162,7 @@ jobs:
         cp -r .local/k8s-smoke "$RUNNER_TEMP/k8s-dump/smoke-logs" 2>/dev/null || true
         tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
+        cat "$RUNNER_TEMP/k8s-dump/flux.txt"
 
     - name: Upload diagnostics
       if: failure()

@@ -68,6 +68,7 @@ module "flux" {
 
   instance_yaml = file("${local.repo}/platform/clusters/local/flux-system/flux-instance.yaml")
   sync_ref      = var.sync_ref
+  runtime_vars  = var.apps_overlay == null ? {} : { apps_overlay = var.apps_overlay }
 
   depends_on = [module.cluster]
 }

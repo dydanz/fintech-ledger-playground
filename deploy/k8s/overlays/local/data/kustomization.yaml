@@ -1,19 +1,31 @@
-# The data stores on the local kind cluster (K1.4: kubectl apply -k), until
-# the operators take over in K3.2. Secrets: the public dev values of
-# .env.example and docker-compose.yml's defaults (users.acl is compose's
-# Redis command line as an ACL file).
+# The data stores on the local kind cluster, applied by Flux's `data`
+# Kustomization (platform/clusters/local/apps.yaml). Secrets: the public dev
+# values of .env.example and docker-compose.yml's defaults (users.acl is
+# compose's Redis command line as an ACL file). Until K3.3 brings them
+# through External Secrets.
+#
+# - postgres-app keeps its name (no hash suffix): the CNPG Cluster names it in
+#   fields kustomize doesn't rewrite.
+# - archive-store carries prune: disabled (TRD §7.6, the archive bucket's
+#   credentials).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: data
 resources:
 - namespace.yaml
-- ../../../dev-data
+- ../../../data
 secretGenerator:
-- name: postgres
-  envs: [secrets/postgres.env]
+- name: postgres-app
+  type: kubernetes.io/basic-auth
+  envs: [secrets/postgres-app.env]
+  options:
+    disableNameSuffixHash: true
 - name: redis
   envs: [secrets/redis.env]
 - name: redis-acl
   files: [secrets/users.acl]
 - name: archive-store
   envs: [secrets/archive-store.env]
+  options:
+    annotations:
+      kustomize.toolkit.fluxcd.io/prune: disabled

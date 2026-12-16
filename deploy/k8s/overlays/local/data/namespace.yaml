@@ -1,4 +1,8 @@
+# prune: disabled (TRD §7.6): deleting the namespace would delete the
+# database and the broker in it, whatever their own annotations say.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: data
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

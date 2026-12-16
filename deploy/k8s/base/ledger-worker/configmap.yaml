@@ -9,7 +9,7 @@ metadata:
 data:
   SERVICE_NAME: ledger-worker
   WORKER_HTTP_ADDR: :8082
-  KAFKA_BROKERS: kafka.data.svc.cluster.local:9092
+  KAFKA_BROKERS: ledger-kafka-bootstrap.data.svc.cluster.local:9092
   KAFKA_TOPIC_EVENTS: ledger.events.v1
   LEDGER_CURRENCIES: IDR
   LOG_LEVEL: info

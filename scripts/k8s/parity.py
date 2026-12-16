@@ -4,8 +4,9 @@
 Every service in docker-compose.yml must have a Kubernetes counterpart in the
 rendered overlays, or an entry with a reason in parity-allowlist.yaml. A
 counterpart is a workload (Deployment, StatefulSet, Job) or a container of
-one (an init container counts) with the service's name, or the name RENAMED
-gives it. An allowlist entry that is no longer needed fails too, so the list
+one (an init container counts), or an operator's resource (a CNPG Cluster or
+Database, a Strimzi Kafka or KafkaTopic, K3.2), with the service's name, or
+the name RENAMED gives it. An allowlist entry that is no longer needed fails too, so the list
 only shrinks as phases land.
 
 Usage: parity.py [OVERLAY ...]   (default: every deploy/k8s/overlays/*/*)
@@ -20,11 +21,18 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WORKLOADS = {"Deployment", "StatefulSet", "Job", "CronJob", "DaemonSet"}
+# Operator resources that stand for a compose service (K3.2).
+OPERATED = {"Cluster", "Database", "Kafka", "KafkaTopic"}
 
 # Compose service -> the Kubernetes name that stands for it.
 RENAMED = {
     "migrate": "migrate-core",       # the Job's main container is `migrate`, too
     "migrate-baseline": "baseline",  # migrate-core's init container
+    "postgres": "ledger-pg",         # CNPG Cluster
+    "money-out-db-init": "money-out",  # CNPG Database money_out
+    "kafka": "ledger",               # Strimzi Kafka
+    "kafka-init": "ledger.events.v1",  # its KafkaTopic
+    "money-out-kafka-init": "money-out.commands.v1",  # the first of its five
 }
 
 
@@ -42,10 +50,12 @@ def rendered_names(overlays):
         out = subprocess.run([kustomize, "build", overlay], check=True,
                              capture_output=True, text=True).stdout
         for obj in yaml.safe_load_all(out):
-            if not obj or obj.get("kind") not in WORKLOADS:
+            if not obj or obj.get("kind") not in WORKLOADS | OPERATED:
                 continue
             where = f'{os.path.relpath(overlay, ROOT)}: {obj["kind"]}/{obj["metadata"]["name"]}'
             names.setdefault(obj["metadata"]["name"], where)
+            if obj["kind"] in OPERATED:
+                continue
             spec = pod_spec(obj)
             for c in spec.get("initContainers", []) + spec.get("containers", []):
                 names.setdefault(c["name"], f'{where} container {c["name"]}')

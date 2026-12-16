@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-test-integration k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -136,18 +136,23 @@ k8s-lint: ## Kubernetes manifests: kustomize build + kubeconform -strict of ever
 tf-check: ## Terraform under platform/terraform: fmt, validate, tflint, trivy config, terraform test with mocks (tools: platform/mise.toml; CI: .github/workflows/terraform.yml)
 	scripts/tf/check.sh
 
-k8s-smoke: ## the five smokes against the kind cluster (make k8s-up, then scripts/k8s/deploy.sh; see spec/k8s/README.md)
+k8s-test-integration: ## make test-integration against the kind cluster's Postgres, Kafka and Redis, through port-forwards (scripts/k8s/test-integration.sh)
+	scripts/k8s/test-integration.sh
+
+k8s-smoke: ## the five smokes against the kind cluster (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh
 
 # The local kind cluster as code (plan K2.4): platform/terraform/envs/local =
 # kind-cluster + Flux following main. Tools: platform/mise.toml. Then
 # `export KUBECONFIG=$$PWD/.local/kubeconfig` (never ~/.kube/config).
-#   K8S_FLUX=0     no Flux (kind-e2e.yml applies the PR's manifests itself)
+#   K8S_FLUX=0     a bare cluster: no Flux, so no operators and no app
 #   SYNC_REF=refs/heads/<branch>   Flux follows a pushed branch instead of main
+#   APPS_OVERLAY=ci  Flux deploys overlays/ci/core (the images kind-e2e.yml
+#                  loaded, tag ci) instead of overlays/local/core
 #   LOAD_IMAGES=1  load the images `make images` built (IMAGE_TAG, default main)
 K8S_ENV := platform/terraform/envs/local
-K8S_VARS = $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF))
-k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, LOAD_IMAGES=1)
+K8S_VARS = $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY))
+k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, APPS_OVERLAY=ci, LOAD_IMAGES=1)
 	terraform -chdir=$(K8S_ENV) init -input=false -no-color >/dev/null
 	terraform -chdir=$(K8S_ENV) apply -auto-approve -input=false -no-color $(K8S_VARS)
 	KUBECONFIG=$(CURDIR)/.local/kubeconfig kubectl config use-context kind-ledger >/dev/null

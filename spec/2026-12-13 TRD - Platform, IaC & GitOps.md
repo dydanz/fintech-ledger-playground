@@ -362,7 +362,7 @@ The compose profile `money-out` becomes the Kustomize component `components/mone
 | **Archive store** (S3, Object Lock) | versitygw StatefulSet, as in compose | §16 R2 | S3 with Object Lock in compliance mode |
 
 Notes:
-- **Kafka version.** Current Strimzi releases ship Kafka 4.2 and 4.3 images; compose runs 4.1.0. `make test-integration` must pass against the version the cluster runs (§16 R4).
+- **Kafka version.** Current Strimzi releases ship Kafka 4.2 and 4.3 images; compose runs 4.1.0. `make test-integration` must pass against the version the cluster runs (§16 R4). *(plan, K3.2: Strimzi 1.4.0 runs 4.4.0; compose moved to 4.4.0.)*
 - **Topic settings.** The `KafkaTopic` resources carry what `kafka-init` sets today (`ledger.events.v1`: 12 partitions, 7-day retention, `L§12.1`); auto-create stays off.
 - **Archive bucket.** In the cloud Terraform creates the bucket with its lock, so `ARCHIVE_CREATE_BUCKET=false` and `ARCHIVE_RETENTION_DAYS` keeps its default (compose sets `true` and `1` day). The archiver still checks the lock at each run (`ledger.archive` `bucket_not_worm`).
 - **Leader jobs.** ledger-worker, iam-api, payout-adapter and MOM connect to Postgres directly, never through a transaction-mode pooler (§16 R1).

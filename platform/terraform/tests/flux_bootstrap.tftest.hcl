@@ -93,6 +93,32 @@ run "sync_ref_goes_to_runtime_info_not_the_manifest" {
   }
 }
 
+run "runtime_vars_go_to_runtime_info" {
+  command = plan
+  module {
+    source = "./modules/flux-bootstrap"
+  }
+  variables {
+    runtime_vars = { apps_overlay = "ci" }
+  }
+
+  assert {
+    condition     = output.runtime_info == { cluster = "local", apps_overlay = "ci" }
+    error_message = "runtime_vars must be written to flux-runtime-info next to cluster"
+  }
+}
+
+run "refuses_runtime_vars_that_shadow_an_input" {
+  command = plan
+  module {
+    source = "./modules/flux-bootstrap"
+  }
+  variables {
+    runtime_vars = { sync_ref = "refs/heads/x" }
+  }
+  expect_failures = [var.runtime_vars]
+}
+
 run "refuses_a_short_ref" {
   command = plan
   module {

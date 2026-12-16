@@ -48,6 +48,17 @@ variable "sync_ref" {
   }
 }
 
+variable "runtime_vars" {
+  description = "More Flux variables for flux-runtime-info, read by the committed manifests as $${name:=default}; e.g. apps_overlay = ci makes platform/clusters/local deploy overlays/ci/core (kind-e2e.yml, K3.2). Never cluster or sync_ref, which have their own inputs."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.runtime_vars) : can(regex("^[a-z][a-z0-9_]*$", k)) && !contains(["cluster", "sync_ref"], k)])
+    error_message = "runtime_vars keys are lower snake case, and never cluster or sync_ref."
+  }
+}
+
 variable "distribution_version" {
   description = "Overrides spec.distribution.version of the bootstrap copy only. The integration test bootstraps an older Flux to show that Flux then upgrades itself from Git, with no Terraform run. null: the committed version."
   type        = string

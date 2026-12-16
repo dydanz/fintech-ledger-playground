@@ -13,7 +13,8 @@
 # repository is public (TRD §7.2).
 #
 # Runtime info: the Job also writes the ConfigMap flux-runtime-info in
-# flux-system (cluster = the environment, sync_ref when set). It substitutes
+# flux-system (cluster = the environment, sync_ref when set, and any
+# runtime_vars, e.g. apps_overlay for CI). It substitutes
 # its values into the FluxInstance before applying it, and the FluxInstance
 # patches its sync Kustomization to substitute the same ConfigMap, so the
 # value stays the same after Flux takes over (the bootstrap module's
@@ -27,6 +28,7 @@ locals {
   runtime_info = merge(
     { cluster = local.environment },
     var.sync_ref == null ? {} : { sync_ref = var.sync_ref },
+    var.runtime_vars,
   )
 
   # Only the bootstrap copy's version can be overridden; the rest is the
