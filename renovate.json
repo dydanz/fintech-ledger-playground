@@ -1,0 +1,31 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Upgrades for the platform (plan K2.1, TRD Appendix B): Terraform providers and modules, Helm charts and Flux resources, Kubernetes images, pinned tools and Actions. Each update is a PR that needs test evidence before merge.",
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["terraform", "kustomize", "kubernetes", "flux", "helm-values", "mise", "github-actions"],
+  "includePaths": ["platform/**", "deploy/k8s/**", ".github/workflows/**"],
+  "kubernetes": {
+    "managerFilePatterns": ["/^deploy/k8s/.+\\.ya?ml$/", "/^platform/(clusters|infrastructure)/.+\\.ya?ml$/"]
+  },
+  "flux": {
+    "managerFilePatterns": ["/^platform/(clusters|infrastructure)/.+\\.ya?ml$/"]
+  },
+  "helm-values": {
+    "managerFilePatterns": ["/^platform/infrastructure/.+values\\.ya?ml$/"]
+  },
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "description": "Terraform providers together, one PR per run",
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["provider", "required_provider"],
+      "groupName": "terraform providers"
+    },
+    {
+      "description": "Majors wait for approval on the dependency dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    }
+  ],
+  "prBodyNotes": ["Before merge: a `## Test evidence` section with the checks this update affects (`.claude/rules/pr-test-evidence.md`)."]
+}

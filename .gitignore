@@ -3,3 +3,22 @@
 /load-results
 /chaos-results
 /.smoke/
+
+# Terraform (platform/terraform): state, plans and working files are never
+# committed; .terraform.lock.hcl of an environment or of the tests root is.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+platform/terraform/modules/**/.terraform.lock.hcl

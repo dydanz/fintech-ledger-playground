@@ -1,0 +1,51 @@
+# Terraform checks for platform/terraform (plan K2.1, TRD §6.4, §13.7):
+# `make tf-check` = fmt, validate, tflint, trivy config and `terraform test`
+# with mock providers. No cloud account and no cluster: real applies are
+# nightly-local.yml's (K2.4) and the cloud workflows' (K6). Tool versions come
+# from platform/mise.toml, so CI and the Mac run the same ones.
+name: terraform
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+    - platform/terraform/**
+    - platform/mise.toml
+    - scripts/tf/**
+    - .github/workflows/terraform.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform tflint trivy
+
+    - name: Tool versions
+      working-directory: platform
+      run: mise exec -- sh -c 'terraform version | head -1; tflint --version | head -1; trivy --version | head -1'
+
+    - name: make tf-check
+      working-directory: platform
+      run: mise exec -- make -C .. tf-check

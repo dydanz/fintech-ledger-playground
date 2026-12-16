@@ -1,0 +1,13 @@
+# Pinned tools for platform work (plan K2.1, TRD Appendix B). `cd platform &&
+# mise install` puts them on your PATH in this directory; CI installs the same
+# versions with jdx/mise-action. Renovate proposes upgrades as PRs.
+[tools]
+terraform = "1.17.3"
+tflint = "0.66.0"
+trivy = "0.77.0"
+kind = "0.33.0"
+kubectl = "1.37.4"
+kustomize = "5.8.3"
+flux2 = "2.10.2"
+kubeconform = "0.8.0"
+cosign = "3.1.5"

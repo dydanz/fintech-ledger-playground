@@ -1,0 +1,42 @@
+#!/bin/bash
+# make tf-check (plan K2.1, TRD §6.4, §13.7): every Terraform check that needs
+# no cloud account and no cluster.
+#   1. terraform fmt -check -recursive
+#   2. terraform validate in every module and environment
+#   3. tflint --recursive (platform/terraform/.tflint.hcl)
+#   4. trivy config (HIGH and CRITICAL misconfigurations fail)
+#   5. terraform test (platform/terraform/tests, mock providers)
+# Tools: platform/mise.toml (`cd platform && mise install`).
+set -euo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+root=platform/terraform
+export CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 TF_INPUT=0
+
+for t in terraform tflint trivy; do
+  command -v "$t" >/dev/null || { echo "tf-check: $t not found (cd platform && mise install)" >&2; exit 1; }
+done
+
+echo "== terraform fmt"
+terraform fmt -check -recursive -diff "$root"
+echo "ok   formatted"
+
+echo "== terraform validate"
+mapfile -t dirs < <(find "$root/modules" "$root/envs" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
+for d in "${dirs[@]}"; do
+  terraform -chdir="$d" init -backend=false -no-color >/dev/null
+  terraform -chdir="$d" validate -no-color | sed -e '/^$/d' -e "s#^#$d: #"
+done
+
+echo "== tflint"
+tflint --chdir="$root" --recursive --config="$PWD/$root/.tflint.hcl" --format=compact
+echo "ok   tflint"
+
+echo "== trivy config"
+trivy config --quiet --skip-version-check --exit-code 1 --severity HIGH,CRITICAL ${TRIVY_SKIP_CHECK_UPDATE:+--skip-check-update} "$root"
+echo "ok   trivy config"
+
+echo "== terraform test"
+terraform -chdir="$root" init -backend=false -no-color >/dev/null
+terraform -chdir="$root" test -no-color
+
+echo "tf-check: OK"
