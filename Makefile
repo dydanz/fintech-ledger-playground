@@ -136,7 +136,7 @@ k8s-lint: ## Kubernetes manifests: kustomize build + kubeconform -strict of ever
 tf-check: ## Terraform under platform/terraform: fmt, validate, tflint, trivy config, terraform test with mocks (tools: platform/mise.toml; CI: .github/workflows/terraform.yml)
 	scripts/tf/check.sh
 
-k8s-test-integration: ## make test-integration against the kind cluster's Postgres, Kafka and Redis, through port-forwards (scripts/k8s/test-integration.sh)
+k8s-test-integration: ## make test-integration against the kind cluster's Postgres, Kafka and Redis, on 127.0.0.1:15432, 16379, 19094 (scripts/k8s/test-integration.sh)
 	scripts/k8s/test-integration.sh
 
 k8s-smoke: ## the five smokes against the kind cluster (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)

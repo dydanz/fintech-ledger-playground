@@ -8,12 +8,36 @@
 #   fields kustomize doesn't rewrite.
 # - archive-store carries prune: disabled (TRD §7.6, the archive bucket's
 #   credentials).
+# - host-ports.yaml and the Kafka listener `host` put the data stores on
+#   127.0.0.1 (15432, 16379, 19094) through NodePorts the kind-cluster module
+#   maps, for make k8s-test-integration.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: data
 resources:
 - namespace.yaml
 - ../../../data
+- host-ports.yaml
+patches:
+- target:
+    kind: Kafka
+    name: ledger
+  patch: |-
+    - op: add
+      path: /spec/kafka/listeners/-
+      value:
+        name: host
+        port: 9094
+        type: nodeport
+        tls: false
+        configuration:
+          bootstrap:
+            nodePort: 30095
+          brokers:
+          - broker: 0
+            nodePort: 30094
+            advertisedHost: 127.0.0.1
+            advertisedPort: 19094
 secretGenerator:
 - name: postgres-app
   type: kubernetes.io/basic-auth

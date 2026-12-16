@@ -52,3 +52,17 @@ variable "cloud_provider_kind_image" {
   type        = string
   default     = "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0@sha256:1b97632e5dfec8f83c7e970cf18cedb9e6b707e272011d712cabf6ab59d323c9"
 }
+
+variable "data_ports" {
+  description = "Host ports on 127.0.0.1 mapped to NodePorts of the data node, so tests on the host reach the data stores without kubectl port-forward (which dies on the first connection the server resets). Empty: none. Changing it recreates the cluster."
+  type = list(object({
+    host_port = number
+    node_port = number
+  }))
+  default = []
+
+  validation {
+    condition     = alltrue([for p in var.data_ports : p.node_port >= 30000 && p.node_port <= 32767 && p.host_port > 1024 && p.host_port < 65536])
+    error_message = "data_ports: node_port in 30000-32767 (NodePort range), host_port above 1024."
+  }
+}
