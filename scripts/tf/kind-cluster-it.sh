@@ -19,16 +19,33 @@ fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 k() { kubectl --context "$ctx" "$@"; }
 
+destroyed=0
 destroy() {
+  destroyed=1
   echo "== terraform destroy"
   SECONDS=0
   terraform -chdir="$fx" destroy -auto-approve -no-color >"$work/destroy.log" 2>&1 || { tail -20 "$work/destroy.log"; fail=1; }
   echo "destroy: ${SECONDS}s"
 }
+# A check that aborts the script (set -e) must not leave the cluster behind:
+# the next run, or make k8s-up, would find a "ledger" cluster already there.
+applied=0
+on_exit() {
+  local rc=$?
+  if [ "$applied" -eq 1 ] && [ "$destroyed" -eq 0 ]; then
+    echo "aborted (exit $rc) before the destroy"
+    destroy
+    echo "kind-cluster-it: FAIL (aborted)"
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
 
 echo "== terraform apply"
 terraform -chdir="$fx" init -no-color >/dev/null
 SECONDS=0
+applied=1
 if ! terraform -chdir="$fx" apply -auto-approve -no-color >"$work/apply.log" 2>&1; then
   tail -40 "$work/apply.log"; destroy; echo "kind-cluster-it: FAIL (apply)"; exit 1
 fi
@@ -40,7 +57,7 @@ k get nodes -o wide -L zone,node.kubernetes.io/exclude-from-external-load-balanc
 nodes=$(k get nodes --no-headers | wc -l)
 check "four nodes" '[ "$nodes" -eq 4 ]'
 check "all nodes Ready" '! k get nodes --no-headers | grep -vq " Ready "'
-zones=$(k get nodes -l zone -o jsonpath='{range .items[*]}{.metadata.labels.zone}{"\n"}{end}' | sort | paste -sd,)
+zones=$(k get nodes -l zone -o jsonpath='{range .items[*]}{.metadata.labels.zone}{"\n"}{end}' | sort | paste -sd, -)
 check "one worker per zone (dmz,app,data): $zones" '[ "$zones" = app,data,dmz ]'
 for z in dmz data; do
   t=$(k get nodes -l zone=$z -o jsonpath='{.items[0].spec.taints[?(@.key=="zone")].value}:{.items[0].spec.taints[?(@.key=="zone")].effect}')
@@ -50,11 +67,11 @@ done
 t=$(k get nodes -l zone=app -o jsonpath='{range .items[*].spec.taints[*]}{.key}{"\n"}{end}' | grep -x zone || true)
 check "app has no zone taint" '[ -z "$t" ]'
 # Workers only: kind itself labels the control-plane node as excluded.
-ex=$(k get nodes -l zone,node.kubernetes.io/exclude-from-external-load-balancers -o jsonpath='{range .items[*]}{.metadata.labels.zone}{"\n"}{end}' | sort | paste -sd,)
+ex=$(k get nodes -l zone,node.kubernetes.io/exclude-from-external-load-balancers -o jsonpath='{range .items[*]}{.metadata.labels.zone}{"\n"}{end}' | sort | paste -sd, -)
 check "excluded from load balancers: $ex" '[ "$ex" = app,data ]'
 
 echo "== registry"
-p=$(docker port ledger-registry 5000/tcp | paste -sd' ')
+p=$(docker port ledger-registry 5000/tcp | paste -sd' ' -)
 check "registry published on loopback only: $p" '[ "$p" = 127.0.0.1:5001 ]'
 check "registry answers on 127.0.0.1:5001" 'curl -fsS -o /dev/null http://127.0.0.1:5001/v2/'
 img=$(docker inspect -f '{{.Config.Image}}' ledger-registry)
@@ -76,9 +93,9 @@ check "second plan has no changes (exit $rc)" '[ "$rc" -eq 0 ]'
 destroy
 
 echo "== leftovers"
-left=$(docker ps -a --filter label=io.x-k8s.kind.cluster=ledger --format '{{.Names}}' | paste -sd' ')
+left=$(docker ps -a --filter label=io.x-k8s.kind.cluster=ledger --format '{{.Names}}' | paste -sd' ' -)
 check "no container of the cluster left: '$left'" '[ -z "$left" ]'
-left=$(docker ps -a --filter label=io.x-k8s.cloud-provider-kind.cluster=ledger --format '{{.Names}}' | paste -sd' ')
+left=$(docker ps -a --filter label=io.x-k8s.cloud-provider-kind.cluster=ledger --format '{{.Names}}' | paste -sd' ' -)
 check "no load-balancer proxy left: '$left'" '[ -z "$left" ]'
 check "no ledger-registry or ledger-cloud-provider-kind" '! docker ps -a --format "{{.Names}}" | grep -Eq "^ledger-(registry|cloud-provider-kind)$"'
 check "no kind-ledger context left" '! kubectl config get-contexts -o name 2>/dev/null | grep -qx kind-ledger'

@@ -34,16 +34,33 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 k() { kubectl --context "$ctx" "$@"; }
 fs() { k -n flux-system "$@"; }
 
+destroyed=0
 destroy() {
+  destroyed=1
   echo "== terraform destroy"
   SECONDS=0
   terraform -chdir="$fx" destroy -auto-approve -no-color >"$work/destroy.log" 2>&1 || { tail -20 "$work/destroy.log"; fail=1; }
   echo "destroy: ${SECONDS}s"
 }
+# A check that aborts the script (set -e) must not leave the cluster behind:
+# the next run, or make k8s-up, would find a "ledger" cluster already there.
+applied=0
+on_exit() {
+  local rc=$?
+  if [ "$applied" -eq 1 ] && [ "$destroyed" -eq 0 ]; then
+    echo "aborted (exit $rc) before the destroy"
+    destroy
+    echo "flux-bootstrap-it: FAIL (aborted)"
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
 
 echo "== terraform apply (cluster + Flux $old, following $ref)"
 terraform -chdir="$fx" init -no-color >/dev/null
 SECONDS=0
+applied=1
 if ! terraform -chdir="$fx" apply -auto-approve -no-color >"$work/apply.log" 2>&1; then
   tail -60 "$work/apply.log"
   k -n flux-operator-bootstrap logs job/flux-operator-bootstrap --tail=60 2>/dev/null || true
@@ -53,14 +70,14 @@ echo "apply: ${SECONDS}s"
 grep -E '^Apply complete' "$work/apply.log"
 
 echo "== bootstrap Job"
-jobs=$(k -n flux-operator-bootstrap get jobs -o jsonpath='{range .items[*]}{.metadata.name}={.status.succeeded}{"\n"}{end}' | paste -sd' ')
+jobs=$(k -n flux-operator-bootstrap get jobs -o jsonpath='{range .items[*]}{.metadata.name}={.status.succeeded}{"\n"}{end}' | paste -sd' ' -)
 check "bootstrap Job succeeded: $jobs" '[ "$jobs" = flux-operator-bootstrap=1 ]'
 k -n flux-operator-bootstrap logs job/flux-operator-bootstrap >"$work/job-1.log" 2>&1 || true
 grep -E 'Install Flux Operator|Create FluxInstance|FluxInstance exists|Wait for FluxInstance|Cleanup' "$work/job-1.log" || true
 check "temporary ClusterRoleBinding removed" '! k get clusterrolebinding flux-operator-bootstrap >/dev/null 2>&1'
 check "temporary ServiceAccount removed" '! k -n flux-operator-bootstrap get serviceaccount flux-operator-bootstrap >/dev/null 2>&1'
 check "manifests ConfigMap removed" '! k -n flux-operator-bootstrap get configmap flux-operator-bootstrap >/dev/null 2>&1'
-crb=$(k get clusterrolebindings -o jsonpath='{range .items[*]}{.metadata.name} {.subjects[*].namespace}{"\n"}{end}' | awk '$2 ~ /flux-operator-bootstrap/ {print $1}' | paste -sd' ')
+crb=$(k get clusterrolebindings -o jsonpath='{range .items[*]}{.metadata.name} {.subjects[*].namespace}{"\n"}{end}' | awk '$2 ~ /flux-operator-bootstrap/ {print $1}' | paste -sd' ' -)
 check "no ClusterRoleBinding for the bootstrap namespace left: '$crb'" '[ -z "$crb" ]'
 ri=$(fs get configmap flux-runtime-info -o jsonpath='{.data.cluster} {.data.sync_ref}')
 check "flux-runtime-info: $ri" '[ "$ri" = "local ${SYNC_REF:-}" ]'
@@ -103,7 +120,7 @@ echo "== flux get all -A"
 flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
 cat "$work/flux-get-all.log"
 # READY is the fifth tab-separated column (SUSPENDED, the fourth, says False too).
-notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ')
+notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ' -)
 objs=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5' "$work/flux-get-all.log" | wc -l)
 check "every Flux object Ready ($objs objects, not ready: '$notready')" '[ "$objs" -ge 3 ] && [ -z "$notready" ]'
 
@@ -133,9 +150,9 @@ check "temporary ClusterRoleBinding removed again" '! k get clusterrolebinding f
 destroy
 
 echo "== leftovers"
-left=$(docker ps -a --filter label=io.x-k8s.kind.cluster=ledger --format '{{.Names}}' | paste -sd' ')
+left=$(docker ps -a --filter label=io.x-k8s.kind.cluster=ledger --format '{{.Names}}' | paste -sd' ' -)
 check "no container of the cluster left: '$left'" '[ -z "$left" ]'
-left=$(docker ps -a --filter label=io.x-k8s.cloud-provider-kind.cluster=ledger --format '{{.Names}}' | paste -sd' ')
+left=$(docker ps -a --filter label=io.x-k8s.cloud-provider-kind.cluster=ledger --format '{{.Names}}' | paste -sd' ' -)
 check "no load-balancer proxy left: '$left'" '[ -z "$left" ]'
 check "no ledger-registry or ledger-cloud-provider-kind" '! docker ps -a --format "{{.Names}}" | grep -Eq "^ledger-(registry|cloud-provider-kind)$"'
 check "no kind-ledger context left" '! kubectl config get-contexts -o name 2>/dev/null | grep -qx kind-ledger'
