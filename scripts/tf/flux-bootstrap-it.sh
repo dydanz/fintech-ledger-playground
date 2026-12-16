@@ -85,9 +85,16 @@ for _ in $(seq 1 60); do
   sleep 5
 done
 check "FluxInstance applied ${rev%%@*} (wanted $want*)" '[[ "$rev" == "$want"* ]]'
-hist=$(fs get fluxinstance flux -o jsonpath='{range .status.history[*]}{.metadata.flux} {.lastReconciledStatus}{"\n"}{end}')
-echo "$hist"
-check "history shows the bootstrapped v${old%.x} before ${want}x" 'grep -q "^v${old%.x}\." <<<"$hist" && grep -q "^$want" <<<"$hist"'
+# The FluxInstance's status.history can't show it: the operator's first
+# reconcile (the bootstrapped version) waits on the sync Kustomization, which
+# applies Git's FluxInstance meanwhile, so that reconcile is cancelled and
+# never recorded. The controllers' ReplicaSets keep both versions' images.
+rs=$(fs get rs -l app.kubernetes.io/component=source-controller -o jsonpath='{range .items[*]}{.spec.template.spec.containers[0].image} replicas={.status.replicas}{"\n"}{end}' 2>/dev/null)
+[ -n "$rs" ] || rs=$(fs get rs -o jsonpath='{range .items[*]}{.spec.template.spec.containers[0].image} replicas={.status.replicas}{"\n"}{end}' | grep '/source-controller:')
+printf '%s\n' "$rs"
+n=$(grep -c . <<<"$rs")
+cur=$(fs get deploy source-controller -o jsonpath='{.spec.template.spec.containers[0].image}')
+check "source-controller rolled from the bootstrapped Flux to Git's ($n ReplicaSets, now ${cur%%@*})" '[ "$n" -ge 2 ] && grep -q "^${cur%%@*}.* replicas=1" <<<"$rs" && grep -v "^${cur%%@*}" <<<"$rs" | grep -q "replicas=0"'
 check "FluxInstance Ready" 'fs wait --for=condition=Ready fluxinstance/flux --timeout=300s >/dev/null'
 fs get deploy -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image --no-headers
 fs get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
@@ -95,7 +102,10 @@ fs get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
 echo "== flux get all -A"
 flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
 cat "$work/flux-get-all.log"
-check "every Flux object Ready" '! grep -Eq "\sFalse\s|\sUnknown\s" "$work/flux-get-all.log" && grep -q "kustomization/flux-system" "$work/flux-get-all.log"'
+# READY is the fifth tab-separated column (SUSPENDED, the fourth, says False too).
+notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ')
+objs=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5' "$work/flux-get-all.log" | wc -l)
+check "every Flux object Ready ($objs objects, not ready: '$notready')" '[ "$objs" -ge 3 ] && [ -z "$notready" ]'
 
 echo "== plan again"
 set +e; terraform -chdir="$fx" plan -detailed-exitcode -no-color >"$work/replan.log" 2>&1; rc=$?; set -e
