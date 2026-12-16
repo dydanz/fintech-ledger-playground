@@ -80,6 +80,20 @@ jobs:
         kubectl -n flux-system get fluxinstance,gitrepositories,kustomizations -o yaml > .local/nightly/flux.yaml 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
+        # Also in the job log: the artifact can't always be fetched.
+        for ns in flux-operator-bootstrap flux-system; do
+          echo "::group::$ns: pods and events"
+          kubectl -n "$ns" get pods -o wide || true
+          kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -40 || true
+          echo "::endgroup::"
+        done
+        echo "::group::bootstrap Job pods' logs"
+        kubectl -n flux-operator-bootstrap logs -l job-name=flux-operator-bootstrap --all-containers --prefix --tail=60 || true
+        echo "::endgroup::"
+        echo "::group::Flux objects"
+        flux get all -A || true
+        kubectl -n flux-system get fluxinstance flux -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
+        echo "::endgroup::"
 
     - name: make k8s-down (and nothing left)
       if: always()
