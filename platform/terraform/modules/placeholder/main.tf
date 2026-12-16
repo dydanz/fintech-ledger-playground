@@ -1,3 +1,4 @@
+# Dry run for K2.1 path filters (test PR, not for merge).
 # A stand-in so `make tf-check` and terraform.yml have something to check
 # before the first real module. K2.2 (kind-cluster) removes it.
 
