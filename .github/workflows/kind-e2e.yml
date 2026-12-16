@@ -1,0 +1,160 @@
+# The core stack on kind for every PR that can change it (plan task K1.5):
+# build the 6 core images one at a time, load them into a kind cluster made
+# by scripts/k8s/kind-up.sh, apply data, Gateways and overlays/ci/core, run
+# make k8s-smoke. On failure the cluster's events, pods and logs are an
+# artifact. Budget: under 20 minutes, so it can become a required check.
+name: kind-e2e
+
+on:
+  pull_request:
+    paths:
+    - deploy/k8s/**
+    - deploy/kind/**
+    - Dockerfile*
+    - .dockerignore
+    - cmd/**
+    - internal/**
+    - migrations/**
+    - web/**
+    - go.mod
+    - go.sum
+    - scripts/**
+    - Makefile
+    - .github/workflows/kind-e2e.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kind-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install kind and kubectl (pinned, checksummed)
+      run: |
+        set -euo pipefail
+        bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$bin"
+        curl -fsSL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+        echo "$KIND_SHA256  kind" | sha256sum -c -
+        curl -fsSL -o kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+        echo "$KUBECTL_SHA256  kubectl" | sha256sum -c -
+        chmod +x kind kubectl
+        echo "$bin" >> "$GITHUB_PATH"
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build iam-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=iam-api
+        platforms: linux/amd64
+        load: true
+        tags: fintech-ledger:local
+        cache-from: type=gha,scope=kind-iam-api
+        cache-to: type=gha,mode=max,scope=kind-iam-api
+
+    - name: Build ledger-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-api
+        platforms: linux/amd64
+        load: true
+        tags: ledger-api:local
+        cache-from: type=gha,scope=kind-ledger-api
+        cache-to: type=gha,mode=max,scope=kind-ledger-api
+
+    - name: Build ledger-worker
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-worker
+        platforms: linux/amd64
+        load: true
+        tags: ledger-worker:local
+        cache-from: type=gha,scope=kind-ledger-worker
+        cache-to: type=gha,mode=max,scope=kind-ledger-worker
+
+    - name: Build fraud-engine
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=fraud-engine
+        platforms: linux/amd64
+        load: true
+        tags: fraud-engine:local
+        cache-from: type=gha,scope=kind-fraud-engine
+        cache-to: type=gha,mode=max,scope=kind-fraud-engine
+
+    - name: Build ledger-console
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.console
+        platforms: linux/amd64
+        load: true
+        tags: ledger-console:local
+        cache-from: type=gha,scope=kind-ledger-console
+        cache-to: type=gha,mode=max,scope=kind-ledger-console
+
+    - name: Build ledger-migrations
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.migrate
+        platforms: linux/amd64
+        load: true
+        tags: ledger-migrations:local
+        cache-from: type=gha,scope=kind-ledger-migrations
+        cache-to: type=gha,mode=max,scope=kind-ledger-migrations
+
+    - name: Cluster (kind-up.sh, images loaded as :ci)
+      run: |
+        SECONDS=0
+        LOAD_IMAGES=1 IMAGE_TAG=ci scripts/k8s/kind-up.sh
+        echo "kind-up: ${SECONDS}s"
+
+    - name: Deploy data, Gateways and core (overlays/ci/core)
+      run: |
+        SECONDS=0
+        CORE_OVERLAY=deploy/k8s/overlays/ci/core scripts/k8s/deploy.sh
+        echo "deploy: ${SECONDS}s"
+
+    - name: make k8s-smoke
+      run: make k8s-smoke
+
+    - name: Diagnostics
+      if: failure()
+      run: |
+        scripts/k8s/dump.sh "$RUNNER_TEMP/k8s-dump"
+        cp -r .local/k8s-smoke "$RUNNER_TEMP/k8s-dump/smoke-logs" 2>/dev/null || true
+        tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
+        cat "$RUNNER_TEMP/k8s-dump/pods.txt"
+
+    - name: Upload diagnostics
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: kind-e2e-diagnostics
+        path: ${{ runner.temp }}/k8s-dump
+        retention-days: 7

@@ -21,7 +21,8 @@ K2, Flux in K3).
 | `deploy/k8s/edge/`, `overlays/local/edge/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`). |
 | `deploy/kind/cluster.yaml` | The kind cluster: a control plane and workers `dmz`, `app`, `data` (TRD §5.2). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-up.sh`, `kind-load.sh`, `kind-down.sh`; `smoke.sh` (`make k8s-smoke`). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-up.sh`, `kind-load.sh`, `kind-down.sh`; `deploy.sh` (apply in order and wait); `smoke.sh` (`make k8s-smoke`); `dump.sh` (diagnostics). |
+| `deploy/k8s/overlays/ci/core/` | The local core overlay with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
 ### What every app workload has (TRD §8)
@@ -88,13 +89,7 @@ shell that works on it. `make k8s-smoke` refuses any context but
 ```bash
 make images                                   # the 13 images, one at a time
 LOAD_IMAGES=1 scripts/k8s/kind-up.sh          # cluster, registry, cloud-provider-kind, images
-kubectl apply -k deploy/k8s/overlays/local/data
-kubectl -n data rollout status statefulset/postgres statefulset/redis statefulset/kafka statefulset/archive-store
-kubectl -n data wait --for=condition=complete job/kafka-init --timeout=5m
-kubectl apply -k deploy/k8s/overlays/local/edge
-kubectl apply -k deploy/k8s/overlays/local/core
-kubectl -n core wait --for=condition=complete job/migrate-core --timeout=5m
-kubectl -n core rollout status deployment
+scripts/k8s/deploy.sh                         # data, Gateways, core, in order, with waits
 make k8s-smoke
 scripts/k8s/kind-down.sh                      # removes the cluster, registry and proxies
 ```
@@ -146,9 +141,18 @@ run on compose as before.
 
 A Job's pod template can't change, so applying a new `ledger-migrations` tag
 fails while the old `migrate-core` Job exists. Jobs delete themselves ten
-minutes after they finish; before that, `kubectl -n core delete job
-migrate-core` and apply again (migrations are idempotent). K3.4 hands this to
-Flux.
+minutes after they finish; `deploy.sh` also deletes it before applying
+(migrations are idempotent). By hand: `kubectl -n core delete job
+migrate-core`, then apply. K3.4 hands this to Flux.
+
+### In CI
+
+`.github/workflows/kind-e2e.yml` runs on every PR that touches the
+manifests, the code, the Dockerfiles or the scripts: it builds the six core
+images (GHA build cache), `LOAD_IMAGES=1 IMAGE_TAG=ci kind-up.sh`,
+`CORE_OVERLAY=deploy/k8s/overlays/ci/core deploy.sh`, then `make k8s-smoke`.
+On failure, `dump.sh` output (events, pods, every pod's logs, the smoke logs)
+is the `kind-e2e-diagnostics` artifact.
 
 ### Differences from compose
 
