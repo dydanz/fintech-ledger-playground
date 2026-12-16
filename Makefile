@@ -156,8 +156,7 @@ k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terrafor
 
 k8s-down: ## destroy the local kind cluster (terraform destroy), then platform/scripts/leftovers.sh must find nothing
 	terraform -chdir=$(K8S_ENV) init -input=false -no-color >/dev/null
-	terraform -chdir=$(K8S_ENV) state rm module.cluster.docker_container.cloud_provider_kind
-	terraform -chdir=$(K8S_ENV) destroy -auto-approve -input=false -no-color $(K8S_VARS)
+	terraform -chdir=$(K8S_ENV) destroy -auto-approve -input=false -no-color $(K8S_VARS) -target=module.flux
 	platform/scripts/leftovers.sh
 	@echo "k8s-down: OK (nothing left)"
 
