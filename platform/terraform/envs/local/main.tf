@@ -44,6 +44,15 @@ module "cluster" {
   name            = "ledger"
   kubeconfig_path = "${local.repo}/.local/kubeconfig"
   work_dir        = "${local.repo}/.local/kind"
+
+  # The data stores on the host, for make k8s-test-integration (K3.2): the
+  # NodePort Services in deploy/k8s/overlays/local/data. Not compose's ports,
+  # so both can run at once.
+  data_ports = [
+    { host_port = 15432, node_port = 30432 }, # Postgres (ledger-pg-host)
+    { host_port = 16379, node_port = 30379 }, # Redis (redis-host)
+    { host_port = 19094, node_port = 30094 }, # Kafka broker 0, listener host
+  ]
 }
 
 provider "kubernetes" {

@@ -111,13 +111,18 @@ names a pushed branch.
 On the cluster's data stores:
 
 ```bash
-make k8s-test-integration      # make test-integration through port-forwards (5432, 6379, 9094)
+make k8s-test-integration      # make test-integration on 127.0.0.1:15432, 16379, 19094
 scripts/k8s/prune-keeps-state.sh   # a commit dropping the database and topics deletes nothing
 ```
 
-`make k8s-test-integration` forwards the CNPG primary, Redis and the Kafka
-broker's `host` listener (which advertises `127.0.0.1:9094`) to the ports
-compose publishes, so stop compose first.
+`make k8s-up` maps three NodePorts of the data node to the host (module input
+`data_ports`): the CNPG primary on `127.0.0.1:15432` (Service
+`ledger-pg-host`), Redis on `16379` (`redis-host`) and the Kafka broker's
+listener `host` on `19094` (a nodeport listener advertising
+`127.0.0.1:19094`), all from `overlays/local/data`. They aren't compose's
+ports, so both stacks can run at once. Not `kubectl port-forward`: it exits on
+the first connection the server resets, which the integration tests do on
+purpose.
 
 `make k8s-up` (`terraform apply` of `platform/terraform/envs/local`; run it
 again to repair drift) makes:
@@ -196,7 +201,7 @@ GHCR's images every night and on PRs that change the environment, and adds
   is a CNPG `Database`, not compose's `money-out-db-init` one-shot.
 - Kafka is Strimzi's image of the same version (4.4.0), its topics are
   `KafkaTopic`s instead of compose's `kafka-init` and `money-out-kafka-init`,
-  and the host port 9094 is a port-forward to the broker pod.
+  and the host reaches the broker on 19094 (compose: 9094).
 - Redis reads its four ACL users from a file (`--aclfile`) instead of the
   command line, so the passwords live in a Secret.
 - versitygw runs as uid 65532 instead of root.
