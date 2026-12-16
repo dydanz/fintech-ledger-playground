@@ -1,0 +1,23 @@
+# platform/terraform is the root `terraform test` runs from (tests/*.tftest.hcl
+# call the modules with `module { source = "./modules/..." }`). It declares no
+# resources; this block only maps the mock providers' names to their sources,
+# and its .terraform.lock.hcl pins them.
+
+terraform {
+  required_version = ">= 1.7"
+
+  required_providers {
+    kind = {
+      source  = "tehcyx/kind"
+      version = "~> 0.13.0"
+    }
+    docker = {
+      source  = "kreuzwerker/docker"
+      version = "~> 4.7"
+    }
+    local = {
+      source  = "hashicorp/local"
+      version = "~> 2.9"
+    }
+  }
+}
