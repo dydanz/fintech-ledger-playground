@@ -117,6 +117,15 @@ run "keys_are_generated_in_the_cluster" {
     condition     = strcontains(kubernetes_job_v1.keygen.spec[0].template[0].spec[0].container[0].args[0], "--ignore-not-found")
     error_message = "the Job keeps existing keys (create only when missing)"
   }
+  # The provider sends an unset bool as false; runAsNonRoot=false in a
+  # container fails the namespace's restricted Pod Security level (dry run 1).
+  assert {
+    condition = alltrue([for c in concat(
+      kubernetes_job_v1.keygen.spec[0].template[0].spec[0].init_container,
+      kubernetes_job_v1.keygen.spec[0].template[0].spec[0].container,
+    ) : c.security_context[0].run_as_non_root == true && c.security_context[0].allow_privilege_escalation == false])
+    error_message = "every keygen container runs as non-root without privilege escalation (Pod Security restricted)"
+  }
   assert {
     condition     = !contains(keys(kubernetes_secret_v1.env.data), "mom-signing.key")
     error_message = "Terraform never holds a generated key"

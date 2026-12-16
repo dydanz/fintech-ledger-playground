@@ -188,7 +188,10 @@ resource "kubernetes_job_v1" "keygen" {
             name       = "keys"
             mount_path = "/keys"
           }
+          # Every field set: the provider sends an unset bool as false, and
+          # runAsNonRoot=false fails the namespace's restricted level.
           security_context {
+            run_as_non_root            = true
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
             capabilities {
@@ -235,7 +238,10 @@ resource "kubernetes_job_v1" "keygen" {
             name       = "tmp"
             mount_path = "/tmp"
           }
+          # Every field set: the provider sends an unset bool as false, and
+          # runAsNonRoot=false fails the namespace's restricted level.
           security_context {
+            run_as_non_root            = true
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
             capabilities {
