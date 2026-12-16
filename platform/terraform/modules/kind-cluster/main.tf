@@ -1,0 +1,183 @@
+# The local cluster (TRD §5.2–§5.4, plan K2.2): one control plane and one
+# worker per zone, a local registry on 127.0.0.1, and cloud-provider-kind.
+# Replaces scripts/k8s/kind-up.sh (removed in K2.4).
+
+locals {
+  context      = "kind-${var.name}"
+  registry     = "${var.name}-registry"
+  registry_dir = "${var.work_dir}/certs.d"
+
+  # Zones (TRD §11): dmz holds the gateways, data the data stores; both are
+  # tainted. Load balancers send traffic only through the dmz node.
+  zones = {
+    dmz  = { taint = true, lb = true }
+    app  = { taint = false, lb = false }
+    data = { taint = true, lb = false }
+  }
+
+  taint_patch = {
+    for z, c in local.zones : z => yamlencode({
+      kind = "JoinConfiguration"
+      nodeRegistration = {
+        taints = [{ key = "zone", value = z, effect = "NoSchedule" }]
+      }
+    }) if c.taint
+  }
+}
+
+# One hosts.toml for localhost:<port>, mounted into every node, so containerd
+# pulls localhost:<port>/... from the registry container on the kind network
+# (kind's nodes read /etc/containerd/certs.d; no containerd patch needed).
+resource "local_file" "registry_hosts" {
+  filename        = "${local.registry_dir}/localhost:${var.registry_port}/hosts.toml"
+  content         = "[host.\"http://${local.registry}:5000\"]\n"
+  file_permission = "0644"
+}
+
+resource "kind_cluster" "this" {
+  name            = var.name
+  node_image      = var.node_image
+  kubeconfig_path = var.kubeconfig_path
+  wait_for_ready  = true
+
+  kind_config {
+    kind        = "Cluster"
+    api_version = "kind.x-k8s.io/v1alpha4"
+
+    node {
+      role = "control-plane"
+
+      extra_mounts {
+        host_path      = local.registry_dir
+        container_path = "/etc/containerd/certs.d"
+        read_only      = true
+      }
+    }
+
+    dynamic "node" {
+      for_each = local.zones
+      content {
+        role = "worker"
+        labels = merge(
+          { zone = node.key },
+          node.value.lb ? {} : { "node.kubernetes.io/exclude-from-external-load-balancers" = "" },
+        )
+        kubeadm_config_patches = node.value.taint ? [local.taint_patch[node.key]] : []
+
+        extra_mounts {
+          host_path      = local.registry_dir
+          container_path = "/etc/containerd/certs.d"
+          read_only      = true
+        }
+      }
+    }
+  }
+
+  depends_on = [local_file.registry_hosts]
+}
+
+resource "docker_image" "registry" {
+  name         = var.registry_image
+  keep_locally = true
+}
+
+resource "docker_container" "registry" {
+  name    = local.registry
+  image   = docker_image.registry.image_id
+  restart = "always"
+
+  ports {
+    internal = 5000
+    external = var.registry_port
+    ip       = "127.0.0.1"
+  }
+
+  # The network kind made, so nodes reach it as <name>-registry:5000.
+  networks_advanced {
+    name = "kind"
+  }
+
+  labels {
+    label = "io.x-k8s.kind.cluster"
+    value = var.name
+  }
+
+  depends_on = [kind_cluster.this]
+}
+
+resource "docker_image" "cloud_provider_kind" {
+  name         = var.cloud_provider_kind_image
+  keep_locally = true
+}
+
+resource "docker_container" "cloud_provider_kind" {
+  name    = "${var.name}-cloud-provider-kind"
+  image   = docker_image.cloud_provider_kind.image_id
+  restart = "unless-stopped"
+  # Gateways and LoadBalancer Services get a localhost port, on macOS too.
+  command = ["--enable-lb-port-mapping"]
+
+  networks_advanced {
+    name = "kind"
+  }
+
+  volumes {
+    host_path      = "/var/run/docker.sock"
+    container_path = "/var/run/docker.sock"
+  }
+
+  labels {
+    label = "io.x-k8s.kind.cluster"
+    value = var.name
+  }
+
+  depends_on = [kind_cluster.this]
+}
+
+# cloud-provider-kind starts one Envoy container per Gateway or LoadBalancer
+# Service; they outlive the cluster unless removed. Destroy-time only.
+resource "terraform_data" "lb_proxies" {
+  input = var.name
+
+  provisioner "local-exec" {
+    when        = destroy
+    interpreter = ["/bin/sh", "-c"]
+    command     = "ids=$(docker ps -aq --filter label=io.x-k8s.cloud-provider-kind.cluster=${self.input}); [ -z \"$ids\" ] || docker rm -f $ids >/dev/null"
+  }
+
+  depends_on = [docker_container.cloud_provider_kind]
+}
+
+# What kind-up.sh did after the cluster came up: the KEP-1755 ConfigMap that
+# tells tools where the local registry is, and a wait until
+# cloud-provider-kind has accepted its GatewayClass, so an apply returns a
+# cluster that can serve Gateways. Needs kubectl (platform/mise.toml).
+resource "terraform_data" "ready" {
+  triggers_replace = [kind_cluster.this.id, docker_container.cloud_provider_kind.id]
+
+  provisioner "local-exec" {
+    interpreter = ["/bin/sh", "-c"]
+    environment = {
+      KUBECONFIG = kind_cluster.this.kubeconfig_path
+    }
+    command = <<-SH
+      set -e
+      kubectl --context ${local.context} apply -f - <<YAML
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: local-registry-hosting
+        namespace: kube-public
+      data:
+        localRegistryHosting.v1: |
+          host: "localhost:${var.registry_port}"
+          help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
+      YAML
+      for _ in $(seq 1 60); do
+        kubectl --context ${local.context} get gatewayclass cloud-provider-kind >/dev/null 2>&1 && break
+        sleep 2
+      done
+      kubectl --context ${local.context} wait --for=condition=Accepted gatewayclass/cloud-provider-kind --timeout=120s
+    SH
+  }
+}

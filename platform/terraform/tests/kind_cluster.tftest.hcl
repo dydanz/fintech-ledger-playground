@@ -1,0 +1,150 @@
+# Plan task K2.2: the kind-cluster module's plan, with mock providers (no
+# Docker, no cluster). The real apply and destroy is
+# scripts/tf/kind-cluster-it.sh, run by terraform.yml's kind-cluster job.
+
+mock_provider "kind" {}
+mock_provider "docker" {}
+mock_provider "local" {}
+
+variables {
+  kubeconfig_path = "/work/.local/kubeconfig"
+  work_dir        = "/work/.local/kind"
+}
+
+run "four_nodes_one_per_zone" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+
+  assert {
+    condition     = length(kind_cluster.this.kind_config[0].node) == 4
+    error_message = "the cluster must have four nodes: a control plane and one worker per zone (TRD §5.2)"
+  }
+  assert {
+    condition     = length([for n in kind_cluster.this.kind_config[0].node : n if n.role == "control-plane"]) == 1
+    error_message = "exactly one control-plane node"
+  }
+  assert {
+    condition     = sort([for n in kind_cluster.this.kind_config[0].node : n.labels["zone"] if n.role == "worker"]) == tolist(["app", "data", "dmz"])
+    error_message = "one worker per zone: dmz, app, data"
+  }
+}
+
+run "dmz_and_data_tainted" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+
+  assert {
+    condition = alltrue([
+      for n in kind_cluster.this.kind_config[0].node :
+      try(length(n.kubeadm_config_patches), 0) == 1 && yamldecode(n.kubeadm_config_patches[0]).nodeRegistration.taints == [
+        { key = "zone", value = n.labels["zone"], effect = "NoSchedule" }
+      ]
+      if n.role == "worker" && contains(["dmz", "data"], n.labels["zone"])
+    ])
+    error_message = "the dmz and data workers must carry the taint zone=<zone>:NoSchedule"
+  }
+  assert {
+    condition = alltrue([
+      for n in kind_cluster.this.kind_config[0].node : try(length(n.kubeadm_config_patches), 0) == 0
+      if n.role == "control-plane" || try(n.labels["zone"], "") == "app"
+    ])
+    error_message = "the app worker and the control plane must not be tainted by the module"
+  }
+}
+
+run "registry_on_loopback_only" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+
+  assert {
+    condition     = length(docker_container.registry.ports) == 1 && docker_container.registry.ports[0].ip == "127.0.0.1"
+    error_message = "the registry's published port must bind 127.0.0.1 only (TRD §5.3)"
+  }
+  assert {
+    condition     = docker_container.registry.ports[0].external == 5001 && docker_container.registry.ports[0].internal == 5000
+    error_message = "the registry listens on 127.0.0.1:5001"
+  }
+  assert {
+    condition     = !coalesce(docker_container.registry.publish_all_ports, false)
+    error_message = "the registry must not publish every port"
+  }
+  assert {
+    condition     = local_file.registry_hosts.content == "[host.\"http://ledger-registry:5000\"]\n"
+    error_message = "nodes must pull localhost:5001 from the registry container on the kind network"
+  }
+  assert {
+    condition = alltrue([
+      for n in kind_cluster.this.kind_config[0].node :
+      anytrue([for m in n.extra_mounts : m.container_path == "/etc/containerd/certs.d" && m.read_only])
+    ])
+    error_message = "every node mounts the registry's hosts.toml (read-only)"
+  }
+}
+
+run "lb_exclusion_on_app_and_data" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+
+  assert {
+    condition = alltrue([
+      for n in kind_cluster.this.kind_config[0].node :
+      contains(keys(n.labels), "node.kubernetes.io/exclude-from-external-load-balancers")
+      if n.role == "worker" && contains(["app", "data"], n.labels["zone"])
+    ])
+    error_message = "the app and data nodes must be excluded from external load balancers (TRD §5.4)"
+  }
+  assert {
+    condition = alltrue([
+      for n in kind_cluster.this.kind_config[0].node :
+      !contains(keys(n.labels), "node.kubernetes.io/exclude-from-external-load-balancers")
+      if n.role == "worker" && n.labels["zone"] == "dmz"
+    ])
+    error_message = "the dmz node must stay a load-balancer target"
+  }
+}
+
+run "cloud_provider_kind_on_the_kind_network" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+
+  assert {
+    condition     = docker_container.cloud_provider_kind.command == tolist(["--enable-lb-port-mapping"])
+    error_message = "cloud-provider-kind must map load-balancer ports to localhost (macOS)"
+  }
+  assert {
+    condition     = toset([for n in docker_container.cloud_provider_kind.networks_advanced : n.name]) == toset(["kind"])
+    error_message = "cloud-provider-kind runs on the kind network"
+  }
+}
+
+run "refuses_the_default_kubeconfig" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    kubeconfig_path = "/Users/someone/.kube/config"
+  }
+  expect_failures = [var.kubeconfig_path]
+}
+
+run "node_image_pinned_by_digest" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    node_image = "kindest/node:v1.37.0"
+  }
+  expect_failures = [var.node_image]
+}

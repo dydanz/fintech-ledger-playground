@@ -236,6 +236,8 @@ App-side only, no `platform/` yet. The core services run on a kind cluster made 
 - [ ] **Step 5:** Mutation: bind the registry on `0.0.0.0`; `registry_on_loopback_only` fails.
 - [ ] **Step 6:** Commit `feat(terraform): kind-cluster module`.
 
+*(plan, K2.2: the registry's `hosts.toml` is a file mounted read-only into every node (`extra_mounts`), not a provisioner. No Gateway-port output: the Gateways come with the app's manifests, and `scripts/k8s/smoke.sh` reads their ports. The `local-registry-hosting` ConfigMap and the wait for the GatewayClass are a `kubectl` step in the apply. The real apply is `scripts/tf/kind-cluster-it.sh` on `tests/integration/kind-cluster`, also run on the Mac.)*
+
 #### Task K2.3: `flux-bootstrap` module and `clusters/local`
 
 **Files:**

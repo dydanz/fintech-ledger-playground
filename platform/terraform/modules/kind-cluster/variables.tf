@@ -1,0 +1,54 @@
+variable "name" {
+  description = "Cluster name. The kube context is kind-<name>; the registry and cloud-provider-kind containers are <name>-registry and <name>-cloud-provider-kind."
+  type        = string
+  default     = "ledger"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,30}$", var.name))
+    error_message = "name must be 2-31 characters of a-z, 0-9 and '-', starting with a letter."
+  }
+}
+
+variable "kubeconfig_path" {
+  description = "File the cluster's kubeconfig is written to. Keep it apart from ~/.kube/config, whose current context may be a real cluster."
+  type        = string
+
+  validation {
+    condition     = !can(regex("(^|/)\\.kube/config$", var.kubeconfig_path))
+    error_message = "kubeconfig_path must not be ~/.kube/config: use a file of its own (TRD §5.2)."
+  }
+}
+
+variable "work_dir" {
+  description = "Directory for files the nodes mount (the registry's containerd hosts.toml). Must be shared with Docker (any path under the home directory on Docker Desktop)."
+  type        = string
+}
+
+variable "node_image" {
+  description = "kind node image, by version and digest (TRD Appendix B). The default is kind v0.33.0's own."
+  type        = string
+  default     = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+
+  validation {
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.node_image))
+    error_message = "node_image must be pinned by digest."
+  }
+}
+
+variable "registry_port" {
+  description = "Port of the local registry on 127.0.0.1 (push to localhost:<port>/...)."
+  type        = number
+  default     = 5001
+}
+
+variable "registry_image" {
+  description = "Image of the local registry, by version and digest."
+  type        = string
+  default     = "registry:3@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2"
+}
+
+variable "cloud_provider_kind_image" {
+  description = "cloud-provider-kind, run as a container with the Docker socket (no sudo on the host); it serves LoadBalancer Services and Gateways (TRD §5.4)."
+  type        = string
+  default     = "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0"
+}

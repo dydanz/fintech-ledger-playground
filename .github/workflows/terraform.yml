@@ -49,3 +49,34 @@ jobs:
     - name: make tf-check
       working-directory: platform
       run: mise exec -- make -C .. tf-check
+
+  # The kind-cluster module for real (plan K2.2): apply, check, destroy,
+  # leftovers. About 3 minutes on a runner.
+  kind-cluster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl
+
+    - name: Apply, check, destroy
+      working-directory: platform
+      run: mise exec -- ../scripts/tf/kind-cluster-it.sh
+
+    - name: Image digests in use (for pinning)
+      if: always()
+      run: docker image ls --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}' | grep -E 'cloud-provider-kind|registry|kindest' || true
+
+    - name: Terraform logs on failure
+      if: failure()
+      run: tail -n 80 .local/kind-cluster-it/*.log || true
