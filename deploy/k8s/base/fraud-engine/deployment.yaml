@@ -1,6 +1,6 @@
 # fraud-engine: Kafka consumer that freezes accounts through ledger-api. One replica: one consumer group member is enough here.
 # Shutdown: SHUTDOWN_TIMEOUT is 15 s, so the grace period is 30 s (TRD §8.2).
-# The Secret `fraud-engine` holds REDIS_PASSWORD, FRAUD_CLIENT_TOKEN (TRD §8.3); each overlay provides it.
+# The Secret `fraud-engine` holds REDIS_PASSWORD, FRAUD_CLIENT_TOKEN (TRD §8.3), written by External Secrets from externalsecret.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

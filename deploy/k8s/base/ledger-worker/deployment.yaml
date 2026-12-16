@@ -1,6 +1,6 @@
 # ledger-worker: Outbox relay, sweeper, reconciler, archiver and other jobs; one leader per job across replicas (TRD §16 R1).
 # Shutdown: SHUTDOWN_TIMEOUT is 15 s, so the grace period is 30 s (TRD §8.2).
-# The Secret `ledger-worker` holds DATABASE_URL, ARCHIVE_S3_ACCESS_KEY, ARCHIVE_S3_SECRET_KEY (TRD §8.3); each overlay provides it.
+# The Secret `ledger-worker` holds DATABASE_URL, ARCHIVE_S3_ACCESS_KEY, ARCHIVE_S3_SECRET_KEY (TRD §8.3), written by External Secrets from externalsecret.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

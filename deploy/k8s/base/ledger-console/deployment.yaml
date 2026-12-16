@@ -1,6 +1,6 @@
 # ledger-console: The web console and /console/api. Reached through Gateway `ops` (K1.4).
 # Shutdown: SHUTDOWN_TIMEOUT is 15 s, so the grace period is 30 s (TRD §8.2).
-# The Secret `ledger-console` holds CONSOLE_ONBOARDING_TOKEN, CONSOLE_PAYMENTS_TOKEN, CONSOLE_READ_TOKEN, CONSOLE_PROXY_TOKEN, REDIS_PASSWORD (TRD §8.3); each overlay provides it.
+# The Secret `ledger-console` holds CONSOLE_ONBOARDING_TOKEN, CONSOLE_PAYMENTS_TOKEN, CONSOLE_READ_TOKEN, CONSOLE_PROXY_TOKEN, REDIS_PASSWORD (TRD §8.3), written by External Secrets from externalsecret.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

@@ -14,19 +14,19 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 
 | Path | What it holds |
 | :--- | :--- |
-| `deploy/k8s/base/<service>/` | One directory per core service (`iam-api`, `ledger-api`, `ledger-worker`, `fraud-engine`, `ledger-console`): Deployment, ConfigMap, ServiceAccount, and a Service (the three with an API) and a PodDisruptionBudget (those with 2 replicas). No namespace, image tag or Secret. |
-| `deploy/k8s/base/migrations/` | Job `migrate-core`: init container `baseline` (compose's `migrate-baseline`), then `migrate up` (compose's `migrate`), on the `ledger-migrations` image. |
-| `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images. The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). |
+| `deploy/k8s/base/<service>/` | One directory per core service (`iam-api`, `ledger-api`, `ledger-worker`, `fraud-engine`, `ledger-console`): Deployment, ConfigMap, ServiceAccount, and a Service (the three with an API) and a PodDisruptionBudget (those with 2 replicas), and an `ExternalSecret` for its Secret (K3.3). No namespace or image tag. |
+| `deploy/k8s/base/migrations/` | Job `migrate-core`: init container `baseline` (compose's `migrate-baseline`), then `migrate up` (compose's `migrate`), on the `ledger-migrations` image; its `ExternalSecret`. |
+| `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images; their Secrets as `ExternalSecret`s (`externalsecrets.yaml`: `postgres-app`, CNPG's basic-auth Secret for `auth`; `redis` and `redis-acl`, Redis's `users.acl` rendered from the four passwords; `archive-store`, versitygw's keys). The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). |
 | `deploy/k8s/tests/prune-keeps-state/` | Test fixture: the local data overlay without the `Cluster`, the `Database` and the topics, for `scripts/k8s/prune-keeps-state.sh`. |
-| `deploy/k8s/overlays/local/core/` | Namespace `core`, image tags, one replica each, and the Secrets from `secrets/*.env`. |
-| `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too) and the data stores' Secrets: `postgres-app` (CNPG's basic-auth Secret for `auth`), Redis's `users.acl`, versitygw's keys. |
+| `deploy/k8s/overlays/local/core/` | Namespace `core`, image tags, one replica each. |
+| `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
-| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. |
+| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `apps-core` (TRD §7.3). |
-| `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
+| `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/` | The local core overlay with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
@@ -47,17 +47,42 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
   non-secret settings (compose's defaults, with in-cluster hostnames such as
   `redis.data.svc.cluster.local`, or `ledger-pg-rw` and
   `ledger-kafka-bootstrap` for the operators' Services); the Secret
-  `<service>` holds the rest,
-  and each overlay provides it. The deployment's header lists its keys.
+  `<service>` holds the rest, written by External Secrets from the
+  service's `ExternalSecret`. The deployment's header lists its keys.
 
-### The local Secrets
+### Secrets (K3.3, TRD §10)
 
-`overlays/local/*/secrets/` hold only the public dev values that
-`.env.example` and `docker-compose.yml`'s defaults already publish
-(`auth_dev_password`, `dev-fraud-token`, the hashed `LEDGER_CLIENTS`, …),
-one file per Secret so that a service gets only its own keys. They are never
-a real credential. K3.3 replaces them with ESO `ExternalSecret`s reading a
-`local-secrets` namespace that Terraform seeds.
+Every Secret comes from External Secrets; no overlay has a Secret or a
+`secretGenerator`. Each `ExternalSecret` reads the `ClusterSecretStore`
+`app-secrets`, names each key it reads (as in `.env.example`) and assembles
+the service's variables with a template (`DATABASE_URL` from the Postgres
+user, password and database; `REDIS_PASSWORD` from the service's ACL user;
+Redis's `users.acl` from the four passwords). The `ExternalSecret`s are the
+same in every environment; only the store changes:
+
+- **local**: `platform/terraform/envs/local` (module `local-secrets`) seeds
+  the namespace `local-secrets` before Flux starts: the Secret `app-env` with
+  the public dev values of `.env.example` (and compose's defaults for the
+  dev tokens it doesn't list), and the Secret `money-out-keys`, which a Job
+  makes once with `bank-simulator keygen` (MOM's Ed25519 pair, bank A's RSA
+  pair; used from K3.6). The keys are written in memory and stored by
+  kubectl in the cluster: never in Git, on the host or in Terraform's state.
+  The store reads them as `eso-reader`, which may only `get` those two
+  Secrets.
+- **GKE / EKS** (K6): Secret Manager with Workload Identity, Secrets Manager
+  with Pod Identity.
+
+`scripts/k8s/secret-classes.py` (in `make k8s-lint`) keeps the two apart:
+every `.env.example` key is in a ConfigMap or read from the store, never
+both, never neither (the money-out and Grafana keys wait for K3.6 and K3.8);
+no ConfigMap entry holds a secret by name, value, token hash or URL
+password; and every key an `ExternalSecret` reads is one the local store
+seeds. `make k8s-secrets-check` (nightly) checks the store is Ready, every
+`ExternalSecret` is `SecretSynced`, and that the generated keys are in no
+object of Git's history (a full clone) or the working tree.
+
+External Secrets updates a Secret in place; pods read their variables at
+start, so a changed value needs a `kubectl rollout restart` (no reloader yet).
 
 ## Checks
 
@@ -203,5 +228,8 @@ GHCR's images every night and on PRs that change the environment, and adds
   `KafkaTopic`s instead of compose's `kafka-init` and `money-out-kafka-init`,
   and the host reaches the broker on 19094 (compose: 9094).
 - Redis reads its four ACL users from a file (`--aclfile`) instead of the
-  command line, so the passwords live in a Secret.
+  command line, so the passwords live in a Secret (rendered by External
+  Secrets).
+- The dev keys (`money-out-keys-init`) are made by the secret store's
+  keygen Job, once per cluster.
 - versitygw runs as uid 65532 instead of root.

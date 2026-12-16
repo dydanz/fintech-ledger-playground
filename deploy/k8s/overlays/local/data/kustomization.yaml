@@ -1,13 +1,7 @@
 # The data stores on the local kind cluster, applied by Flux's `data`
-# Kustomization (platform/clusters/local/apps.yaml). Secrets: the public dev
-# values of .env.example and docker-compose.yml's defaults (users.acl is
-# compose's Redis command line as an ACL file). Until K3.3 brings them
-# through External Secrets.
+# Kustomization (platform/clusters/local/apps.yaml). Secrets: the
+# ExternalSecrets of deploy/k8s/data (K3.3).
 #
-# - postgres-app keeps its name (no hash suffix): the CNPG Cluster names it in
-#   fields kustomize doesn't rewrite.
-# - archive-store carries prune: disabled (TRD §7.6, the archive bucket's
-#   credentials).
 # - host-ports.yaml and the Kafka listener `host` put the data stores on
 #   127.0.0.1 (15432, 16379, 19094) through NodePorts the kind-cluster module
 #   maps, for make k8s-test-integration.
@@ -38,18 +32,3 @@ patches:
             nodePort: 30094
             advertisedHost: 127.0.0.1
             advertisedPort: 19094
-secretGenerator:
-- name: postgres-app
-  type: kubernetes.io/basic-auth
-  envs: [secrets/postgres-app.env]
-  options:
-    disableNameSuffixHash: true
-- name: redis
-  envs: [secrets/redis.env]
-- name: redis-acl
-  files: [secrets/users.acl]
-- name: archive-store
-  envs: [secrets/archive-store.env]
-  options:
-    annotations:
-      kustomize.toolkit.fluxcd.io/prune: disabled

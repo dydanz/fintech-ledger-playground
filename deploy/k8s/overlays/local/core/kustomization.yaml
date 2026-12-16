@@ -1,8 +1,8 @@
 # The core services on the local kind cluster (K1.4: kubectl apply -k).
 #
-# Secrets come from secrets/*.env: only the public dev values of .env.example
-# and docker-compose.yml's defaults, never a real credential. ESO replaces
-# them in K3.3.
+# Secrets: each service's ExternalSecret (base/<service>/externalsecret.yaml,
+# K3.3) reads the ClusterSecretStore app-secrets, which on this cluster serves
+# the namespace local-secrets that platform/terraform/envs/local seeds.
 #
 # Images: GHCR's moving `main` tag. `make k8s-up LOAD_IMAGES=1` (kind-load.sh)
 # loads locally built images under the same names; K3.5 pins digests.
@@ -25,19 +25,6 @@ images:
   newTag: main
 - name: ghcr.io/dydanz/ledger-migrations
   newTag: main
-secretGenerator:
-- name: iam-api
-  envs: [secrets/iam-api.env]
-- name: ledger-api
-  envs: [secrets/ledger-api.env]
-- name: ledger-worker
-  envs: [secrets/ledger-worker.env]
-- name: fraud-engine
-  envs: [secrets/fraud-engine.env]
-- name: ledger-console
-  envs: [secrets/ledger-console.env]
-- name: migrations
-  envs: [secrets/migrations.env]
 # A laptop: one replica each. The base's 2 (and the PDBs) are for the
 # leader-election and drain checks, which run on bigger clusters (K3.9).
 replicas:

@@ -1,6 +1,6 @@
 # versitygw, the S3 gateway the archiver writes to (compose's `archive-store`).
-# The Secret `archive-store` holds ACCESS and SECRET. A StatefulSet on the
-# data node (TRD §9).
+# The Secret `archive-store` (externalsecrets.yaml) holds ACCESS and SECRET. A
+# StatefulSet on the data node (TRD §9).
 apiVersion: v1
 kind: Service
 metadata:

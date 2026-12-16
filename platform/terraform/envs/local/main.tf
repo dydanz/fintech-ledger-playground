@@ -1,7 +1,8 @@
-# The laptop cluster (plan K2.4, TRD §6.3): kind-cluster, then Flux following
-# this repository's main. `make k8s-up` / `make k8s-down` apply and destroy
-# it; nightly-local.yml does the same on a runner every night. State is a
-# local file here (terraform.tfstate, ignored), never shared.
+# The laptop cluster (plan K2.4, TRD §6.3): kind-cluster, the local secret
+# store (seed-secrets.tf, K3.3), then Flux following this repository's main.
+# `make k8s-up` / `make k8s-down` apply and destroy it; nightly-local.yml does
+# the same on a runner every night. State is a local file here
+# (terraform.tfstate, ignored), never shared.
 #
 # The kubeconfig is the repository's .local/kubeconfig, never ~/.kube/config
 # (which may point at a real cluster): `export KUBECONFIG=$PWD/.local/kubeconfig`.
@@ -79,5 +80,7 @@ module "flux" {
   sync_ref      = var.sync_ref
   runtime_vars  = var.apps_overlay == null ? {} : { apps_overlay = var.apps_overlay }
 
-  depends_on = [module.cluster]
+  # The secret store first (seed-secrets.tf): the ClusterSecretStore Flux
+  # applies is valid on its first reconcile.
+  depends_on = [module.cluster, module.secrets]
 }

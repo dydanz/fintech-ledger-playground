@@ -1,6 +1,6 @@
 # iam-api: Logins, sessions, the IAM admin API. Public through Gateway `public` (K1.4).
 # Shutdown: SHUTDOWN_TIMEOUT is 15 s, so the grace period is 30 s (TRD §8.2).
-# The Secret `iam-api` holds DATABASE_URL, REDIS_PASSWORD, CONSOLE_PROXY_TOKEN (TRD §8.3); each overlay provides it.
+# The Secret `iam-api` holds DATABASE_URL, REDIS_PASSWORD, CONSOLE_PROXY_TOKEN (TRD §8.3), written by External Secrets from externalsecret.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

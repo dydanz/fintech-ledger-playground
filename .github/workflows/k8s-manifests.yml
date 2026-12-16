@@ -1,7 +1,8 @@
 # Kubernetes manifests: kustomize build + kubeconform of every overlay, the
-# Kyverno policy unit checks, and compose/Kubernetes parity (make k8s-lint;
-# plan task K1.3). Runs when the manifests, the compose file they mirror, or
-# the checks themselves change.
+# Kyverno policy unit checks, compose/Kubernetes parity, and secrets kept
+# apart from configuration (make k8s-lint; plan tasks K1.3, K3.3). Runs when
+# the manifests, the files they mirror (compose, .env.example, the local
+# secret store's key list), or the checks themselves change.
 name: k8s-manifests
 
 on:
@@ -12,6 +13,8 @@ on:
     - platform/clusters/**
     - platform/infrastructure/**
     - docker-compose.yml
+    - .env.example
+    - platform/terraform/envs/local/seed-secrets.tf
     - scripts/k8s/**
     - Makefile
     - .github/workflows/k8s-manifests.yml
