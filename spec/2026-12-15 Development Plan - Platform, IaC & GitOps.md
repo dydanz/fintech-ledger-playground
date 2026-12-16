@@ -263,6 +263,8 @@ App-side only, no `platform/` yet. The core services run on a kind cluster made 
 - [ ] **Step 3:** Mutation: comment out the registry's destroy (`lifecycle { prevent_destroy }` on a copy); `leftovers.sh` fails, naming it.
 - [ ] **Step 4:** Commit `feat(platform): local environment, make k8s-up/down, nightly apply and destroy`.
 
+*(plan, K2.4: `envs/local` takes `flux` (default true; `kind-e2e.yml` uses `make k8s-up K8S_FLUX=0`, since a PR's e2e applies that PR's manifests) and `sync_ref` (`make k8s-up SYNC_REF=refs/heads/<branch>`). `deploy/kind/cluster.yaml` goes with `kind-up.sh`: the module renders the cluster config. `nightly-local.yml` also runs on PRs that change the environment, with Flux following the PR's branch. Tools in CI come from `platform/mise.toml` through `mise bin-paths`, also in `kind-e2e.yml`. Step 3's mutation is a dry-run PR whose `k8s-down` drops the registry from the state before destroying, so the container outlives the destroy.)*
+
 **End of K2:** regression gate, summary, go-ahead.
 
 ### K3: GitOps platform

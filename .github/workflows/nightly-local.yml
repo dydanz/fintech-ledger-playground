@@ -1,0 +1,97 @@
+# The laptop environment, every night on a runner (plan K2.4, TRD §6.3, §19):
+# `make k8s-up` (platform/terraform/envs/local: kind-cluster + Flux following
+# main), wait until Flux is Ready, `make k8s-down`, and
+# platform/scripts/leftovers.sh must find nothing. A PR that changes the
+# environment runs it too, with Flux following the PR's branch. On failure
+# the cluster's state and the Terraform logs are an artifact.
+name: nightly-local
+
+on:
+  schedule:
+  - cron: '30 19 * * *'   # 02:30 WIB
+  pull_request:
+    paths:
+    - platform/terraform/envs/local/**
+    - platform/terraform/modules/**
+    - platform/clusters/local/**
+    - platform/scripts/**
+    - platform/mise.toml
+    - Makefile
+    - .github/workflows/nightly-local.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-local-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  local:
+    # A fork's branch isn't in this repository, so Flux couldn't follow it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+      KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
+      SYNC_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || '' }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl flux2
+
+    - name: Put the pinned tools on PATH for every step
+      working-directory: platform
+      run: mise bin-paths | tee -a "$GITHUB_PATH"
+
+    - name: make k8s-up
+      run: |
+        mkdir -p .local
+        SECONDS=0
+        make k8s-up SYNC_REF="$SYNC_REF" > .local/k8s-up.log 2>&1 || { tail -60 .local/k8s-up.log; exit 1; }
+        grep -E '^Apply complete|^k8s-up' .local/k8s-up.log
+        echo "k8s-up: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Flux Ready
+      run: |
+        SECONDS=0
+        kubectl -n flux-system wait --for=condition=Ready fluxinstance/flux --timeout=300s
+        kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system gitrepository/flux-system gitrepository/ledger-app --timeout=300s
+        flux get all -A | tee .local/flux-get-all.log
+        notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' .local/flux-get-all.log)
+        [ -z "$notready" ] || { echo "not ready: $notready"; exit 1; }
+        kubectl -n flux-system get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
+        echo "flux ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Diagnostics
+      if: failure()
+      run: |
+        mkdir -p .local/nightly
+        scripts/k8s/dump.sh .local/nightly/k8s-dump || true
+        kubectl -n flux-system get fluxinstance,gitrepositories,kustomizations -o yaml > .local/nightly/flux.yaml 2>&1 || true
+        kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
+        cp .local/*.log .local/nightly/ 2>/dev/null || true
+
+    - name: make k8s-down (and nothing left)
+      if: always()
+      run: |
+        SECONDS=0
+        make k8s-down
+        echo "k8s-down: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload diagnostics
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: nightly-local-diagnostics
+        path: .local/nightly
+        retention-days: 7

@@ -1,0 +1,73 @@
+# The laptop cluster (plan K2.4, TRD §6.3): kind-cluster, then Flux following
+# this repository's main. `make k8s-up` / `make k8s-down` apply and destroy
+# it; nightly-local.yml does the same on a runner every night. State is a
+# local file here (terraform.tfstate, ignored), never shared.
+#
+# The kubeconfig is the repository's .local/kubeconfig, never ~/.kube/config
+# (which may point at a real cluster): `export KUBECONFIG=$PWD/.local/kubeconfig`.
+
+terraform {
+  required_version = ">= 1.11"
+
+  required_providers {
+    kind = {
+      source  = "tehcyx/kind"
+      version = "~> 0.13.0"
+    }
+    docker = {
+      source  = "kreuzwerker/docker"
+      version = "~> 4.7"
+    }
+    local = {
+      source  = "hashicorp/local"
+      version = "~> 2.9"
+    }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 3.3"
+    }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "~> 3.6"
+    }
+  }
+}
+
+locals {
+  # platform/terraform/envs/local -> the repository root.
+  repo = abspath("${path.root}/../../../..")
+}
+
+module "cluster" {
+  source = "../../modules/kind-cluster"
+
+  name            = "ledger"
+  kubeconfig_path = "${local.repo}/.local/kubeconfig"
+  work_dir        = "${local.repo}/.local/kind"
+}
+
+provider "kubernetes" {
+  host                   = module.cluster.endpoint
+  client_certificate     = module.cluster.client_certificate
+  client_key             = module.cluster.client_key
+  cluster_ca_certificate = module.cluster.cluster_ca_certificate
+}
+
+provider "helm" {
+  kubernetes = {
+    host                   = module.cluster.endpoint
+    client_certificate     = module.cluster.client_certificate
+    client_key             = module.cluster.client_key
+    cluster_ca_certificate = module.cluster.cluster_ca_certificate
+  }
+}
+
+module "flux" {
+  source = "../../modules/flux-bootstrap"
+  count  = var.flux ? 1 : 0
+
+  instance_yaml = file("${local.repo}/platform/clusters/local/flux-system/flux-instance.yaml")
+  sync_ref      = var.sync_ref
+
+  depends_on = [module.cluster]
+}

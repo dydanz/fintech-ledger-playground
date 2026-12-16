@@ -4,9 +4,10 @@ How the app runs on Kubernetes: what is where under `deploy/k8s/`, and how to
 check and apply it. The design is the
 [Platform TRD](<../2026-12-13 TRD - Platform, IaC & GitOps.md>); the order of work is the
 [development plan](<../2026-12-15 Development Plan - Platform, IaC & GitOps.md>).
-This page grows with each phase. It describes **K1.3–K1.4**: plain manifests
-applied by hand to a kind cluster made by a script (Terraform takes over in
-K2, Flux in K3).
+This page grows with each phase. It describes **K1.3–K2.4**: plain manifests
+applied by `scripts/k8s/deploy.sh` to a kind cluster made by Terraform
+(`make k8s-up`, K2.4), which also installs Flux; Flux takes over the app's
+manifests in K3.
 
 ## Layout
 
@@ -19,9 +20,9 @@ K2, Flux in K3).
 | `deploy/k8s/overlays/local/data/` | Namespace `data` and the data stores' Secrets, including Redis's `users.acl`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
 | `deploy/k8s/edge/`, `overlays/local/edge/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`). |
-| `deploy/kind/cluster.yaml` | The kind cluster: a control plane and workers `dmz`, `app`, `data` (TRD §5.2). |
+| `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-up.sh`, `kind-load.sh`, `kind-down.sh`; `deploy.sh` (apply in order and wait); `smoke.sh` (`make k8s-smoke`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `deploy.sh` (apply in order and wait); `smoke.sh` (`make k8s-smoke`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/` | The local core overlay with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
@@ -80,26 +81,29 @@ CI runs the same on every PR that touches `deploy/k8s/`, `scripts/k8s/`,
 Tools: Docker (the core stack's four nodes use about 2.7 GiB; TRD §5.1),
 kind v0.33, kubectl, kustomize.
 
-`kind create cluster` makes `kind-ledger` the current kubectl context. If
-your kubeconfig also holds real clusters, keep the kind one apart:
-`export KUBECONFIG=$PWD/.local/kubeconfig` before `kind-up.sh` and in every
-shell that works on it. `make k8s-smoke` refuses any context but
-`kind-ledger`.
+Tools: `cd platform && mise install` (terraform, kubectl, kind, flux, …).
+
+`make k8s-up` writes the cluster's kubeconfig to `.local/kubeconfig`, never
+to `~/.kube/config` (which may point at a real cluster):
+`export KUBECONFIG=$PWD/.local/kubeconfig` in every shell that works on it.
+`make k8s-smoke` and `deploy.sh` refuse any context but `kind-ledger`.
 
 ```bash
 make images                                   # the 13 images, one at a time
-LOAD_IMAGES=1 scripts/k8s/kind-up.sh          # cluster, registry, cloud-provider-kind, images
+make k8s-up LOAD_IMAGES=1                     # cluster, registry, cloud-provider-kind, Flux, images
+export KUBECONFIG=$PWD/.local/kubeconfig
 scripts/k8s/deploy.sh                         # data, Gateways, core, in order, with waits
 make k8s-smoke
-scripts/k8s/kind-down.sh                      # removes the cluster, registry and proxies
+make k8s-down                                 # destroys it all; leftovers.sh must find nothing
 ```
 
-`kind-up.sh` (idempotent) makes:
+`make k8s-up` (`terraform apply` of `platform/terraform/envs/local`; run it
+again to repair drift) makes:
 
 - `ledger-registry` (`registry:3`) on `127.0.0.1:5001`, with a containerd
   `hosts.toml` on every node, so `docker push localhost:5001/<image>` and
   pods using `localhost:5001/<image>` work (TRD §5.3);
-- the cluster `ledger` from `deploy/kind/cluster.yaml`, context `kind-ledger`;
+- the cluster `ledger` (module `kind-cluster`), context `kind-ledger`;
   the app and data nodes labelled
   `node.kubernetes.io/exclude-from-external-load-balancers`;
 - `ledger-cloud-provider-kind`: cloud-provider-kind v0.12.0 as a container
@@ -107,6 +111,10 @@ scripts/k8s/kind-down.sh                      # removes the cluster, registry an
   installs the Gateway API CRDs and the GatewayClass `cloud-provider-kind`,
   and runs each Gateway as an Envoy container whose port 80 is published on
   an ephemeral localhost port;
+- Flux (module `flux-bootstrap`), following `main`'s `platform/clusters/local`
+  (`SYNC_REF=refs/heads/<branch>` follows a pushed branch; `K8S_FLUX=0` skips
+  Flux). Until K3.1 Flux manages only itself and its sources; the app is
+  still applied by `deploy.sh`;
 - with `LOAD_IMAGES=1`, `kind-load.sh`: the images `make images` built,
   loaded into the nodes as `ghcr.io/dydanz/<name>:main`, the names the
   overlays use (so nothing is pulled from GHCR).
@@ -149,7 +157,7 @@ migrate-core`, then apply. K3.4 hands this to Flux.
 
 `.github/workflows/kind-e2e.yml` runs on every PR that touches the
 manifests, the code, the Dockerfiles or the scripts: it builds the six core
-images (GHA build cache), `LOAD_IMAGES=1 IMAGE_TAG=ci kind-up.sh`,
+images (GHA build cache), `make k8s-up K8S_FLUX=0 LOAD_IMAGES=1 IMAGE_TAG=ci`,
 `CORE_OVERLAY=deploy/k8s/overlays/ci/core deploy.sh`, then `make k8s-smoke`.
 On failure, `dump.sh` output (events, pods, every pod's logs, the smoke logs)
 is the `kind-e2e-diagnostics` artifact.

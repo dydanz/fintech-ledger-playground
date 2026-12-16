@@ -13,7 +13,6 @@ on:
     paths-ignore:
       - 'platform/**'
       - 'deploy/k8s/**'
-      - 'deploy/kind/**'
       - 'scripts/k8s/**'
       - 'scripts/tf/**'
       - 'renovate.json'
@@ -22,6 +21,7 @@ on:
       - '.github/workflows/k8s-manifests.yml'
       - '.github/workflows/kind-e2e.yml'
       - '.github/workflows/images.yml'
+      - '.github/workflows/nightly-local.yml'
   push:
     branches: [main]
   workflow_dispatch:

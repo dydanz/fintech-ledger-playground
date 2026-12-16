@@ -4,8 +4,8 @@
 # and docker-compose.yml's defaults, never a real credential. ESO replaces
 # them in K3.3.
 #
-# Images: GHCR's moving `main` tag. scripts/k8s/kind-up.sh (K1.4) loads
-# locally built images under the same names; K3.5 pins digests.
+# Images: GHCR's moving `main` tag. `make k8s-up LOAD_IMAGES=1` (kind-load.sh)
+# loads locally built images under the same names; K3.5 pins digests.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: core

@@ -1,6 +1,8 @@
 # The core stack on kind for every PR that can change it (plan task K1.5):
 # build the 6 core images one at a time, load them into a kind cluster made
-# by scripts/k8s/kind-up.sh, apply data, Gateways and overlays/ci/core, run
+# by `make k8s-up K8S_FLUX=0` (platform/terraform/envs/local, the same
+# kind-cluster module as the Mac, K2.4), apply data, Gateways and
+# overlays/ci/core, run
 # make k8s-smoke. On failure the cluster's events, pods and logs are an
 # artifact. Budget: under 20 minutes, so it can become a required check.
 name: kind-e2e
@@ -9,7 +11,9 @@ on:
   pull_request:
     paths:
     - deploy/k8s/**
-    - deploy/kind/**
+    - platform/terraform/modules/kind-cluster/**
+    - platform/terraform/envs/local/**
+    - platform/mise.toml
     - Dockerfile*
     - .dockerignore
     - cmd/**
@@ -30,31 +34,30 @@ concurrency:
   group: kind-e2e-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  KIND_VERSION: v0.33.0
-  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-  KUBECTL_VERSION: v1.37.4
-  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
-
 jobs:
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+      # The cluster's own kubeconfig (envs/local writes it; the scripts refuse
+      # any context but kind-ledger).
+      KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
 
-    - name: Install kind and kubectl (pinned, checksummed)
-      run: |
-        set -euo pipefail
-        bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"; cd "$bin"
-        curl -fsSL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-        echo "$KIND_SHA256  kind" | sha256sum -c -
-        curl -fsSL -o kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-        echo "$KUBECTL_SHA256  kubectl" | sha256sum -c -
-        chmod +x kind kubectl
-        echo "$bin" >> "$GITHUB_PATH"
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl kind
+
+    - name: Put the pinned tools on PATH for every step
+      working-directory: platform
+      run: mise bin-paths | tee -a "$GITHUB_PATH"
 
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -128,11 +131,11 @@ jobs:
         cache-from: type=gha,scope=kind-ledger-migrations
         cache-to: type=gha,mode=max,scope=kind-ledger-migrations
 
-    - name: Cluster (kind-up.sh, images loaded as :ci)
+    - name: Cluster (make k8s-up without Flux, images loaded as :ci)
       run: |
         SECONDS=0
-        LOAD_IMAGES=1 IMAGE_TAG=ci scripts/k8s/kind-up.sh
-        echo "kind-up: ${SECONDS}s"
+        make k8s-up K8S_FLUX=0 LOAD_IMAGES=1 IMAGE_TAG=ci
+        echo "k8s-up: ${SECONDS}s"
 
     - name: Deploy data, Gateways and core (overlays/ci/core)
       run: |
