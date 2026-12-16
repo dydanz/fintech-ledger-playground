@@ -7,7 +7,21 @@
 name: money-out e2e
 
 on:
+  # Infrastructure-only PRs run their own checks (k8s-manifests, kind-e2e,
+  # terraform) and skip this 45-minute suite (platform plan K2.1).
   pull_request:
+    paths-ignore:
+      - 'platform/**'
+      - 'deploy/k8s/**'
+      - 'deploy/kind/**'
+      - 'scripts/k8s/**'
+      - 'scripts/tf/**'
+      - 'renovate.json'
+      - '.github/CODEOWNERS'
+      - '.github/workflows/terraform.yml'
+      - '.github/workflows/k8s-manifests.yml'
+      - '.github/workflows/kind-e2e.yml'
+      - '.github/workflows/images.yml'
   push:
     branches: [main]
   workflow_dispatch:

@@ -19,7 +19,7 @@
 - Compose stays: it is the inner loop and the existing CI e2e. Kubernetes is a second description of the same stack, kept in step by a parity check (§16 R13).
 - No application behaviour, API or log event changes (§2 non-goals). The app-repo changes are build and test tooling only: Dockerfile platform args, a migrations image, a runtime switch in the smoke scripts and the money-out e2e harness.
 
-**Tech stack:** Terraform ≥ 1.7 (`terraform test` with mock providers), providers `tehcyx/kind`, `kreuzwerger/docker`, `hashicorp/kubernetes`, `hashicorp/tls`, `hashicorp/google`, `hashicorp/aws`; kind v0.31 (Kubernetes 1.35); cloud-provider-kind; Flux Operator with a `FluxInstance` (Flux ≥ 2.7); Kustomize; kubeconform; Kyverno and its CLI; CloudNativePG; Strimzi 1.x; External Secrets Operator 2.x; cert-manager; Istio ambient; Grafana, Loki, Alloy (as compose), kube-prometheus-stack; docker buildx, trivy, cosign; tflint; Renovate. Versions as §Appendix B, pinned in `platform/mise.toml`.
+**Tech stack:** Terraform ≥ 1.7 (`terraform test` with mock providers), providers `tehcyx/kind`, `kreuzwerker/docker`, `hashicorp/kubernetes`, `hashicorp/tls`, `hashicorp/google`, `hashicorp/aws`; kind v0.31 (Kubernetes 1.35); cloud-provider-kind; Flux Operator with a `FluxInstance` (Flux ≥ 2.7); Kustomize; kubeconform; Kyverno and its CLI; CloudNativePG; Strimzi 1.x; External Secrets Operator 2.x; cert-manager; Istio ambient; Grafana, Loki, Alloy (as compose), kube-prometheus-stack; docker buildx, trivy, cosign; tflint; Renovate. Versions as §Appendix B, pinned in `platform/mise.toml`.
 
 Phases K1–K7 are the TRD's §17 phases 1–7 (K for Kubernetes). Phase 0 (decisions, this plan) ends when this plan is merged.
 - **One phase = one GitHub issue.**
@@ -222,14 +222,14 @@ App-side only, no `platform/` yet. The core services run on a kind cluster made 
 **Files:**
 - Create: `platform/README.md`, `platform/mise.toml` (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign: Appendix B versions), `.gitignore` entries (state, `.terraform/`, `*.tfvars` except examples), `CODEOWNERS` entry `/platform/ @dydanz`, `renovate.json` (Terraform, Helm and image managers for `platform/` and `deploy/k8s/`), `make tf-check`.
 - Create: `.github/workflows/terraform.yml`: on PRs touching `platform/terraform/**`, `make tf-check` (§2).
-- Modify: `.github/workflows/money-out-e2e.yml`, `lint-openapi.yml`: `paths-ignore: platform/**, deploy/k8s/**` so infrastructure-only PRs don't run the 45-minute compose e2e (they run their own checks).
+- Modify: `.github/workflows/money-out-e2e.yml`, `lint-openapi.yml`: `paths-ignore: platform/**, deploy/k8s/**` so infrastructure-only PRs don't run the 45-minute compose e2e (they run their own checks). *(plan, K2.1: `lint-openapi.yml` already runs only on `spec/money-out/openapi/**`, the `Makefile` and itself, and GitHub doesn't allow `paths` and `paths-ignore` together, so only `money-out-e2e.yml` changes; its ignore list also has `deploy/kind/`, `scripts/k8s/`, `scripts/tf/`, `renovate.json`, `CODEOWNERS` and the platform workflows. The plan's `kreuzwerger/docker` is `kreuzwerker/docker`.)*
 
 - [ ] **Step 1:** The workflow passes on a placeholder module with one `terraform test`; a PR touching only `platform/` runs `terraform.yml` and not the compose e2e, and an app-only PR the reverse (both run logs in the evidence).
 - [ ] **Step 2:** Commit `chore(platform): layout, pinned tools and Terraform CI`.
 
 #### Task K2.2: `kind-cluster` module
 
-**Files:** `platform/terraform/modules/kind-cluster/` (`tehcyx/kind` for the cluster from §5.2, `kreuzwerger/docker` for the registry container and cloud-provider-kind, `hosts.toml` per node through the kind provider's node patches or a `docker exec` provisioner, node labels; outputs: kubeconfig path, registry address, Gateway ports); `platform/terraform/tests/kind_cluster.tftest.hcl`.
+**Files:** `platform/terraform/modules/kind-cluster/` (`tehcyx/kind` for the cluster from §5.2, `kreuzwerker/docker` for the registry container and cloud-provider-kind, `hosts.toml` per node through the kind provider's node patches or a `docker exec` provisioner, node labels; outputs: kubeconfig path, registry address, Gateway ports); `platform/terraform/tests/kind_cluster.tftest.hcl`.
 
 - [ ] **Step 1: Write the failing tests** (mock providers): `four_nodes_one_per_zone`, `dmz_and_data_tainted`, `registry_on_loopback_only` (the published port binds `127.0.0.1`), `lb_exclusion_on_app_and_data`.
 - [ ] **Step 2–4:** FAIL, implement, PASS; plus a real `apply` and `destroy` in the module's CI job on the runner.

@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -132,6 +132,9 @@ lint-openapi: ## lint spec/money-out/openapi/ with $(REDOCLY) (CI: .github/workf
 
 k8s-lint: ## Kubernetes manifests: kustomize build + kubeconform -strict of every overlay, kyverno test, compose parity (CI: .github/workflows/k8s-manifests.yml)
 	scripts/k8s/lint.sh
+
+tf-check: ## Terraform under platform/terraform: fmt, validate, tflint, trivy config, terraform test with mocks (tools: platform/mise.toml; CI: .github/workflows/terraform.yml)
+	scripts/tf/check.sh
 
 k8s-smoke: ## the five smokes against the kind cluster (scripts/k8s/kind-up.sh, then kubectl apply -k deploy/k8s/overlays/local/{data,edge,core}; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh
