@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths: &paths
     - deploy/k8s/**
+    - platform/clusters/**
+    - platform/infrastructure/**
     - docker-compose.yml
     - scripts/k8s/**
     - Makefile

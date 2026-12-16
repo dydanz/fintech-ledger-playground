@@ -1,0 +1,135 @@
+#!/bin/bash
+# The flux-bootstrap module for real (plan K2.3): on a kind cluster from the
+# kind-cluster module, in one apply (platform/terraform/tests/integration/
+# flux-bootstrap), then:
+#   - the bootstrap Job succeeded and its temporary RBAC and ConfigMap are gone;
+#   - Flux took over: the sync Kustomization is Ready and owns the FluxInstance,
+#     the sources follow SYNC_REF and carry the ignore list;
+#   - Flux upgraded itself from Git: the run bootstraps BOOTSTRAP_FLUX (an
+#     older Flux), and Git's FluxInstance (2.10.x) must replace it with no
+#     Terraform run;
+#   - `flux get all -A` all Ready, a second plan has no changes;
+#   - re-running the Job (revision bump) changes nothing Flux has adopted;
+# then destroy and check that nothing is left.
+# CI: terraform.yml job flux-bootstrap (SYNC_REF = the branch under test, which
+# must be on GitHub). On the Mac: SYNC_REF unset follows main.
+# Needs terraform, kubectl, flux and docker.
+# check() evals its condition later, so the conditions are single-quoted on
+# purpose and the variables they read look unused to shellcheck.
+# shellcheck disable=SC2016,SC2034
+set -euo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+fx=platform/terraform/tests/integration/flux-bootstrap
+work="${WORK_DIR:-$PWD/.local/flux-bootstrap-it}"
+mkdir -p "$work"
+ref="${SYNC_REF:-refs/heads/main}"
+old="${BOOTSTRAP_FLUX:-2.9.x}"
+export CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 TF_INPUT=0 TF_VAR_work_dir="$work"
+export TF_VAR_distribution_version="$old" TF_VAR_revision=1
+[ -n "${SYNC_REF:-}" ] && export TF_VAR_sync_ref="$SYNC_REF"
+export KUBECONFIG="$work/kubeconfig"
+ctx=kind-ledger
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+k() { kubectl --context "$ctx" "$@"; }
+fs() { k -n flux-system "$@"; }
+
+destroy() {
+  echo "== terraform destroy"
+  SECONDS=0
+  terraform -chdir="$fx" destroy -auto-approve -no-color >"$work/destroy.log" 2>&1 || { tail -20 "$work/destroy.log"; fail=1; }
+  echo "destroy: ${SECONDS}s"
+}
+
+echo "== terraform apply (cluster + Flux $old, following $ref)"
+terraform -chdir="$fx" init -no-color >/dev/null
+SECONDS=0
+if ! terraform -chdir="$fx" apply -auto-approve -no-color >"$work/apply.log" 2>&1; then
+  tail -60 "$work/apply.log"
+  k -n flux-operator-bootstrap logs job/flux-operator-bootstrap --tail=60 2>/dev/null || true
+  destroy; echo "flux-bootstrap-it: FAIL (apply)"; exit 1
+fi
+echo "apply: ${SECONDS}s"
+grep -E '^Apply complete' "$work/apply.log"
+
+echo "== bootstrap Job"
+jobs=$(k -n flux-operator-bootstrap get jobs -o jsonpath='{range .items[*]}{.metadata.name}={.status.succeeded}{"\n"}{end}' | paste -sd' ')
+check "bootstrap Job succeeded: $jobs" '[ "$jobs" = flux-operator-bootstrap=1 ]'
+k -n flux-operator-bootstrap logs job/flux-operator-bootstrap >"$work/job-1.log" 2>&1 || true
+grep -E 'Install Flux Operator|Create FluxInstance|FluxInstance exists|Wait for FluxInstance|Cleanup' "$work/job-1.log" || true
+check "temporary ClusterRoleBinding removed" '! k get clusterrolebinding flux-operator-bootstrap >/dev/null 2>&1'
+check "temporary ServiceAccount removed" '! k -n flux-operator-bootstrap get serviceaccount flux-operator-bootstrap >/dev/null 2>&1'
+check "manifests ConfigMap removed" '! k -n flux-operator-bootstrap get configmap flux-operator-bootstrap >/dev/null 2>&1'
+crb=$(k get clusterrolebindings -o jsonpath='{range .items[*]}{.metadata.name} {.subjects[*].namespace}{"\n"}{end}' | awk '$2 ~ /flux-operator-bootstrap/ {print $1}' | paste -sd' ')
+check "no ClusterRoleBinding for the bootstrap namespace left: '$crb'" '[ -z "$crb" ]'
+ri=$(fs get configmap flux-runtime-info -o jsonpath='{.data.cluster} {.data.sync_ref}')
+check "flux-runtime-info: $ri" '[ "$ri" = "local ${SYNC_REF:-}" ]'
+
+echo "== Flux takes over"
+check "Kustomization flux-system Ready" 'fs wait --for=condition=Ready kustomization/flux-system --timeout=300s >/dev/null'
+owner=$(fs get fluxinstance flux -o jsonpath='{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/name}')
+check "FluxInstance adopted by Flux (kustomize.toolkit.fluxcd.io/name=$owner)" '[ "$owner" = flux-system ]'
+r=$(fs get gitrepository flux-system -o jsonpath='{.spec.ref.name}')
+check "sync source follows $r" '[ "$r" = "$ref" ]'
+check "sync source keeps only deploy/, config/money-out/, platform/{clusters,infrastructure}/" 'fs get gitrepository flux-system -o jsonpath="{.spec.ignore}" | grep -qx "!/platform/clusters/"'
+check "GitRepository ledger-app Ready" 'fs wait --for=condition=Ready gitrepository/ledger-app --timeout=180s >/dev/null'
+r=$(fs get gitrepository ledger-app -o jsonpath='{.spec.ref.name}')
+check "ledger-app follows $r" '[ "$r" = "$ref" ]'
+
+echo "== Flux upgrades itself from Git ($old bootstrapped, Git says $(grep -oE 'version: "[^"]+"' platform/clusters/local/flux-system/flux-instance.yaml))"
+want=$(sed -nE 's/^ *version: "([0-9]+\.[0-9]+)\.x"$/v\1./p' platform/clusters/local/flux-system/flux-instance.yaml)
+rev=""
+for _ in $(seq 1 60); do
+  rev=$(fs get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}')
+  case "$rev" in "$want"*) break ;; esac
+  sleep 5
+done
+check "FluxInstance applied ${rev%%@*} (wanted $want*)" '[[ "$rev" == "$want"* ]]'
+hist=$(fs get fluxinstance flux -o jsonpath='{range .status.history[*]}{.metadata.flux} {.lastReconciledStatus}{"\n"}{end}')
+echo "$hist"
+check "history shows the bootstrapped v${old%.x} before ${want}x" 'grep -q "^v${old%.x}\." <<<"$hist" && grep -q "^$want" <<<"$hist"'
+check "FluxInstance Ready" 'fs wait --for=condition=Ready fluxinstance/flux --timeout=300s >/dev/null'
+fs get deploy -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image --no-headers
+fs get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
+
+echo "== flux get all -A"
+flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
+cat "$work/flux-get-all.log"
+check "every Flux object Ready" '! grep -Eq "\sFalse\s|\sUnknown\s" "$work/flux-get-all.log" && grep -q "kustomization/flux-system" "$work/flux-get-all.log"'
+
+echo "== plan again"
+set +e; terraform -chdir="$fx" plan -detailed-exitcode -no-color >"$work/replan.log" 2>&1; rc=$?; set -e
+check "second plan has no changes (exit $rc)" '[ "$rc" -eq 0 ]'
+[ "$rc" -eq 0 ] || grep -E '^  [#~+-]' "$work/replan.log" | head -20
+
+echo "== the Job again (revision 2, same inputs)"
+gen1=$(fs get fluxinstance flux -o jsonpath='{.metadata.generation} {.status.lastAppliedRevision}')
+op1=$(fs get deploy flux-operator -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || k get deploy -A -l app.kubernetes.io/name=flux-operator -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')
+export TF_VAR_revision=2
+if terraform -chdir="$fx" apply -auto-approve -no-color >"$work/apply-2.log" 2>&1; then
+  check "re-run applied" 'true'
+else
+  tail -40 "$work/apply-2.log"; check "re-run applied" 'false'
+fi
+k -n flux-operator-bootstrap logs job/flux-operator-bootstrap >"$work/job-2.log" 2>&1 || true
+grep -E 'Flux Operator exists|FluxInstance exists|Reapply|Create FluxInstance|Install Flux Operator|Upgrade Flux Operator' "$work/job-2.log" || true
+check "Job left the adopted FluxInstance alone" 'grep -q "FluxInstance exists (adopted by Flux)" "$work/job-2.log"'
+gen2=$(fs get fluxinstance flux -o jsonpath='{.metadata.generation} {.status.lastAppliedRevision}')
+check "FluxInstance unchanged (generation and revision: $gen2)" '[ "$gen1" = "$gen2" ]'
+op2=$(fs get deploy flux-operator -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || k get deploy -A -l app.kubernetes.io/name=flux-operator -o jsonpath='{.items[0].spec.template.spec.containers[0].image}')
+check "Flux Operator unchanged ($op2)" '[ "$op1" = "$op2" ]'
+check "temporary ClusterRoleBinding removed again" '! k get clusterrolebinding flux-operator-bootstrap >/dev/null 2>&1'
+
+destroy
+
+echo "== leftovers"
+left=$(docker ps -a --filter label=io.x-k8s.kind.cluster=ledger --format '{{.Names}}' | paste -sd' ')
+check "no container of the cluster left: '$left'" '[ -z "$left" ]'
+left=$(docker ps -a --filter label=io.x-k8s.cloud-provider-kind.cluster=ledger --format '{{.Names}}' | paste -sd' ')
+check "no load-balancer proxy left: '$left'" '[ -z "$left" ]'
+check "no ledger-registry or ledger-cloud-provider-kind" '! docker ps -a --format "{{.Names}}" | grep -Eq "^ledger-(registry|cloud-provider-kind)$"'
+check "no kind-ledger context left" '! kubectl config get-contexts -o name 2>/dev/null | grep -qx kind-ledger'
+check "state is empty" '[ -z "$(terraform -chdir="$fx" state list 2>/dev/null)" ]'
+
+if [ "$fail" -ne 0 ]; then echo "flux-bootstrap-it: FAIL"; exit 1; fi
+echo "flux-bootstrap-it: OK"

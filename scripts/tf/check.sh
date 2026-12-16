@@ -32,7 +32,11 @@ tflint --chdir="$root" --recursive --config="$PWD/$root/.tflint.hcl" --format=co
 echo "ok   tflint"
 
 echo "== trivy config"
-trivy config --quiet --skip-version-check --exit-code 1 --severity HIGH,CRITICAL ${TRIVY_SKIP_CHECK_UPDATE:+--skip-check-update} "$root"
+# Our code only: .terraform/ holds downloaded third-party modules (Flux
+# Operator's bootstrap module ships its image's Dockerfile, flagged DS-0002
+# although its distroless :debug-nonroot base already runs as nonroot).
+trivy config --quiet --skip-version-check --exit-code 1 --severity HIGH,CRITICAL \
+  --skip-dirs '**/.terraform' ${TRIVY_SKIP_CHECK_UPDATE:+--skip-check-update} "$root"
 echo "ok   trivy config"
 
 echo "== terraform test"

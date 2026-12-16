@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths: &paths
     - platform/terraform/**
+    - platform/clusters/**
     - platform/mise.toml
     - scripts/tf/**
     - .github/workflows/terraform.yml
@@ -80,3 +81,33 @@ jobs:
     - name: Terraform logs on failure
       if: failure()
       run: tail -n 80 .local/kind-cluster-it/*.log || true
+
+  # The flux-bootstrap module on a real kind cluster (plan K2.3): Flux follows
+  # the branch under test, so its platform/clusters/local must be on GitHub
+  # (not the case for a fork's PR, which skips this job).
+  flux-bootstrap:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+      SYNC_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl flux2
+
+    - name: Apply, check, destroy
+      working-directory: platform
+      run: mise exec -- ../scripts/tf/flux-bootstrap-it.sh
+
+    - name: Terraform and Job logs on failure
+      if: failure()
+      run: tail -n 80 .local/flux-bootstrap-it/*.log || true

@@ -1,0 +1,15 @@
+# platform/clusters/local
+
+What Flux syncs on the local kind cluster (TRD §7.2, plan K2.3). The FluxInstance's sync path is this directory, so everything here is reconciled from `main` (or from the branch in the cluster's `flux-runtime-info`, for a CI run of a branch).
+
+| Path | What |
+| :--- | :--- |
+| `kustomization.yaml` | what Flux applies from here; K3.1 adds the `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` Kustomizations |
+| `flux-system/flux-instance.yaml` | Flux itself: version (`2.10.x`, latest patch), components, and this sync. Terraform applies it once (`modules/flux-bootstrap`); Flux owns it afterwards, so **upgrading Flux is a PR changing `distribution.version`** |
+| `sources/ledger.yaml` | `GitRepository` `ledger-app` (TRD §7.4), the source of the app and platform Kustomizations from K3 |
+
+Both Git sources (`flux-system`, generated from the FluxInstance, and `ledger-app`) keep only `deploy/`, `config/money-out/`, `platform/clusters/` and `platform/infrastructure/` (`spec.ignore`), so a commit that changes only app code yields the same artifact and reconciles nothing. `terraform test` checks that the two lists are the same.
+
+`${sync_ref:=refs/heads/main}` is a Flux variable: the bootstrap writes it to the ConfigMap `flux-system/flux-runtime-info` only when Terraform is given `sync_ref`, and the sync Kustomization substitutes that ConfigMap, so a cluster made for a branch keeps following that branch. Don't write `${...}` in comments here: the bootstrap substitutes the raw file in strict mode.
+
+Inspect: `flux get all -A`, `kubectl -n flux-system get fluxinstance flux`.
