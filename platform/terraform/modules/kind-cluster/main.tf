@@ -1,6 +1,7 @@
 # The local cluster (TRD §5.2–§5.4, plan K2.2): one control plane and one
 # worker per zone, a local registry on 127.0.0.1, and cloud-provider-kind.
-# Replaces scripts/k8s/kind-up.sh (removed in K2.4).
+# Replaced scripts/k8s/kind-up.sh (removed in K2.4); platform/terraform/envs/local
+# uses it for `make k8s-up`.
 
 locals {
   context      = "kind-${var.name}"
@@ -148,7 +149,7 @@ resource "terraform_data" "lb_proxies" {
   depends_on = [docker_container.cloud_provider_kind]
 }
 
-# What kind-up.sh did after the cluster came up: a wait until every node is
+# What the old kind-up.sh did after the cluster came up: a wait until every node is
 # Ready (kind returns while the workers are still NotReady and carry the
 # node.kubernetes.io/not-ready taint), the KEP-1755 ConfigMap that tells
 # tools where the local registry is, and a wait until cloud-provider-kind has

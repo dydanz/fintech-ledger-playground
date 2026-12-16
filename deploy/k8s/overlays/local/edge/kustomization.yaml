@@ -1,5 +1,5 @@
 # The Gateways on the local kind cluster (GatewayClass cloud-provider-kind,
-# which kind-up.sh starts).
+# which the kind-cluster module starts as a container).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: edge

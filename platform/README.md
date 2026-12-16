@@ -19,7 +19,7 @@ platform/
 
 ### `modules/kind-cluster`
 
-The local cluster of TRD §5.2–§5.4: a control plane and one worker per zone (`dmz` and `data` tainted, `app` and `data` excluded from load balancers), the node image pinned by digest, a `registry:3` container on `127.0.0.1:5001` that every node pulls `localhost:5001/...` from (a `hosts.toml` mounted read-only into each node), and cloud-provider-kind as a container with load-balancer port mapping. Inputs: `kubeconfig_path` (never `~/.kube/config`, which may point at a real cluster) and `work_dir` (shared with Docker). The apply also writes the `local-registry-hosting` ConfigMap and waits for the GatewayClass, so it needs `kubectl`. `envs/local` (K2.4) uses it; until then `scripts/k8s/kind-up.sh` stays.
+The local cluster of TRD §5.2–§5.4: a control plane and one worker per zone (`dmz` and `data` tainted, `app` and `data` excluded from load balancers), the node image pinned by digest, a `registry:3` container on `127.0.0.1:5001` that every node pulls `localhost:5001/...` from (a `hosts.toml` mounted read-only into each node), and cloud-provider-kind as a container with load-balancer port mapping. Inputs: `kubeconfig_path` (never `~/.kube/config`, which may point at a real cluster) and `work_dir` (shared with Docker). The apply also writes the `local-registry-hosting` ConfigMap and waits for the GatewayClass, so it needs `kubectl`. `envs/local` uses it (`make k8s-up`).
 
 `scripts/tf/kind-cluster-it.sh` applies it for real (`tests/integration/kind-cluster`), checks nodes, taints, labels, the registry (a pod pulls through it) and the GatewayClass, plans again (no changes), destroys and checks that nothing is left. CI runs it in `terraform.yml`'s `kind-cluster` job.
 
@@ -33,6 +33,24 @@ Flux on any cluster (TRD §6.2, §7.2), the same module for every environment. I
 - The caller configures the `kubernetes` and `helm` providers (from `kind-cluster`'s outputs locally). No Git credential while the repository is public.
 
 `scripts/tf/flux-bootstrap-it.sh` creates a cluster and bootstraps Flux 2.9 in one apply (`tests/integration/flux-bootstrap`), then checks: the Job succeeded and removed its RBAC, Flux owns the `FluxInstance` and follows the branch, Flux upgraded itself to Git's version, `flux get all -A` all Ready, a second plan has no changes, re-running the Job changes nothing; then destroys. CI runs it in `terraform.yml`'s `flux-bootstrap` job.
+
+### `envs/local`: `make k8s-up` / `make k8s-down`
+
+The laptop cluster (TRD §6.3): `kind-cluster` plus `flux-bootstrap`, Flux following `main`. State is a local file in this directory, never shared. The kubeconfig is the repository's `.local/kubeconfig`.
+
+```bash
+cd platform && mise install && cd ..
+make k8s-up                       # cluster, registry, cloud-provider-kind, Flux (about 2 minutes on a runner)
+export KUBECONFIG=$PWD/.local/kubeconfig
+flux get all -A
+make k8s-down                     # terraform destroy, then platform/scripts/leftovers.sh must find nothing
+```
+
+`K8S_FLUX=0` skips Flux (`kind-e2e.yml` does: it applies the PR's own manifests). `SYNC_REF=refs/heads/<branch>` makes Flux follow a pushed branch. `LOAD_IMAGES=1` loads the images `make images` built.
+
+`platform/scripts/leftovers.sh` prints each thing a destroy left (a container on the `kind` network, a `ledger-*` container, a load-balancer proxy, the `kind-ledger` context, a resource in the state) and exits 1; on a clean machine it prints nothing.
+
+`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits for Flux, runs `make k8s-down` every night at 02:30 WIB, on PRs that change the environment, and when started by hand; Flux then follows the PR's or the chosen branch.
 
 ## Tools
 
@@ -48,10 +66,11 @@ CI installs the same versions with `jdx/mise-action`. Renovate proposes upgrades
 | :--- | :--- | :--- |
 | `make tf-check` | `terraform fmt -check`, `validate` in every module, environment and integration root, `tflint --recursive`, `trivy config` (HIGH and CRITICAL fail), `terraform test` with mock providers | `.github/workflows/terraform.yml` job `check`, on PRs touching `platform/terraform/`, `platform/clusters/`, `platform/mise.toml` or `scripts/tf/` |
 | `scripts/tf/kind-cluster-it.sh` | `kind-cluster` applied, checked and destroyed for real (Docker, about 3 minutes) | same workflow, job `kind-cluster` |
+| `make k8s-up` / `make k8s-down` | the local environment applied, Flux Ready, destroyed, nothing left | `nightly-local.yml` (nightly, and PRs changing the environment) |
 | `scripts/tf/flux-bootstrap-it.sh` | a cluster with Flux bootstrapped for real, Flux's self-upgrade from Git, then destroyed (Docker and GitHub access) | same workflow, job `flux-bootstrap` |
 | `make k8s-lint` | also builds `platform/clusters/<env>` and validates it with kubeconform (Flux CRD schemas) | `k8s-manifests.yml` |
 
-No check here needs a cloud account or a cluster. Infrastructure-only PRs (`platform/`, `deploy/k8s/`, `deploy/kind/`, `scripts/k8s/`, the platform workflows) skip the 45-minute compose e2e (`money-out-e2e.yml`); app PRs don't run Terraform.
+No check here needs a cloud account or a cluster. Infrastructure-only PRs (`platform/`, `deploy/k8s/`, `scripts/k8s/`, the platform workflows) skip the 45-minute compose e2e (`money-out-e2e.yml`); app PRs don't run Terraform.
 
 ## State
 

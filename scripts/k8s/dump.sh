@@ -5,7 +5,7 @@
 set -uo pipefail
 dir="${1:-.local/k8s-dump}"
 ctx=$(kubectl config current-context 2>/dev/null || true)
-[[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger (scripts/k8s/kind-up.sh)"; exit 1; }
+[[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger (make k8s-up; export KUBECONFIG=$PWD/.local/kubeconfig)"; exit 1; }
 mkdir -p "$dir/logs"
 kubectl get nodes -L zone -o wide >"$dir/nodes.txt" 2>&1
 kubectl get pods -A -o wide >"$dir/pods.txt" 2>&1
