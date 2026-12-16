@@ -48,5 +48,12 @@ for r in "${rows[@]}"; do
   check "$step started after $before was Ready" '[ -n "$b" ] && [ -n "$c" ] && [[ ! "$c" < "$b" ]]'
 done
 
-if [ "$fail" -ne 0 ]; then echo "flux-order: FAIL"; exit 1; fi
+if [ "$fail" -ne 0 ]; then
+  # What a step that never started left out: its namespace isn't there.
+  for ns in edge data core; do
+    if kubectl get namespace "$ns" >/dev/null 2>&1; then echo "namespace $ns: exists"; else echo "namespace $ns: absent"; fi
+  done
+  kubectl -n flux-system get kustomizations -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,REASON:.status.conditions[?(@.type=="Ready")].reason,MESSAGE:.status.conditions[?(@.type=="Ready")].message'
+  echo "flux-order: FAIL"; exit 1
+fi
 echo "flux-order: OK"
