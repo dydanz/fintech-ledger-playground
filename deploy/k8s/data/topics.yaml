@@ -12,8 +12,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: ledger.events.v1
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     strimzi.io/cluster: ledger
 spec:
@@ -27,8 +25,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: money-out.commands.v1
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     strimzi.io/cluster: ledger
 spec:
@@ -42,8 +38,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: money-out.results.v1
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     strimzi.io/cluster: ledger
 spec:
@@ -57,8 +51,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: money-out.core-acks.v1
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     strimzi.io/cluster: ledger
 spec:
@@ -72,8 +64,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: money-out.bank-events.v1
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     strimzi.io/cluster: ledger
 spec:
@@ -87,8 +77,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: money-out.journal.v1
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
   labels:
     strimzi.io/cluster: ledger
 spec:
