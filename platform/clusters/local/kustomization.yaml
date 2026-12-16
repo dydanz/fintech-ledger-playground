@@ -1,0 +1,7 @@
+# What Flux applies from platform/clusters/local (the FluxInstance's sync
+# path). K3.1 adds the infra-controllers → … → apps-core Kustomizations here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-system/flux-instance.yaml
+  - sources/ledger.yaml

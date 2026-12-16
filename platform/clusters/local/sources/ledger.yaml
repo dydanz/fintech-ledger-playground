@@ -1,0 +1,27 @@
+# The source the app and platform Kustomizations use from K3 on (TRD §7.4:
+# sourceRef ledger-app). Same repository and branch as the sync source, with
+# the same ignore list: only deploy/, config/money-out/, platform/clusters/
+# and platform/infrastructure/ are in the artifact, so a commit that changes
+# only app code yields the same artifact revision digest and reconciles
+# nothing. It follows the same ref as the sync source (the variable sync_ref, from
+# flux-runtime-info; main unless a CI run of a branch sets it).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: ledger-app
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/dydanz/fintech-ledger-playground.git
+  ref:
+    name: ${sync_ref:=refs/heads/main}
+  ignore: |
+    /*
+    !/deploy/
+    !/config/
+    /config/*
+    !/config/money-out/
+    !/platform/
+    /platform/*
+    !/platform/clusters/
+    !/platform/infrastructure/

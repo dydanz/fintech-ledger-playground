@@ -249,6 +249,8 @@ App-side only, no `platform/` yet. The core services run on a kind cluster made 
 - [ ] **Step 2–4:** FAIL, implement, PASS.
 - [ ] **Step 5:** Commit `feat(terraform): flux-bootstrap module and the local cluster's Flux`.
 
+*(plan, K2.3: the module wraps Flux Operator's own bootstrap module, `controlplaneio-fluxcd/flux-operator-bootstrap/kubernetes` 0.11.0, which implements exactly this Job, temporary RBAC and clean-up, rather than a copy of it; providers `hashicorp/helm` 3.3 and `hashicorp/kubernetes` 3.6. Flux 2.10.x (the 2.7.x floor is a validation). Both Git sources ignore the same paths: the FluxInstance patches its generated `flux-system` source, and the second source is `ledger-app` (TRD §7.4's name). The sync ref is a Flux variable, `${sync_ref:=refs/heads/main}`, from the ConfigMap `flux-runtime-info` that the bootstrap writes, so CI can test a branch before it merges without the cluster flipping back to main. `job_is_idempotent` and `temporary_rbac_removed` are properties of the upstream Job, so they are checked on the real cluster (`scripts/tf/flux-bootstrap-it.sh`: a revision bump re-runs the Job and changes nothing Flux adopted; the ClusterRoleBinding, ServiceAccount and ConfigMap are gone); the mock tests cover the module's contract (10 runs). "Flux upgrades itself" is shown by bootstrapping 2.9.x while Git says 2.10.x. `kind-cluster` gained credential outputs for the providers. `make k8s-lint` also validates `platform/clusters/<env>`.)*
+
 #### Task K2.4: `envs/local`, `make k8s-up/down`, nightly apply and destroy
 
 **Files:**

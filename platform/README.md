@@ -23,6 +23,17 @@ The local cluster of TRD §5.2–§5.4: a control plane and one worker per zone 
 
 `scripts/tf/kind-cluster-it.sh` applies it for real (`tests/integration/kind-cluster`), checks nodes, taints, labels, the registry (a pod pulls through it) and the GatewayClass, plans again (no changes), destroys and checks that nothing is left. CI runs it in `terraform.yml`'s `kind-cluster` job.
 
+### `modules/flux-bootstrap`
+
+Flux on any cluster (TRD §6.2, §7.2), the same module for every environment. It wraps Flux Operator's own bootstrap module ([`controlplaneio-fluxcd/flux-operator-bootstrap/kubernetes`](https://github.com/controlplaneio-fluxcd/terraform-kubernetes-flux-operator-bootstrap), pinned): Terraform owns a bootstrap namespace and a Helm release whose Job installs Flux Operator and applies the environment's `FluxInstance` only if they are missing (or not yet adopted by Flux), waits for it to be Ready, then deletes its temporary ServiceAccount, cluster-admin ClusterRoleBinding and ConfigMap. Flux then reconciles the `FluxInstance` from Git, so upgrading Flux is a commit, not a Terraform run.
+
+- Input `instance_yaml`: `file("platform/clusters/<env>/flux-system/flux-instance.yaml")`, applied byte for byte. It must be named `flux` in `flux-system`, sync `platform/clusters/<env>` and ask for Flux 2.7 or later.
+- Input `sync_ref` (optional): a branch for the cluster to follow instead of `main`. It goes into the ConfigMap `flux-runtime-info`, which the bootstrap and Flux both substitute into the manifests (`${sync_ref:=refs/heads/main}`), so the cluster stays on that branch after Flux takes over. CI uses it to test a branch before it merges.
+- Input `distribution_version` (optional): bootstrap another Flux than Git's; the integration test uses an older one to show Flux upgrading itself.
+- The caller configures the `kubernetes` and `helm` providers (from `kind-cluster`'s outputs locally). No Git credential while the repository is public.
+
+`scripts/tf/flux-bootstrap-it.sh` creates a cluster and bootstraps Flux 2.9 in one apply (`tests/integration/flux-bootstrap`), then checks: the Job succeeded and removed its RBAC, Flux owns the `FluxInstance` and follows the branch, Flux upgraded itself to Git's version, `flux get all -A` all Ready, a second plan has no changes, re-running the Job changes nothing; then destroys. CI runs it in `terraform.yml`'s `flux-bootstrap` job.
+
 ## Tools
 
 ```bash
@@ -35,8 +46,10 @@ CI installs the same versions with `jdx/mise-action`. Renovate proposes upgrades
 
 | Command | What | CI |
 | :--- | :--- | :--- |
-| `make tf-check` | `terraform fmt -check`, `validate` in every module, environment and integration root, `tflint --recursive`, `trivy config` (HIGH and CRITICAL fail), `terraform test` with mock providers | `.github/workflows/terraform.yml` job `check`, on PRs touching `platform/terraform/`, `platform/mise.toml` or `scripts/tf/` |
+| `make tf-check` | `terraform fmt -check`, `validate` in every module, environment and integration root, `tflint --recursive`, `trivy config` (HIGH and CRITICAL fail), `terraform test` with mock providers | `.github/workflows/terraform.yml` job `check`, on PRs touching `platform/terraform/`, `platform/clusters/`, `platform/mise.toml` or `scripts/tf/` |
 | `scripts/tf/kind-cluster-it.sh` | `kind-cluster` applied, checked and destroyed for real (Docker, about 3 minutes) | same workflow, job `kind-cluster` |
+| `scripts/tf/flux-bootstrap-it.sh` | a cluster with Flux bootstrapped for real, Flux's self-upgrade from Git, then destroyed (Docker and GitHub access) | same workflow, job `flux-bootstrap` |
+| `make k8s-lint` | also builds `platform/clusters/<env>` and validates it with kubeconform (Flux CRD schemas) | `k8s-manifests.yml` |
 
 No check here needs a cloud account or a cluster. Infrastructure-only PRs (`platform/`, `deploy/k8s/`, `deploy/kind/`, `scripts/k8s/`, the platform workflows) skip the 45-minute compose e2e (`money-out-e2e.yml`); app PRs don't run Terraform.
 
