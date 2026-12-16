@@ -148,10 +148,12 @@ resource "terraform_data" "lb_proxies" {
   depends_on = [docker_container.cloud_provider_kind]
 }
 
-# What kind-up.sh did after the cluster came up: the KEP-1755 ConfigMap that
-# tells tools where the local registry is, and a wait until
-# cloud-provider-kind has accepted its GatewayClass, so an apply returns a
-# cluster that can serve Gateways. Needs kubectl (platform/mise.toml).
+# What kind-up.sh did after the cluster came up: a wait until every node is
+# Ready (kind returns while the workers are still NotReady and carry the
+# node.kubernetes.io/not-ready taint), the KEP-1755 ConfigMap that tells
+# tools where the local registry is, and a wait until cloud-provider-kind has
+# accepted its GatewayClass, so an apply returns a cluster that can schedule
+# pods and serve Gateways. Needs kubectl (platform/mise.toml).
 resource "terraform_data" "ready" {
   triggers_replace = [kind_cluster.this.id, docker_container.cloud_provider_kind.id]
 
@@ -162,6 +164,7 @@ resource "terraform_data" "ready" {
     }
     command = <<-SH
       set -e
+      kubectl --context ${local.context} wait --for=condition=Ready nodes --all --timeout=180s
       kubectl --context ${local.context} apply -f - <<YAML
       apiVersion: v1
       kind: ConfigMap

@@ -50,5 +50,5 @@ variable "registry_image" {
 variable "cloud_provider_kind_image" {
   description = "cloud-provider-kind, run as a container with the Docker socket (no sudo on the host); it serves LoadBalancer Services and Gateways (TRD §5.4)."
   type        = string
-  default     = "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0"
+  default     = "registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0@sha256:1b97632e5dfec8f83c7e970cf18cedb9e6b707e272011d712cabf6ab59d323c9"
 }

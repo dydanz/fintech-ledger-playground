@@ -46,9 +46,11 @@ for z in dmz data; do
   t=$(k get nodes -l zone=$z -o jsonpath='{.items[0].spec.taints[?(@.key=="zone")].value}:{.items[0].spec.taints[?(@.key=="zone")].effect}')
   check "$z tainted zone=$t" '[ "$t" = "$z:NoSchedule" ]'
 done
-t=$(k get nodes -l zone=app -o jsonpath='{.items[0].spec.taints}')
-check "app not tainted" '[ -z "$t" ]'
-ex=$(k get nodes -l node.kubernetes.io/exclude-from-external-load-balancers -o jsonpath='{range .items[*]}{.metadata.labels.zone}{"\n"}{end}' | sort | paste -sd,)
+# Only the zone taint is ours: a node may still carry Kubernetes' own taints.
+t=$(k get nodes -l zone=app -o jsonpath='{range .items[*].spec.taints[*]}{.key}{"\n"}{end}' | grep -x zone || true)
+check "app has no zone taint" '[ -z "$t" ]'
+# Workers only: kind itself labels the control-plane node as excluded.
+ex=$(k get nodes -l zone,node.kubernetes.io/exclude-from-external-load-balancers -o jsonpath='{range .items[*]}{.metadata.labels.zone}{"\n"}{end}' | sort | paste -sd,)
 check "excluded from load balancers: $ex" '[ "$ex" = app,data ]'
 
 echo "== registry"
