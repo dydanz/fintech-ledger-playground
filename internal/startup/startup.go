@@ -1,6 +1,7 @@
 // Package startup holds what every binary in cmd/ does before serving:
 // connect to dependencies with retry, and answer the container healthcheck.
 // It emits the dependency.connect events of the logging convention.
+// (K2.1 path-filter dry run, not for merge.)
 package startup
 
 import (
