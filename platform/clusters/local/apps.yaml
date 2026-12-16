@@ -1,0 +1,41 @@
+# The app part of the reconciliation order (TRD §7.3): the data stores once the
+# platform config is healthy, then the core services. Same source and rules as
+# infrastructure.yaml. A `migrations` step between the two comes with K3.4;
+# until then the core overlay's migrate-core Job runs with the services, which
+# wait for it as they do under compose (they restart until the schema is
+# there). apps-money-out comes with K3.6.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-configs
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./deploy/k8s/overlays/local/data
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-core
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: data
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./deploy/k8s/overlays/local/core
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true

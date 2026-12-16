@@ -1,15 +1,17 @@
 # Creates the ledger's event topic, as compose's `kafka-init` (12 partitions,
 # 7 days). Retries until the broker answers. Replaced by a Strimzi KafkaTopic
-# in K3.2.
+# in K3.2. No TTL: under Flux a deleted Job would be recreated and rerun at
+# every reconcile; the force annotation lets Flux replace it when it changes.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: kafka-init
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
   labels:
     app.kubernetes.io/name: kafka-init
 spec:
   backoffLimit: 20
-  ttlSecondsAfterFinished: 600
   template:
     metadata:
       labels:

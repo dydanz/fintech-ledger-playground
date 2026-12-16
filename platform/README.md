@@ -14,7 +14,7 @@ platform/
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
   clusters/            local (K2.3), gke-dev, eks-dev: what Flux syncs
-  infrastructure/      controllers and configs Flux installs (K3)
+  infrastructure/      what Flux installs before the app (K3.1): controllers/ (operators), configs/{base,local}/ (Gateways)
 ```
 
 ### `modules/kind-cluster`
@@ -32,7 +32,7 @@ Flux on any cluster (TRD §6.2, §7.2), the same module for every environment. I
 - Input `distribution_version` (optional): bootstrap another Flux than Git's; the integration test uses an older one to show Flux upgrading itself.
 - The caller configures the `kubernetes` and `helm` providers (from `kind-cluster`'s outputs locally). No Git credential while the repository is public.
 
-`scripts/tf/flux-bootstrap-it.sh` creates a cluster and bootstraps Flux 2.9 in one apply (`tests/integration/flux-bootstrap`), then checks: the Job succeeded and removed its RBAC, Flux owns the `FluxInstance` and follows the branch, Flux upgraded itself to Git's version, `flux get all -A` all Ready, a second plan has no changes, re-running the Job changes nothing; then destroys. CI runs it in `terraform.yml`'s `flux-bootstrap` job.
+`scripts/tf/flux-bootstrap-it.sh` creates a cluster and bootstraps Flux 2.9 in one apply (`tests/integration/flux-bootstrap`), then checks: the Job succeeded and removed its RBAC, Flux owns the `FluxInstance` and follows the branch, Flux upgraded itself to Git's version, Flux's own objects Ready (what `platform/clusters/local` deploys next is the nightly's test), a second plan has no changes, re-running the Job changes nothing; then destroys. CI runs it in `terraform.yml`'s `flux-bootstrap` job.
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 
@@ -50,7 +50,18 @@ make k8s-down                     # terraform destroy, then platform/scripts/lef
 
 `platform/scripts/leftovers.sh` prints each thing a destroy left (a container on the `kind` network, a `ledger-*` container, a load-balancer proxy, the `kind-ledger` context, a resource in the state) and exits 1; on a clean machine it prints nothing.
 
-`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits for Flux, runs `make k8s-down` every night at 02:30 WIB, on PRs that change the environment, and when started by hand; Flux then follows the PR's or the chosen branch.
+`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits until Flux has deployed everything in order (`scripts/k8s/flux-order.sh`), runs `make k8s-smoke` against it, then `make k8s-down`: every night at 02:30 WIB, on PRs that change the environment or what Flux deploys, and when started by hand; Flux then follows the PR's or the chosen branch.
+
+## `infrastructure/`: what Flux installs before the app
+
+The start of the reconciliation order (TRD §7.3), as Flux Kustomizations in `platform/clusters/local/infrastructure.yaml`:
+
+| Step | Path | What |
+| :--- | :--- | :--- |
+| `infra-controllers` | `infrastructure/controllers/` | cert-manager v1.21.3, CloudNativePG (chart 0.30.0), Strimzi 1.4.0, External Secrets 2.15.0: an `OCIRepository` (the chart from its OCI registry) and a `HelmRelease` each, CRDs installed and upgraded by the chart |
+| `infra-configs` | `infrastructure/configs/local/` (on `configs/base/`) | namespace `edge` and the Gateways `public`, `ops`; the secret store with K3.3 |
+
+Then `platform/clusters/local/apps.yaml`: `data` (`deploy/k8s/overlays/local/data`) and `apps-core` (`deploy/k8s/overlays/local/core`). Every step has `wait: true`, so it is Ready only when everything it applied is, and the next one starts only then.
 
 ## Tools
 

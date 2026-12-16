@@ -120,9 +120,13 @@ echo "== flux get all -A"
 flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
 cat "$work/flux-get-all.log"
 # READY is the fifth tab-separated column (SUSPENDED, the fourth, says False too).
-notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ' -)
-objs=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5' "$work/flux-get-all.log" | wc -l)
-check "every Flux object Ready ($objs objects, not ready: '$notready')" '[ "$objs" -ge 3 ] && [ -z "$notready" ]'
+# Only the bootstrap's own objects (the sync source and Kustomization
+# flux-system, the ledger-app source): what platform/clusters/local deploys
+# next (operators, the app, K3.1) is nightly-local.yml's test, not this one's.
+own='$1 !~ /^NAMESPACE/ && NF >= 5 && $2 ~ /\/(flux-system|ledger-app) *$/'
+notready=$(awk -F'\t' "$own"' { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ' -)
+objs=$(awk -F'\t' "$own" "$work/flux-get-all.log" | wc -l)
+check "Flux's own objects Ready ($objs objects, not ready: '$notready')" '[ "$objs" -ge 3 ] && [ -z "$notready" ]'
 
 echo "== plan again"
 set +e; terraform -chdir="$fx" plan -detailed-exitcode -no-color >"$work/replan.log" 2>&1; rc=$?; set -e

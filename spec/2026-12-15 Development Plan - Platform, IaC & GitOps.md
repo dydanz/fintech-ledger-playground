@@ -279,6 +279,8 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 - [ ] **Step 2:** Mutation: break one CNPG HelmRelease value; `infra-configs` and everything after stay not ready, and nothing in `apps-core` is touched.
 - [ ] **Step 3:** Commit `feat: platform controllers and the reconciliation order`.
 
+*(plan, K3.1: the chain is `infra-controllers` → `infra-configs` → `data` → `apps-core`; the `migrations` step comes with K3.4, which moves the Jobs out of the core overlay, and the `ClusterSecretStore` with K3.3, whose Terraform creates the namespace it reads. Charts come from OCI registries (`OCIRepository` + `chartRef`): cert-manager v1.21.3, CloudNativePG chart 0.30.0, Strimzi 1.4.0, ESO 2.15.0. The `migrate-core` and `kafka-init` Jobs lose their TTL and get `kustomize.toolkit.fluxcd.io/force: enabled`, so Flux neither reruns them at every reconcile nor sticks on an immutable change. Step 1 runs in `nightly-local.yml`, which now also runs `make k8s-smoke` on what Flux deployed: `scripts/k8s/flux-order.sh` compares each step's first object's creation with the step before's first `ReconciliationSucceeded` event (the Ready condition's time moves at every reconcile). `flux-bootstrap-it.sh` checks only Flux's own objects.)*
+
 #### Task K3.2: Data on operators
 
 **Files:**

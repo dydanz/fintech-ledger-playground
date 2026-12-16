@@ -16,8 +16,9 @@ CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Gro
 fail=0
 
 echo "== kubeconform (Kubernetes $K8S_VERSION)"
-# The app overlays, and each cluster's Flux entry point (platform/clusters/<env>, K2.3).
-mapfile -t overlays < <(find deploy/k8s/overlays platform/clusters -name kustomization.yaml -printf '%h\n' 2>/dev/null | sort)
+# The app overlays, each cluster's Flux entry point (platform/clusters/<env>,
+# K2.3) and the platform's own folders (platform/infrastructure, K3.1).
+mapfile -t overlays < <(find deploy/k8s/overlays platform/clusters platform/infrastructure -name kustomization.yaml -printf '%h\n' 2>/dev/null | sort)
 for o in "${overlays[@]}"; do
   if out=$(kustomize build "$o" | kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" -schema-location default -schema-location "$CRD_SCHEMAS" 2>&1); then
     echo "ok   $o: ${out##*$'\n'}"

@@ -1,5 +1,0 @@
-# Gateways only; the routes live with their services (deploy/k8s/base/routes).
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-- gateways.yaml
