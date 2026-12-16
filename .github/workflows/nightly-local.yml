@@ -78,7 +78,7 @@ jobs:
     - name: Reconciliation order (operators, Gateways, data, core)
       run: |
         SECONDS=0
-        scripts/k8s/flux-order.sh
+        WAIT=13m scripts/k8s/flux-order.sh
         echo "chain ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
     - name: make k8s-smoke (on what Flux deployed)

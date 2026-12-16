@@ -41,3 +41,6 @@ spec:
   values:
     crds:
       create: true
+    # MUTANT (do not merge): an operator image that doesn't exist.
+    image:
+      repository: ghcr.io/cloudnative-pg/cloudnative-pg-mutant-does-not-exist
