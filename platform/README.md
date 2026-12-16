@@ -50,7 +50,7 @@ make k8s-down                     # terraform destroy, then platform/scripts/lef
 
 `platform/scripts/leftovers.sh` prints each thing a destroy left (a container on the `kind` network, a `ledger-*` container, a load-balancer proxy, the `kind-ledger` context, a resource in the state) and exits 1; on a clean machine it prints nothing.
 
-`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits for Flux, runs `make k8s-down` every night at 02:30 WIB, and on PRs that change the environment (Flux then follows the PR's branch).
+`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits for Flux, runs `make k8s-down` every night at 02:30 WIB, on PRs that change the environment, and when started by hand; Flux then follows the PR's or the chosen branch.
 
 ## Tools
 
