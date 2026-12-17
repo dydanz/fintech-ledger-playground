@@ -388,8 +388,13 @@ func (k *kubeStack) start(svcs ...string) error {
 	return scaleUp(deploys...)
 }
 
+// kubeRouting is the ConfigMap that the ci overlay mounts in both MOM
+// instances in place of money-out-routing: deploy/e2e/money-out/routing.yaml,
+// the file composeStack edits.
+const kubeRouting = "money-out-routing-e2e"
+
 func (k *kubeStack) routing() ([]byte, error) {
-	return kubectl("-n", "money-out", "get", "configmap", "money-out-routing", "-o", `jsonpath={.data.routing\.yaml}`).Output()
+	return kubectl("-n", "money-out", "get", "configmap", kubeRouting, "-o", `jsonpath={.data.routing\.yaml}`).Output()
 }
 
 // setRouting replaces the ConfigMap, then nudges the kubelet (a pod
@@ -398,7 +403,7 @@ func (k *kubeStack) routing() ([]byte, error) {
 func (k *kubeStack) setRouting(b []byte) error {
 	since := time.Now().Add(-time.Second).UTC().Format(time.RFC3339)
 	patch, _ := json.Marshal(map[string]any{"data": map[string]string{"routing.yaml": string(b)}})
-	if err := kubeRun("-n", "money-out", "patch", "configmap", "money-out-routing", "--type=merge", "-p", string(patch)); err != nil {
+	if err := kubeRun("-n", "money-out", "patch", "configmap", kubeRouting, "--type=merge", "-p", string(patch)); err != nil {
 		return err
 	}
 	for _, svc := range []string{"money-out-middleware", "money-out-middleware-2"} {
