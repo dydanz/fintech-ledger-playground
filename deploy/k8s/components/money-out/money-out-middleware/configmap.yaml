@@ -1,0 +1,18 @@
+# money-out-middleware's non-secret settings (TRD §8.3): compose's values, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: money-out-middleware
+  labels:
+    app.kubernetes.io/name: money-out-middleware
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: money-out-middleware
+  MOM_HTTP_ADDR: ':8085'
+  MOM_ROUTING_FILE: /etc/money-out/routing.yaml
+  MOM_ROUTING_MODE: active
+  MOM_BANK_MIDDLEWARES: bank-middleware-a=http://bank-middleware-a:8086,bank-middleware-b=http://bank-middleware-b:8086,bank-middleware-c=http://bank-middleware-c:8086,bank-middleware-d=http://bank-middleware-d:8086
+  MOM_SIGNING_KEY_FILE: /keys/mom-signing.key
+  MOM_LEDGER_URL: http://ledger-api.core.svc.cluster.local:8081
+  KAFKA_BROKERS: ledger-kafka-bootstrap.data.svc.cluster.local:9092
+  LOG_LEVEL: info

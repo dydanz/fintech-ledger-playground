@@ -5,7 +5,9 @@
 #   2. kyverno test deploy/k8s/policies/tests (the policy unit checks);
 #   3. scripts/k8s/parity.py (every compose service has a counterpart);
 #   4. scripts/k8s/secret-classes.py (secrets only from External Secrets,
-#      configuration only in ConfigMaps, K3.3).
+#      configuration only in ConfigMaps, K3.3);
+#   5. scripts/k8s/render-apps.py (the ResourceSet apps, K3.5 and K3.6);
+#   6. the partner Gateway's address in bank-middleware-c's callback URL (K3.6).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # .github/workflows/k8s-manifests.yml installs the pinned versions.
 set -euo pipefail
@@ -41,6 +43,22 @@ python3 scripts/k8s/secret-classes.py || fail=1
 
 echo "== image automation (the ResourceSet apps rendered offline, K3.5)"
 CRD_SCHEMAS="$CRD_SCHEMAS" K8S_VERSION="$K8S_VERSION" python3 scripts/k8s/render-apps.py || fail=1
+
+echo "== partner Gateway address (K3.6)"
+# cloud-provider-kind names a Gateway's Envoy container kindccm-gw-<the first
+# 12 hex digits of sha256("<cluster>/<namespace>/<name>")>; bank-sim-c calls
+# bank-middleware-c back through it (deploy/k8s/overlays/local/money-out).
+cluster=$(sed -nE 's/^ *name *= *"([a-z0-9-]+)".*/\1/p' platform/terraform/envs/local/main.tf | head -1)
+want="kindccm-gw-$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "$cluster/edge/partner")"
+got=$(kustomize build deploy/k8s/overlays/local/money-out | python3 -c 'import sys,yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "bank-middleware-c":
+        print(d["data"]["BANK_C_CALLBACK_BASE_URL"])')
+if [ "$got" = "http://$want/callbacks/bank-c" ]; then
+  echo "ok   BANK_C_CALLBACK_BASE_URL $got (cluster $cluster, Gateway edge/partner)"
+else
+  echo "FAIL BANK_C_CALLBACK_BASE_URL is $got, want http://$want/callbacks/bank-c (cluster $cluster)"; fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"

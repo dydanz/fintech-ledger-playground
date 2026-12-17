@@ -1,0 +1,15 @@
+# ClusterIP only; the ops API is reached with kubectl port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: money-out-middleware
+  labels:
+    app.kubernetes.io/name: money-out-middleware
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  selector:
+    app.kubernetes.io/name: money-out-middleware
+  ports:
+  - name: http
+    port: 8085
+    targetPort: http

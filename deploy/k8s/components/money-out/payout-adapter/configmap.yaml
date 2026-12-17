@@ -1,0 +1,15 @@
+# payout-adapter's non-secret settings (TRD §8.3): compose's values, with in-cluster hostnames.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payout-adapter
+  labels:
+    app.kubernetes.io/name: payout-adapter
+    app.kubernetes.io/part-of: fintech-ledger
+data:
+  SERVICE_NAME: payout-adapter
+  PAYOUT_HTTP_ADDR: ':8087'
+  PAYOUT_ROUTE_HINT_CLIENTS: ''
+  PAYOUT_LEDGER_URL: http://ledger-api.core.svc.cluster.local:8081
+  KAFKA_BROKERS: ledger-kafka-bootstrap.data.svc.cluster.local:9092
+  LOG_LEVEL: info

@@ -154,15 +154,17 @@ k8s-smoke: ## the five smokes against the kind cluster (make k8s-up, then script
 #                  loaded, tag ci) instead of overlays/local/core
 #   LOAD_IMAGES=1  load the images `make images` built (IMAGE_TAG, default main)
 #                  and keep their tags (no GHCR digest pins, K3.5)
+#   MONEY_OUT=0    without the money-out component and the bank simulators
+#                  (K3.6); its database and topics stay
 #   STATUS_TOKEN_FILE=<path outside the repo>  a GitHub token: Flux posts each
 #                  Kustomization's rollout as a commit status local/<name> (K3.5)
 K8S_ENV := platform/terraform/envs/local
-K8S_VARS = $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false) $(if $(STATUS_TOKEN_FILE),-var github_status_token_file=$(STATUS_TOKEN_FILE))
-k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, APPS_OVERLAY=ci, LOAD_IMAGES=1, STATUS_TOKEN_FILE=)
+K8S_VARS = $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false) $(if $(filter 0,$(MONEY_OUT)),-var money_out=false) $(if $(STATUS_TOKEN_FILE),-var github_status_token_file=$(STATUS_TOKEN_FILE))
+k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, APPS_OVERLAY=ci, LOAD_IMAGES=1, MONEY_OUT=0, STATUS_TOKEN_FILE=)
 	terraform -chdir=$(K8S_ENV) init -input=false -no-color >/dev/null
 	terraform -chdir=$(K8S_ENV) apply -auto-approve -input=false -no-color $(K8S_VARS)
 	KUBECONFIG=$(CURDIR)/.local/kubeconfig kubectl config use-context kind-ledger >/dev/null
-	@if [ "$(LOAD_IMAGES)" = 1 ]; then scripts/k8s/kind-load.sh; fi
+	@if [ "$(LOAD_IMAGES)" = 1 ]; then MONEY_OUT=$(MONEY_OUT) APPS_OVERLAY=$(APPS_OVERLAY) scripts/k8s/kind-load.sh; fi
 	@echo "k8s-up: OK. export KUBECONFIG=$(CURDIR)/.local/kubeconfig"
 
 k8s-down: ## destroy the local kind cluster (terraform destroy), then platform/scripts/leftovers.sh must find nothing

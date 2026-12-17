@@ -4,10 +4,10 @@ How the app runs on Kubernetes: what is where under `deploy/k8s/`, and how to
 check and apply it. The design is the
 [Platform TRD](<../2026-12-13 TRD - Platform, IaC & GitOps.md>); the order of work is the
 [development plan](<../2026-12-15 Development Plan - Platform, IaC & GitOps.md>).
-This page grows with each phase. It describes **K1.3–K3.2**: a kind cluster
+This page grows with each phase. It describes **K1.3–K3.6**: a kind cluster
 made by Terraform (`make k8s-up`, K2.4) with Flux, which deploys the
-operators, the Gateways, the data stores and the core services from Git in
-order (K3.1). Since K3.2 Postgres and Kafka run on their operators, so the
+operators, the Gateways, the data stores, the schema, the core services and
+the money-out component from Git in order (K3.1–K3.6). Since K3.2 Postgres and Kafka run on their operators, so the
 app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 
 ## Layout
@@ -17,17 +17,20 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `deploy/k8s/base/<service>/` | One directory per core service (`iam-api`, `ledger-api`, `ledger-worker`, `fraud-engine`, `ledger-console`): Deployment, ConfigMap, ServiceAccount, and a Service (the three with an API) and a PodDisruptionBudget (those with 2 replicas), and an `ExternalSecret` for its Secret (K3.3). No namespace or image tag. |
 | `deploy/k8s/migrations/` | The schema step, outside `base` since K3.4: Job `migrate-core` (init containers `baseline`, compose's `migrate-baseline`, and `migrate`, then container `migrate-payout`) and Job `migrate-money-out`, on the `ledger-migrations` image; their ServiceAccount and `ExternalSecret`. |
 | `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images; their Secrets as `ExternalSecret`s (`externalsecrets.yaml`: `postgres-app`, CNPG's basic-auth Secret for `auth`; `redis` and `redis-acl`, Redis's `users.acl` rendered from the four passwords; `archive-store`, versitygw's keys). The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). |
+| `deploy/k8s/components/money-out/` | The money-out component (K3.6, TRD §8.4), compose's profile `money-out`: `money-out-middleware` and `payout-adapter` (2 replicas, PDBs) and `bank-middleware-a…d` (1 each, TRD §16 R7), each with its ConfigMap, Service, ServiceAccount and `ExternalSecret`s (its tokens; the generated keys it reads as files under `/keys`); `routes/`: bank-middleware-c's callback path on Gateway `partner`; and `config/money-out` (MOM's `routing.yaml` as the ConfigMap `money-out-routing`). A Kustomize `Component`, without namespace or image tags. |
+| `deploy/k8s/partners-sim/` | `bank-sim-a…d` (one `bank-simulator` image), for the component's bank middlewares; namespace `partners` locally until K5.3 (plan amendment 3). |
 | `deploy/k8s/tests/prune-keeps-state/` | Test fixture: the local data overlay without the `Cluster`, the `Database` and the topics, for `scripts/k8s/prune-keeps-state.sh`. |
 | `deploy/k8s/overlays/local/migrations/` | Namespace `core` (created by this step, the first in it) and the migrations image tag. |
 | `deploy/k8s/overlays/local/core/` | Image tags, one replica each, in namespace `core`. |
+| `deploy/k8s/overlays/local/money-out/`, `overlays/local/partners/` | Namespaces `money-out` and `partners`, image tags, one MOM and one payout-adapter, and bank-middleware-c's callback URL (the `partner` Gateway's container name, below). |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
-| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
+| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
-| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`; `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
+| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
@@ -75,10 +78,10 @@ same in every environment; only the store changes:
 
 `scripts/k8s/secret-classes.py` (in `make k8s-lint`) keeps the two apart:
 every `.env.example` key is in a ConfigMap or read from the store, never
-both, never neither (the money-out and Grafana keys wait for K3.6 and K3.8);
+both, never neither (the Grafana keys wait for K3.8);
 no ConfigMap entry holds a secret by name, value, token hash or URL
 password; and every key an `ExternalSecret` reads is one the local store
-seeds. `make k8s-secrets-check` (nightly) checks the store is Ready, every
+seeds, or one of the four files in `money-out-keys`. `make k8s-secrets-check` (nightly) checks the store is Ready, every
 `ExternalSecret` is `SecretSynced`, and that the generated keys are in no
 object of Git's history (a full clone) or the working tree.
 
@@ -232,6 +235,9 @@ reviewed and merged like code, so production never follows a moving tag.
 | iam-api | Gateway `public`: `docker port $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.gateway.name=ledger/edge/public) 80` | Public API. |
 | ledger-console | `kubectl -n core port-forward svc/ledger-console 8090` → `http://localhost:8090` | It answers only on the hosts in `CONSOLE_ALLOWED_HOSTS` (host and port, a DNS-rebinding guard), and the `ops` Gateway's local port changes. Through `ops` it answers `/healthz` and refuses the rest with `host_not_allowed`. |
 | ledger-api | `kubectl -n core port-forward svc/ledger-api 8081` | Internal by design: no route. |
+| money-out-middleware | `kubectl -n money-out port-forward svc/money-out-middleware 8085` (ops API, `Authorization: Bearer dev-ops-token`) | Internal, as its `127.0.0.1` binding in compose. |
+| payout-adapter | `kubectl -n money-out port-forward svc/payout-adapter 8087` | Internal. |
+| bank-middleware-c's callbacks | Gateway `partner`, `/callbacks/bank-c` only | The banks' way in (TRD §5.4). |
 
 ### `make k8s-smoke`
 
@@ -261,6 +267,53 @@ change`) and `apps-core` stayed Ready. Migrations must be expand-only while
 the previous release runs: Operations Guide §3 and the `migrations compat`
 workflow.
 
+### Money-out (K3.6, TRD §8.4)
+
+The component is on by default: Flux's `partners` (the bank simulators)
+starts after `infra-configs`, and `apps-money-out` (`overlays/local/money-out`)
+after `apps-core` and `partners`. `make k8s-up MONEY_OUT=0` writes
+`money_out: disabled` to `flux-runtime-info`; the `ResourceSet` `apps` then
+renders neither Kustomization, and Flux deletes their workloads and the two
+namespaces. What the component uses but doesn't own stays: the `money_out`
+database (a CNPG `Database` in `data`), the five money-out topics, and the
+schemas (`migrations`). `make k8s-up` turns it back on; MOM finds its
+transfers as they were. `APPS_OVERLAY=ci` turns it off until K3.7 gives
+`overlays/ci` the component.
+
+MOM reads `routing.yaml` from the ConfigMap `money-out-routing`, generated
+from `config/money-out/routing.yaml` (the file compose mounts) without a name
+hash and mounted as a directory: a merged change reaches the pods within a
+minute or so and MOM reloads it, keeping the live chain if it doesn't
+validate, as under compose.
+
+Bank C calls bank-middleware-c back (ACK-1, ACK-2) through the Gateway
+`partner`, not straight into `money-out` (TRD §5.4, §11.3). Locally the
+simulator reaches that Gateway by the name of its Envoy container on the kind
+network: cloud-provider-kind names it `kindccm-gw-` and the first 12 hex
+digits of `sha256("ledger/edge/partner")`, and kind forwards Docker's DNS to
+the pods. `make k8s-lint` checks the name in the overlay; a cloud overlay
+puts the public hostname there instead.
+
+`scripts/k8s/money-out-check.sh` (nightly-local):
+
+- `payouts`: both Kustomizations Ready, every Deployment Available, every
+  `ExternalSecret` synced; from namespace `partners`, `/callbacks/bank-c` on
+  the Gateway reaches bank-middleware-c and any other path is a 404; then
+  `scripts/load/money-out.js` in a k6 pod at 1/s for 30 s through
+  payout-adapter from 2 accounts, and every payout read back with
+  `GET /transfers/{id}` until it is `SUCCEEDED` or `FAILED` with the core's
+  acknowledgement (at least one `SUCCEEDED`, none in review). fraud-engine's
+  payout rule (10 payouts or 500 M IDR an hour per account, as in compose)
+  freezes both accounts during the run, so the later payouts are refused by
+  the core (`account_frozen`, stage `REFUSED`, no command to MOM): those must
+  follow a `fraud.decision` freeze, and k6's own thresholds (every payout
+  `201`) are off. It prints the outcomes by bank middleware and rail.
+- `off` (after `make k8s-up MONEY_OUT=0`): the Kustomizations and namespaces
+  are gone, `apps-core` is Ready, and the database, its transfers and the
+  topics are still there.
+- `on` (after `make k8s-up`): the component is Ready again and MOM serves the
+  same transfers in the same states.
+
 ### In CI
 
 `.github/workflows/kind-e2e.yml` runs on every PR that touches the
@@ -289,3 +342,8 @@ GHCR's images every night and on PRs that change the environment, and adds
 - The dev keys (`money-out-keys-init`) are made by the secret store's
   keygen Job, once per cluster.
 - versitygw runs as uid 65532 instead of root.
+- The bank simulators are pods in namespace `partners` (compose: services on
+  the default network), and bank C's callbacks come through the `partner`
+  Gateway instead of straight to `bank-middleware-c:8086`.
+- MOM's `routing.yaml` is a ConfigMap (the same file); compose mounts the
+  directory.

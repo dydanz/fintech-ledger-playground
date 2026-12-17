@@ -1,4 +1,5 @@
-# Unit check of common-rules against the base manifests (plan task K1.3).
+# Unit check of common-rules against the base manifests (plan task K1.3),
+# the money-out component and the bank simulators (K3.6).
 # Every app workload passes every rule; bad-example fails every rule.
 # Run: kyverno test deploy/k8s/policies/tests
 apiVersion: cli.kyverno.io/v1alpha1
@@ -14,6 +15,16 @@ resources:
 - ../../../base/fraud-engine/deployment.yaml
 - ../../../base/ledger-console/deployment.yaml
 - ../../../migrations/jobs.yaml
+- ../../../components/money-out/money-out-middleware/deployment.yaml
+- ../../../components/money-out/payout-adapter/deployment.yaml
+- ../../../components/money-out/bank-middleware-a/deployment.yaml
+- ../../../components/money-out/bank-middleware-b/deployment.yaml
+- ../../../components/money-out/bank-middleware-c/deployment.yaml
+- ../../../components/money-out/bank-middleware-d/deployment.yaml
+- ../../../partners-sim/bank-sim-a/deployment.yaml
+- ../../../partners-sim/bank-sim-b/deployment.yaml
+- ../../../partners-sim/bank-sim-c/deployment.yaml
+- ../../../partners-sim/bank-sim-d/deployment.yaml
 - bad-deployment.yaml
 results:
 - policy: common-rules
@@ -25,6 +36,16 @@ results:
   - ledger-worker
   - fraud-engine
   - ledger-console
+  - money-out-middleware
+  - payout-adapter
+  - bank-middleware-a
+  - bank-middleware-b
+  - bank-middleware-c
+  - bank-middleware-d
+  - bank-sim-a
+  - bank-sim-b
+  - bank-sim-c
+  - bank-sim-d
   result: pass
 - policy: common-rules
   rule: autogen-run-as-non-root
@@ -48,6 +69,16 @@ results:
   - ledger-worker
   - fraud-engine
   - ledger-console
+  - money-out-middleware
+  - payout-adapter
+  - bank-middleware-a
+  - bank-middleware-b
+  - bank-middleware-c
+  - bank-middleware-d
+  - bank-sim-a
+  - bank-sim-b
+  - bank-sim-c
+  - bank-sim-d
   result: pass
 - policy: common-rules
   rule: autogen-read-only-root-filesystem
@@ -71,6 +102,16 @@ results:
   - ledger-worker
   - fraud-engine
   - ledger-console
+  - money-out-middleware
+  - payout-adapter
+  - bank-middleware-a
+  - bank-middleware-b
+  - bank-middleware-c
+  - bank-middleware-d
+  - bank-sim-a
+  - bank-sim-b
+  - bank-sim-c
+  - bank-sim-d
   result: pass
 - policy: common-rules
   rule: autogen-no-privilege-escalation
@@ -94,6 +135,16 @@ results:
   - ledger-worker
   - fraud-engine
   - ledger-console
+  - money-out-middleware
+  - payout-adapter
+  - bank-middleware-a
+  - bank-middleware-b
+  - bank-middleware-c
+  - bank-middleware-d
+  - bank-sim-a
+  - bank-sim-b
+  - bank-sim-c
+  - bank-sim-d
   result: pass
 - policy: common-rules
   rule: autogen-drop-all-capabilities
@@ -117,6 +168,16 @@ results:
   - ledger-worker
   - fraud-engine
   - ledger-console
+  - money-out-middleware
+  - payout-adapter
+  - bank-middleware-a
+  - bank-middleware-b
+  - bank-middleware-c
+  - bank-middleware-d
+  - bank-sim-a
+  - bank-sim-b
+  - bank-sim-c
+  - bank-sim-d
   result: pass
 - policy: common-rules
   rule: autogen-resource-limits

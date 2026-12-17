@@ -1,0 +1,18 @@
+# routing.yaml as the ConfigMap money-out-routing, for the money-out component
+# (deploy/k8s/components/money-out): one file for compose (mounted from here)
+# and Kubernetes. No name hash: the pods mount it as a directory, the kubelet
+# updates the file when Flux applies a change, and MOM reloads it
+# (MOM_ROUTING_RELOAD), keeping the live chain if the new one is invalid, as
+# under compose. A Kustomize root can't read files above itself, so the
+# component includes this directory instead (plan amendment 7's pattern).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/name: money-out-middleware
+    app.kubernetes.io/part-of: fintech-ledger
+configMapGenerator:
+- name: money-out-routing
+  files:
+  - routing.yaml

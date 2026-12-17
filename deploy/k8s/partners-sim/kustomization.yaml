@@ -1,0 +1,11 @@
+# The test-only bank simulators (money-out plan M2.1), one per stub bank
+# contract, for the money-out component's bank middlewares. Without namespace
+# or image tag: overlays/<env>/partners adds those. Local only: in the cloud
+# the bank middlewares call the simulators' replacements (K5.3, K6).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- bank-sim-a
+- bank-sim-b
+- bank-sim-c
+- bank-sim-d

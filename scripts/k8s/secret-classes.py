@@ -32,14 +32,12 @@ import yaml
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 STORE = "app-secrets"
 SEED = "platform/terraform/envs/local/seed-secrets.tf"
+# The keys generated in the cluster (bank-simulator keygen, K3.3): the remote
+# Secret money-out-keys and the files in it, read as files (K3.6).
+GENERATED = ("money-out-keys", {"bank-a-partner.key", "bank-a-partner.pub", "mom-signing.key", "mom-public.keys"})
 
 # Keys whose service isn't on Kubernetes yet: in neither place until then.
 LATER = {
-    "MOM_CLIENTS": "K3.6 money-out",
-    "MOM_LEDGER_TOKEN": "K3.6 money-out",
-    "PAYOUT_CLIENTS": "K3.6 money-out",
-    "PAYOUT_LEDGER_TOKEN": "K3.6 money-out",
-    "PAYOUT_ROUTE_HINT_CLIENTS": "K3.6 money-out",
     "GRAFANA_ADMIN_USER": "K3.8 observability",
     "GRAFANA_ADMIN_PASSWORD": "K3.8 observability",
 }
@@ -113,6 +111,10 @@ def main(argv):
                 prop = d.get("remoteRef", {}).get("property")
                 if not prop:
                     problems.append(f"{here}: {d.get('secretKey')} reads a whole remote Secret; name its property (rule 2)")
+                    continue
+                if d.get("remoteRef", {}).get("key") == GENERATED[0]:
+                    if prop not in GENERATED[1]:
+                        problems.append(f"{here}: reads {prop} from {GENERATED[0]}, which holds only {sorted(GENERATED[1])} (rule 2)")
                     continue
                 if prop not in seeded:
                     problems.append(f"{here}: reads {prop}, which {SEED} doesn't seed (rule 2)")

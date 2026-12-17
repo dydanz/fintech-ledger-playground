@@ -117,6 +117,12 @@ fs get deploy -o custom-columns=NAME:.metadata.name,IMAGE:.spec.template.spec.co
 fs get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
 
 echo "== flux get all -A"
+# A Kustomization reads Ready=Unknown ("Reconciliation in progress") for the
+# few seconds of each routine reconcile (every interval, and on each event of
+# what it applies): wait for the bootstrap's own objects to settle before
+# reading the table, so a snapshot mid-reconcile isn't counted as not Ready
+# (K3.6's dry run hit one). A real failure stays not Ready and fails below.
+fs wait --for=condition=Ready kustomization/flux-system gitrepository/flux-system gitrepository/ledger-app --timeout=300s >/dev/null 2>&1 || true
 flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
 cat "$work/flux-get-all.log"
 # READY is the fifth tab-separated column (SUSPENDED, the fourth, says False too).

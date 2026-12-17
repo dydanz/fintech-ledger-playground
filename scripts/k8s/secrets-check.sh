@@ -23,7 +23,9 @@ CLUSTER=ledger
 STORE=app-secrets
 KEYS_NS=local-secrets
 KEYS_SECRET=money-out-keys
-MIN_SYNCED="${MIN_SYNCED:-10}"   # 6 in core, 4 in data
+# 6 in core, 4 in data; with the money-out component (K3.6) 11 in money-out
+# and 5 in partners.
+MIN_SYNCED="${MIN_SYNCED:-}"
 WORK=.local/secrets-check
 fail=0
 
@@ -47,6 +49,10 @@ if [ -z "$keys_json" ]; then
   fi
 
   echo "== ExternalSecrets"
+  if [ -z "$MIN_SYNCED" ]; then
+    MIN_SYNCED=10
+    [ "$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null)" = disabled ] || MIN_SYNCED=26
+  fi
   # NAMESPACE NAME READY REASON
   rows=$(kubectl get externalsecrets -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{" "}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}')
   synced=0
