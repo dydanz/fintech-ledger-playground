@@ -1,9 +1,10 @@
-# infra-configs on the local kind cluster: the Gateways in namespace `edge`,
-# on GatewayClass `cloud-provider-kind` (the kind-cluster module runs it).
-# Flux applies it (Kustomization infra-configs, platform/clusters/local).
+# infra-configs on the local kind cluster, applied by Flux (Kustomization
+# infra-configs, platform/clusters/local) once the operators are Ready:
+# - edge/: the Gateways;
+# - secret-store.yaml: the ClusterSecretStore every ExternalSecret reads
+#   (K3.3). Cluster-scoped, so it stays out of edge/'s namespace.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: edge
 resources:
-- namespace-edge.yaml
-- ../base
+- edge
+- secret-store.yaml

@@ -375,7 +375,7 @@ Notes:
 
 | Environment | Store | Authentication |
 | :--- | :--- | :--- |
-| local | ESO `kubernetes` provider *(plan)*, reading a `local-secrets` namespace that `envs/local` seeds with the dev values from `.env.example` (already public, never real) and the keys generated for this cluster. A `fake` store would keep its values in Git, where generated keys can't go. | a ServiceAccount that reads `local-secrets` only |
+| local | ESO `kubernetes` provider *(plan)*, reading a `local-secrets` namespace that `envs/local` seeds with the dev values from `.env.example` (already public, never real) and the keys generated for this cluster. A `fake` store would keep its values in Git, where generated keys can't go. *(plan, K3.3: `ClusterSecretStore` `app-secrets`, the same name in every environment.)* | a ServiceAccount that may only `get` the store's two Secrets |
 | GKE | Secret Manager | Workload Identity |
 | EKS | Secrets Manager | EKS Pod Identity |
 

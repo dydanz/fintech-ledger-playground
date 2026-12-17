@@ -1,13 +1,15 @@
-# The laptop environment, every night on a runner (plan K2.4, K3.1, K3.2, TRD
-# §6.3, §7.3, §7.6, §19): `make k8s-up` (platform/terraform/envs/local:
-# kind-cluster + Flux following main); Flux deploys everything from Git in the
-# reconciliation order (operators, Gateways, data, core;
-# scripts/k8s/flux-order.sh checks it); the five smokes against what Flux
+# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.3, TRD
+# §6.3, §7.3, §7.6, §10, §19): `make k8s-up` (platform/terraform/envs/local:
+# kind-cluster, the local secret store, Flux following main); Flux deploys
+# everything from Git in the reconciliation order (operators, Gateways and the
+# ClusterSecretStore, data, core; scripts/k8s/flux-order.sh checks it); every
+# Secret synced by External Secrets and the generated keys nowhere in Git's
+# history (scripts/k8s/secrets-check.sh); the five smokes against what Flux
 # deployed; `make test-integration` against the cluster's Postgres, Kafka and
 # Redis (scripts/k8s/test-integration.sh); a commit that drops the database
 # and the topics must leave them and their data (prune-keeps-state.sh);
-# `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR that changes the
-# environment or what Flux deploys runs it too, with Flux following the PR's
+# `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR
+# that changes the environment or what Flux deploys runs it too, with Flux following the PR's
 # branch (images: GHCR's `main`). On failure the cluster's state and the logs
 # are printed and kept as an artifact.
 name: nightly-local
@@ -51,6 +53,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+        fetch-depth: 0   # secrets-check.sh searches every commit
 
     - name: Install the pinned tools (platform/mise.toml)
       uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
@@ -89,6 +92,9 @@ jobs:
         scripts/k8s/flux-order.sh
         echo "chain ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+    - name: Secrets through External Secrets; generated keys not in Git
+      run: make k8s-secrets-check
+
     - name: make k8s-smoke (on what Flux deployed)
       run: make k8s-smoke
 
@@ -114,11 +120,12 @@ jobs:
         mkdir -p .local/nightly
         scripts/k8s/dump.sh .local/nightly/k8s-dump || true
         kubectl -n flux-system get fluxinstance,gitrepositories,kustomizations -o yaml > .local/nightly/flux.yaml 2>&1 || true
+        kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
         cp -r .local/k8s-smoke .local/k8s-it .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
-        for ns in flux-operator-bootstrap flux-system; do
+        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets; do
           echo "::group::$ns: pods and events"
           kubectl -n "$ns" get pods -o wide || true
           kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -40 || true
@@ -126,6 +133,10 @@ jobs:
         done
         echo "::group::bootstrap Job pods' logs"
         kubectl -n flux-operator-bootstrap logs -l job-name=flux-operator-bootstrap --all-containers --prefix --tail=60 || true
+        echo "::endgroup::"
+        echo "::group::External Secrets"
+        kubectl get clustersecretstores,externalsecrets -A -o wide || true
+        kubectl -n local-secrets logs job/keygen --all-containers --prefix || true
         echo "::endgroup::"
         echo "::group::Flux objects"
         flux get all -A || true

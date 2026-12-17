@@ -10,7 +10,8 @@
 # "no change".
 #
 # The Secret `migrations` holds DATABASE_URL (for migrate) and PGHOST, PGUSER,
-# PGPASSWORD, PGDATABASE (for psql in baseline.sh); each overlay provides it.
+# PGPASSWORD, PGDATABASE (for psql in baseline.sh), written by External Secrets
+# from externalsecret.yaml.
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
 - deployment.yaml
 - configmap.yaml
+- externalsecret.yaml
 - serviceaccount.yaml
 - service.yaml
 - pdb.yaml

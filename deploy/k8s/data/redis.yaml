@@ -1,7 +1,8 @@
 # Redis 7.4 with the same four ACL users as compose's command line (iam,
 # guard, ledger, fraud; `default` off), read from the file `users.acl` in the
-# Secret `redis-acl`. REDISCLI_AUTH (the iam user's password, for the probe)
-# comes from the Secret `redis`. A StatefulSet on the data node (TRD §9).
+# Secret `redis-acl`, rendered by an ExternalSecret from the four passwords
+# (externalsecrets.yaml). REDISCLI_AUTH (the iam user's password, for the
+# probe) comes from the Secret `redis`. A StatefulSet on the data node (TRD §9).
 apiVersion: v1
 kind: Service
 metadata:

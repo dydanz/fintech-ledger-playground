@@ -9,12 +9,12 @@ platform/
   mise.toml            pinned tools (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign)
   terraform/
     .tflint.hcl        tflint for every module and environment
-    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3); gke/eks/network/data/ci-oidc (K6)
+    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3); gke/eks/network/data/ci-oidc (K6)
     envs/              local (K2.4); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
   clusters/            local (K2.3), gke-dev, eks-dev: what Flux syncs
-  infrastructure/      what Flux installs before the app (K3.1): controllers/ (operators), configs/{base,local}/ (Gateways)
+  infrastructure/      what Flux installs before the app (K3.1): controllers/ (operators), configs/{base,local}/ (Gateways, the secret store)
 ```
 
 ### `modules/kind-cluster`
@@ -35,13 +35,23 @@ Flux on any cluster (TRD §6.2, §7.2), the same module for every environment. I
 
 `scripts/tf/flux-bootstrap-it.sh` creates a cluster and bootstraps Flux 2.9 in one apply (`tests/integration/flux-bootstrap`), then checks: the Job succeeded and removed its RBAC, Flux owns the `FluxInstance` and follows the branch, Flux upgraded itself to Git's version, Flux's own objects Ready (what `platform/clusters/local` deploys next is the nightly's test), a second plan has no changes, re-running the Job changes nothing; then destroys. CI runs it in `terraform.yml`'s `flux-bootstrap` job.
 
+### `modules/local-secrets`
+
+The local cluster's secret store (TRD §10, K3.3): what Secret Manager or Secrets Manager hold in the cloud, as Secrets in namespace `local-secrets` that External Secrets' `kubernetes` provider reads (the `ClusterSecretStore` `app-secrets` in `infrastructure/configs/local`).
+
+- Secret `app-env`: one entry per key of input `keys`, its value from input `dotenv` (`.env.example`), else from a `${KEY:-default}` in input `compose` (`docker-compose.yml`). A key in neither fails the plan. Public dev values only, so they may sit in the local state.
+- Secret `money-out-keys`: a Job runs `bank-simulator keygen` into a memory-backed volume, then kubectl (in Flux Operator's bootstrap image, pinned by digest) stores the files unless the Secret exists. Terraform never sees the keys; `make k8s-secrets-check` shows they are in no commit.
+- ServiceAccount `eso-reader`: `get` on those two Secrets only (the store's identity). The namespace enforces the `restricted` Pod Security level.
+
+`tests/local_secrets.tftest.hcl` checks the values come from the repository's files (and `.env.example` wins), a missing key or a key that isn't an env name fails, the reader's RBAC, and that the keys are made in the cluster.
+
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 
-The laptop cluster (TRD §6.3): `kind-cluster` plus `flux-bootstrap`, Flux following `main`. State is a local file in this directory, never shared. The kubeconfig is the repository's `.local/kubeconfig`.
+The laptop cluster (TRD §6.3): `kind-cluster`, `local-secrets` (the secret store External Secrets reads, `seed-secrets.tf`, K3.3) and `flux-bootstrap`, Flux following `main`. State is a local file in this directory, never shared. The kubeconfig is the repository's `.local/kubeconfig`.
 
 ```bash
 cd platform && mise install && cd ..
-make k8s-up                       # cluster, registry, cloud-provider-kind, Flux (about 2 minutes on a runner)
+make k8s-up                       # cluster, registry, cloud-provider-kind, secret store, Flux (about 2 minutes on a runner)
 export KUBECONFIG=$PWD/.local/kubeconfig
 flux get all -A
 make k8s-down                     # terraform destroy, then platform/scripts/leftovers.sh must find nothing
@@ -51,7 +61,7 @@ make k8s-down                     # terraform destroy, then platform/scripts/lef
 
 `platform/scripts/leftovers.sh` prints each thing a destroy left (a container on the `kind` network, a `ledger-*` container, a load-balancer proxy, the `kind-ledger` context, a resource in the state) and exits 1; on a clean machine it prints nothing.
 
-`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits until Flux has deployed everything in order (`scripts/k8s/flux-order.sh`), runs `make k8s-smoke` against it, `make k8s-test-integration` against its Postgres, Kafka and Redis, and `scripts/k8s/prune-keeps-state.sh` (a commit that drops the database and the topics deletes nothing, TRD §7.6), then `make k8s-down`: every night at 02:30 WIB, on PRs that change the environment or what Flux deploys, and when started by hand; Flux then follows the PR's or the chosen branch.
+`.github/workflows/nightly-local.yml` runs `make k8s-up`, waits until Flux has deployed everything in order (`scripts/k8s/flux-order.sh`), runs `make k8s-secrets-check` (every Secret synced by External Secrets, the generated keys in no commit), `make k8s-smoke` against it, `make k8s-test-integration` against its Postgres, Kafka and Redis, and `scripts/k8s/prune-keeps-state.sh` (a commit that drops the database and the topics deletes nothing, TRD §7.6), then `make k8s-down`: every night at 02:30 WIB, on PRs that change the environment or what Flux deploys, and when started by hand; Flux then follows the PR's or the chosen branch.
 
 ## `infrastructure/`: what Flux installs before the app
 
@@ -60,7 +70,7 @@ The start of the reconciliation order (TRD §7.3), as Flux Kustomizations in `pl
 | Step | Path | What |
 | :--- | :--- | :--- |
 | `infra-controllers` | `infrastructure/controllers/` | cert-manager v1.21.3, CloudNativePG (chart 0.30.0), Strimzi 1.4.0, External Secrets 2.15.0: an `OCIRepository` (the chart from its OCI registry) and a `HelmRelease` each, CRDs installed and upgraded by the chart |
-| `infra-configs` | `infrastructure/configs/local/` (on `configs/base/`) | namespace `edge` and the Gateways `public`, `ops`; the secret store with K3.3 |
+| `infra-configs` | `infrastructure/configs/local/` (on `configs/base/`) | namespace `edge` and the Gateways `public`, `ops`; the `ClusterSecretStore` `app-secrets` (K3.3: External Secrets' `kubernetes` provider on namespace `local-secrets`, which `envs/local` seeds) |
 
 Then `platform/clusters/local/apps.yaml`: `data` (`deploy/k8s/overlays/local/data`) and `apps-core` (`deploy/k8s/overlays/local/core`). Every step has `wait: true`, so it is Ready only when everything it applied is, and the next one starts only then.
 
