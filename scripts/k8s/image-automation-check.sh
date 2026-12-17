@@ -107,14 +107,16 @@ if [ "$PIN" = 1 ]; then
     bad "no earlier iam-api main-SHA-TIME tag with another digest on GHCR"
   else
     echo "   previous release: iam-api:$prev"
+    # JSON patches: a merge patch can't remove the pin; the map keeps about,
+    # as pins.yaml does.
     restore() {
-      kubectl -n flux-system patch resourcesetinputprovider pins --type merge -p '{"spec":{"defaultValues":{}}}' >/dev/null 2>&1 || true
+      kubectl -n flux-system patch resourcesetinputprovider pins --type json -p '[{"op":"replace","path":"/spec/defaultValues","value":{"about":"rollback pins, see the comment above"}}]' >/dev/null 2>&1 || true
       flux resume kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
     }
     trap restore EXIT
     flux suspend kustomization flux-system >/dev/null
     t0=$(now); SECONDS=0
-    kubectl -n flux-system patch resourcesetinputprovider pins --type merge -p "{\"spec\":{\"defaultValues\":{\"iam-api\":\"$prev\"}}}" >/dev/null
+    kubectl -n flux-system patch resourcesetinputprovider pins --type json -p "[{\"op\":\"add\",\"path\":\"/spec/defaultValues/iam-api\",\"value\":\"$prev\"}]" >/dev/null
     echo "   $t0 pins: iam-api: $prev"
     until [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:$prev" ] || [ "$SECONDS" -gt 300 ]; do sleep 3; done
     t1=$(now)
@@ -124,7 +126,7 @@ if [ "$PIN" = 1 ]; then
       bad "iam-api didn't roll back to :$prev within 5 min (runs $(workload_image iam-api))"
     fi
     SECONDS=0
-    kubectl -n flux-system patch resourcesetinputprovider pins --type merge -p '{"spec":{"defaultValues":{}}}' >/dev/null
+    kubectl -n flux-system patch resourcesetinputprovider pins --type json -p '[{"op":"replace","path":"/spec/defaultValues","value":{"about":"rollback pins, see the comment above"}}]' >/dev/null
     echo "   $(now) pins: none"
     until [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@${DIGEST[iam-api]}" ] || [ "$SECONDS" -gt 300 ]; do sleep 3; done
     if [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@${DIGEST[iam-api]}" ] && kubectl -n core rollout status deployment/iam-api --timeout=5m >/dev/null; then
@@ -134,10 +136,11 @@ if [ "$PIN" = 1 ]; then
     fi
     trap - EXIT
     restore
-    if kubectl -n flux-system wait --for=condition=Ready kustomization/apps-core --timeout=5m >/dev/null 2>&1; then
-      ok "apps-core Ready, flux-system resumed"
+    flux reconcile kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
+    if kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system kustomization/apps-core --timeout=5m >/dev/null 2>&1; then
+      ok "flux-system resumed and Ready (pins.yaml applied again), apps-core Ready"
     else
-      bad "apps-core not Ready after the pin test"
+      bad "flux-system or apps-core not Ready after the pin test: $(kubectl -n flux-system get kustomization flux-system -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
     fi
   fi
 fi

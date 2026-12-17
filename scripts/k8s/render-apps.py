@@ -136,6 +136,8 @@ def main():
             bad(f"{n}: label image-automation.ledger/state: enabled missing (the ResourceSet selects by it)")
     if pins_rsip["metadata"].get("labels", {}).get("image-automation.ledger/state") != "enabled" or pins_rsip["spec"].get("type") != "Static":
         bad("pins: must be a Static provider with label image-automation.ledger/state: enabled")
+    for key in sorted(set(pins_rsip["spec"].get("defaultValues") or {}) - set(names) - {"about"}):
+        bad(f"pins.yaml: {key} isn't an image with a provider (a typo would pin nothing)")
     for img in sorted(used - set(names)):
         bad(f"{PREFIX}{img} is deployed but has no provider image-{img}")
     for img in sorted(set(names) - used):
@@ -161,7 +163,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, ".local") if os.path.isdir(os.path.join(ROOT, ".local")) else None) as tmp:
         enabled = substitute(rs_doc, {})
         # 2. no pins (the committed pins.yaml, and an empty one)
-        committed = pins_rsip["spec"].get("defaultValues") or {}
+        committed = {k: v for k, v in (pins_rsip["spec"].get("defaultValues") or {}).items() if k != "about"}
         for label, pins in (("enabled, no pins", {}), ("enabled, committed pins.yaml", committed)):
             out = build(enabled, providers(pins), tmp, label.replace(" ", "-").replace(",", ""))
             for ks, imgs in want.items():

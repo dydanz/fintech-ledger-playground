@@ -6,9 +6,11 @@
 #     ledger-api: main-1a2b3c4-1765900000   # a tag images.yml published
 #     iam-api: sha256:0123abcd...           # or a digest
 #
-# Keys are image names (images.yaml, without image-). The other way back is
-# git revert of the app change: images.yml publishes the old code as a new
-# main digest, which rolls forward. Empty: every image follows main.
+# Keys are image names (images.yaml, without image-; make k8s-lint refuses
+# any other key but about). The other way back is git revert of the app
+# change: images.yml publishes the old code as a new main digest, which rolls
+# forward. Only about: every image follows main. The map is never empty: an
+# empty one can come back from the API server as null, which it then refuses.
 apiVersion: fluxcd.controlplane.io/v1
 kind: ResourceSetInputProvider
 metadata:
@@ -18,4 +20,5 @@ metadata:
     image-automation.ledger/state: enabled
 spec:
   type: Static
-  defaultValues: {}
+  defaultValues:
+    about: rollback pins, see the comment above
