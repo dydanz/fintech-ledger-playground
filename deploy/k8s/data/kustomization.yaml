@@ -16,3 +16,4 @@ resources:
 - redis.yaml
 - archive-store.yaml
 - externalsecrets.yaml
+- pooler-mutant.yaml

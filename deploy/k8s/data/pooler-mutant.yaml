@@ -1,0 +1,39 @@
+# MUTANT (K3.9 step 2), do not merge: a PgBouncer in transaction mode in front
+# of ledger-pg, and ledger-worker connected through it (base/ledger-worker/
+# externalsecret.yaml). Session-level advisory locks don't survive a
+# transaction pooler (TRD §16 R1): with one server connection, every
+# replica's pg_try_advisory_lock runs in the same session, which already
+# holds the lock, so both replicas lead every job. leader-once.sh must fail.
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: ledger-pg-pooler-tx
+spec:
+  cluster:
+    name: ledger-pg
+  instances: 1
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      default_pool_size: "1"
+      max_client_conn: "200"
+      max_prepared_statements: "200"
+  template:
+    spec:
+      nodeSelector:
+        zone: data
+      tolerations:
+      - key: zone
+        operator: Equal
+        value: data
+        effect: NoSchedule
+      containers:
+      - name: pgbouncer
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
