@@ -16,7 +16,7 @@ spec:
   - matches:
     - path:
         type: PathPrefix
-        value: /callbacks/bank-c
+        value: /
     backendRefs:
     - name: bank-middleware-c
       port: 8086
