@@ -8,6 +8,9 @@
 #   comes from externalsecrets.yaml. `auth` also gets CREATEDB as a managed role, so
 #   `make test-integration` (internal/testutil/pgtest makes one database per
 #   test) runs against this cluster as it does against compose's superuser.
+#   And pg_signal_backend: pgtest drops each database WITH (FORCE), which must
+#   terminate any process still in it, often an autovacuum worker (no role);
+#   without it a test fails "permission denied to terminate process" (#228).
 # - kustomize.toolkit.fluxcd.io/prune: disabled (TRD §7.6): a commit that
 #   drops these objects never deletes the database. CNPG deletes a Cluster's
 #   volumes with it; the Database keeps money_out (reclaim policy retain).
@@ -35,6 +38,8 @@ spec:
       ensure: present
       login: true
       createdb: true
+      inRoles:
+      - pg_signal_backend
       passwordSecret:
         name: postgres-app
   postgresql:

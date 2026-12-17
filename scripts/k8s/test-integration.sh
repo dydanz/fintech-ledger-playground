@@ -28,8 +28,12 @@ make test-integration \
   >"$dir/test-integration.log" 2>&1 || rc=$?
 grep -E '^(ok|FAIL|---|panic)' "$dir/test-integration.log" | grep -v '^--- PASS' || true
 if [ "$rc" -ne 0 ]; then
-  echo "== the failures' messages (first 80 lines)"
-  grep -E '^\s+\S+_test\.go:[0-9]+:|^panic:' "$dir/test-integration.log" | head -80 || true
+  # Each failure's block: the --- FAIL line and what follows it (t.Fatal
+  # lines, or testing.go's "race detected"), and each race report, whose
+  # stacks are the only record of a race (the log is otherwise only in the
+  # artifact).
+  echo "== the failures (first 300 lines)"
+  awk '/^--- FAIL|^WARNING: DATA RACE|^panic:/{p=1} /^(ok|FAIL|PASS)([[:space:]]|$)/{p=0} p' "$dir/test-integration.log" | head -300 || true
 fi
 echo "make test-integration: exit $rc, ${SECONDS}s (log: $dir/test-integration.log)"
 exit "$rc"
