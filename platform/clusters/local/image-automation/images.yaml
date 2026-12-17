@@ -20,7 +20,7 @@ spec:
   type: OCIArtifactTag
   url: oci://ghcr.io/dydanz/iam-api
   filter:
-    includeTag: "^main"
+    includeTag: "^(main|sha-)"
     excludeTag: "^main."
     limit: 1
 ---
