@@ -15,19 +15,20 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | Path | What it holds |
 | :--- | :--- |
 | `deploy/k8s/base/<service>/` | One directory per core service (`iam-api`, `ledger-api`, `ledger-worker`, `fraud-engine`, `ledger-console`): Deployment, ConfigMap, ServiceAccount, and a Service (the three with an API) and a PodDisruptionBudget (those with 2 replicas), and an `ExternalSecret` for its Secret (K3.3). No namespace or image tag. |
-| `deploy/k8s/base/migrations/` | Job `migrate-core`: init container `baseline` (compose's `migrate-baseline`), then `migrate up` (compose's `migrate`), on the `ledger-migrations` image; its `ExternalSecret`. |
+| `deploy/k8s/migrations/` | The schema step, outside `base` since K3.4: Job `migrate-core` (init containers `baseline`, compose's `migrate-baseline`, and `migrate`, then container `migrate-payout`) and Job `migrate-money-out`, on the `ledger-migrations` image; their ServiceAccount and `ExternalSecret`. |
 | `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images; their Secrets as `ExternalSecret`s (`externalsecrets.yaml`: `postgres-app`, CNPG's basic-auth Secret for `auth`; `redis` and `redis-acl`, Redis's `users.acl` rendered from the four passwords; `archive-store`, versitygw's keys). The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). |
 | `deploy/k8s/tests/prune-keeps-state/` | Test fixture: the local data overlay without the `Cluster`, the `Database` and the topics, for `scripts/k8s/prune-keeps-state.sh`. |
-| `deploy/k8s/overlays/local/core/` | Namespace `core`, image tags, one replica each. |
+| `deploy/k8s/overlays/local/migrations/` | Namespace `core` (created by this step, the first in it) and the migrations image tag. |
+| `deploy/k8s/overlays/local/core/` | Image tags, one replica each, in namespace `core`. |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
 | `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
-| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `apps-core` (TRD §7.3). |
+| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
-| `deploy/k8s/overlays/ci/core/` | The local core overlay with CI's freshly built images (tag `ci`, never pulled) and small requests. |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
 ### What every app workload has (TRD §8)
@@ -201,9 +202,16 @@ security settings (`kubectl run --rm -i`, the password on stdin); the
 throwaway admin is cached in `.smoke/admin-k8s-kind-ledger`. Unset, the smokes
 run on compose as before.
 
-A Job's pod template can't change: `migrate-core` carries Flux's
-`kustomize.toolkit.fluxcd.io/force: enabled`, so Flux recreates it when its
-template changes (K3.1). K3.4 moves it into its own `migrations` step.
+A Job's pod template can't change: the migration Jobs carry Flux's
+`kustomize.toolkit.fluxcd.io/force: enabled`, so Flux recreates them when
+their template changes, a new image included (K3.1). Since K3.4 they are
+Flux's `migrations` step, after `data`; `apps-core` waits for it, so the
+services start on a migrated schema (`flux-order.sh` checks the Jobs completed
+before iam-api was created). `scripts/k8s/migrations-rerun.sh` (nightly-local)
+pins the image by digest and checks Flux replaced both Jobs, they ran (`no
+change`) and `apps-core` stayed Ready. Migrations must be expand-only while
+the previous release runs: Operations Guide §3 and the `migrations compat`
+workflow.
 
 ### In CI
 

@@ -1,0 +1,12 @@
+# The schema migrations (K3.4): their ServiceAccount, Secret (External
+# Secrets) and Jobs, without namespace or image tag: overlays/<env>/migrations
+# adds those. Flux applies them between `data` and `apps-core`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+- pairs:
+    app.kubernetes.io/part-of: fintech-ledger
+resources:
+- serviceaccount.yaml
+- externalsecret.yaml
+- jobs.yaml

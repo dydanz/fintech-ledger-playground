@@ -1,0 +1,150 @@
+# The schema migrations (TRD §7.3, §7.5, §13.6), applied by Flux's
+# `migrations` Kustomization after `data` and before `apps-core`, which starts
+# only once every Job here has completed (wait: true: a Job is Ready when it
+# succeeded).
+#
+# - migrate-core: compose's migrate-baseline, migrate and migrate-payout, in
+#   order: baseline.sh (records the version of a database made before the
+#   migration runner; a no-op otherwise), the core schema, then the payout
+#   tables in the same database (their own x-migrations-table; they need the
+#   core's tables).
+# - migrate-money-out: money-out-middleware's database money_out (the CNPG
+#   Database in deploy/k8s/data), independent of the core.
+#
+# A new image reruns them: a Job's pod template can't change, so when the
+# image reference changes (a tag, or K3.5's digest) Flux deletes and recreates
+# the Job (kustomize.toolkit.fluxcd.io/force) and waits for it again. The
+# finished Job stays (no TTL), so Flux doesn't see it missing and rerun it at
+# every reconcile. Migrations are idempotent: a rerun on an up-to-date schema
+# is "no change". scripts/k8s/migrations-rerun.sh shows it on a cluster.
+#
+# The Secret `migrations` (externalsecret.yaml) holds DATABASE_URL,
+# PAYOUT_DATABASE_URL, MONEY_OUT_DATABASE_URL (for migrate) and PGHOST,
+# PGUSER, PGPASSWORD, PGDATABASE (for psql in baseline.sh).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-core
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+  labels:
+    app.kubernetes.io/name: migrate-core
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate-core
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: migrations
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: baseline
+        image: ghcr.io/dydanz/ledger-migrations
+        command: ["/baseline.sh"]
+        envFrom:
+        - secretRef:
+            name: migrations
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 500m, memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      - name: migrate
+        image: ghcr.io/dydanz/ledger-migrations
+        args: ["-path", "/migrations", "-database", "$(DATABASE_URL)", "up"]
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef: {name: migrations, key: DATABASE_URL}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 500m, memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      containers:
+      - name: migrate-payout
+        image: ghcr.io/dydanz/ledger-migrations
+        args: ["-path", "/migrations/payout", "-database", "$(PAYOUT_DATABASE_URL)", "up"]
+        env:
+        - name: PAYOUT_DATABASE_URL
+          valueFrom:
+            secretKeyRef: {name: migrations, key: PAYOUT_DATABASE_URL}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 500m, memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-money-out
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+  labels:
+    app.kubernetes.io/name: migrate-money-out
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate-money-out
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: migrations
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: migrate-money-out
+        image: ghcr.io/dydanz/ledger-migrations
+        args: ["-path", "/migrations/money_out", "-database", "$(MONEY_OUT_DATABASE_URL)", "up"]
+        env:
+        - name: MONEY_OUT_DATABASE_URL
+          valueFrom:
+            secretKeyRef: {name: migrations, key: MONEY_OUT_DATABASE_URL}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 500m, memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: tmp
+        emptyDir: {}

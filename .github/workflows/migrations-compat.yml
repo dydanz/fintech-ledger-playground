@@ -1,0 +1,39 @@
+# The previous release against a PR's migrations (plan K3.4, TRD §7.5, §13.6,
+# Review Focus 7): every new migration applies on top of the previous
+# release's schema, and the previous release's integration suite passes on the
+# new schema, as it must while the old pods serve after the migration Jobs ran
+# (scripts/ci/migrations-compat.sh; Operations Guide, Migrations: expand, then
+# contract). The previous release is the merge base with the PR's base branch.
+name: migrations compat
+
+on:
+  pull_request:
+    paths:
+    - migrations/**
+    - internal/testutil/pgtest/**
+    - scripts/ci/migrations-compat.sh
+    - .github/workflows/migrations-compat.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrations-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0   # the merge base's history
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - name: Previous release on this PR's migrations
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: scripts/ci/migrations-compat.sh "origin/${BASE_REF:-main}"

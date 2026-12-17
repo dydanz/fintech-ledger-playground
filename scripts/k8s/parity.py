@@ -26,7 +26,7 @@ OPERATED = {"Cluster", "Database", "Kafka", "KafkaTopic"}
 
 # Compose service -> the Kubernetes name that stands for it.
 RENAMED = {
-    "migrate": "migrate-core",       # the Job's main container is `migrate`, too
+    "migrate": "migrate-core",       # its init container `migrate` runs `migrate up`
     "migrate-baseline": "baseline",  # migrate-core's init container
     "postgres": "ledger-pg",         # CNPG Cluster
     "money-out-db-init": "money-out",  # CNPG Database money_out

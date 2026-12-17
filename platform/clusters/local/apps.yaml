@@ -1,15 +1,18 @@
 # The app part of the reconciliation order (TRD §7.3): the data stores once the
-# platform config is healthy, then the core services. Same source and rules as
-# infrastructure.yaml. A `migrations` step between the two comes with K3.4;
-# until then the core overlay's migrate-core Job runs with the services, which
-# wait for it as they do under compose (they restart until the schema is
-# there). apps-money-out comes with K3.6.
+# platform config is healthy, then the schema migrations, then the core
+# services. Same source and rules as infrastructure.yaml. apps-money-out
+# comes with K3.6.
 #
 # data: Postgres on CNPG, Kafka and its topics on Strimzi, Redis, versitygw
 # (K3.2). Its stateful objects carry prune: disabled (TRD §7.6), so a commit
 # that drops one leaves it running (scripts/k8s/prune-keeps-state.sh).
+# migrations: the migration Jobs (K3.4, deploy/k8s/migrations) and the
+# namespace core; Ready only once every Job has completed, so the services
+# never start on an old schema. A new image reruns them (Flux recreates a Job
+# whose image changed: scripts/k8s/migrations-rerun.sh).
 # apps-core: overlays/local/core, or the overlay the runtime variable
-# apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2).
+# apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2); the same
+# variable picks the migrations overlay.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -31,11 +34,29 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: apps-core
+  name: migrations
   namespace: flux-system
 spec:
   dependsOn:
   - name: data
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./deploy/k8s/overlays/${apps_overlay:=local}/migrations
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-core
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: migrations
   sourceRef:
     kind: GitRepository
     name: ledger-app

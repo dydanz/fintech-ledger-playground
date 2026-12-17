@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Checks the reconciliation order on a cluster Flux deployed (plan K3.1,
-# TRD §7.3): infra-controllers → infra-configs → data → apps-core.
+# K3.4, TRD §7.3): infra-controllers → infra-configs → data → migrations →
+# apps-core.
 #   1. waits until apps-core is Ready (WAIT, default 20m), then every step of
 #      the chain must be Ready;
 #   2. each step's first object was created after the step before it first
 #      became Ready: the first object is one only that step applies
-#      (namespace edge, namespace data, Deployment core/iam-api), and "first
-#      Ready" is the earliest ReconciliationSucceeded event of that step (the
-#      Ready condition's lastTransitionTime moves at every later reconcile);
-#   3. prints the times, and `flux get kustomizations`.
+#      (namespace edge, namespace data, namespace core, Deployment
+#      core/iam-api), and "first Ready" is the earliest
+#      ReconciliationSucceeded event of that step (the Ready condition's
+#      lastTransitionTime moves at every later reconcile);
+#   3. every migration Job completed before apps-core's first object (K3.4);
+#   4. prints the times, and `flux get kustomizations`.
 # Run against .local/kubeconfig (make k8s-up); refuses any context but kind-ledger.
 # shellcheck disable=SC2016  # check() evals its condition later
 set -uo pipefail
@@ -31,13 +34,14 @@ kubectl -n flux-system wait --for=condition=Ready kustomization/apps-core --time
 echo "waited ${SECONDS}s"
 flux get kustomizations
 
-chain=(infra-controllers infra-configs data apps-core)
+chain=(infra-controllers infra-configs data migrations apps-core)
 for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
 
 # step, the step before it, the step's first object
 rows=("infra-configs infra-controllers namespace edge"
       "data infra-configs namespace data"
-      "apps-core data -n core deployment iam-api")
+      "migrations data namespace core"
+      "apps-core migrations -n core deployment iam-api")
 printf '%-18s %-22s %-22s\n' STEP "BEFORE FIRST READY" "FIRST OBJECT CREATED"
 for r in "${rows[@]}"; do
   read -r step before rest <<<"$r"
@@ -46,6 +50,15 @@ for r in "${rows[@]}"; do
   printf '%-18s %-22s %-22s (%s)\n' "$step" "$b" "$c" "$rest"
   # Both cut to YYYY-MM-DDTHH:MM:SS (UTC), which compare as strings.
   check "$step started after $before was Ready" '[ -n "$b" ] && [ -n "$c" ] && [[ ! "$c" < "$b" ]]'
+done
+
+# The services started on the new schema: each migration Job had completed
+# before apps-core created its first object (run before any rerun).
+c=$(created -n core deployment iam-api)
+for j in migrate-core migrate-money-out; do
+  d=$(kubectl -n core get job "$j" -o jsonpath='{.status.completionTime}' 2>/dev/null | cut -c1-19)
+  printf '%-18s %-22s %-22s (deployment iam-api)\n' "job $j" "completed $d" "$c"
+  check "job $j completed before apps-core's first object" '[ -n "$d" ] && [ -n "$c" ] && [[ ! "$c" < "$d" ]]'
 done
 
 if [ "$fail" -ne 0 ]; then
