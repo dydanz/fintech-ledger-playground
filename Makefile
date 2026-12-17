@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -148,8 +148,11 @@ k8s-secrets-check: ## Secrets through External Secrets: store Ready, every Exter
 k8s-observability-check: ## Loki, Alloy, Grafana and Prometheus on the kind cluster, the alert rules checked against it (scripts/k8s/observability-check.sh; before the smokes: check-alerts needs a quiet stack)
 	scripts/k8s/observability-check.sh
 
-k8s-smoke: ## the five smokes against the kind cluster (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
+k8s-smoke: ## the five smokes against the kind cluster, then the leader test (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh
+
+k8s-leader-once: ## one leader per job across 2 replicas, one takeover when it's killed (also run by k8s-smoke)
+	scripts/k8s/leader-once.sh
 
 # The local kind cluster as code (plan K2.4): platform/terraform/envs/local =
 # kind-cluster + Flux following main. Tools: platform/mise.toml. Then

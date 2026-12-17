@@ -11,6 +11,8 @@
 #   - with the Flux Kustomization observability on the cluster (K3.8), it
 #     waits for it (OBS_WAIT, default 10m), and smoke-console then requires
 #     the console's activity signals from Loki (SIGNALS_REQUIRED=1).
+#   - then scripts/k8s/leader-once.sh (K3.9): one leader per job across two
+#     replicas, and one takeover when the leader is killed (LEADER=0 skips).
 # SMOKES selects the smokes (default: all five). Exits non-zero if any fails.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -79,5 +81,13 @@ for s in $SMOKES; do
   echo "$s: exit $rc, $(grep -c '^ok' "$LOGS/$s.log") ok lines (log: $LOGS/$s.log)"
   [ "$rc" -eq 0 ] || fail=1
 done
+if [ "${LEADER:-1}" != 0 ]; then
+  echo "== leader-once"
+  scripts/k8s/leader-once.sh >"$LOGS/leader-once.log" 2>&1
+  rc=$?
+  grep -E '^(ok|FAIL)' "$LOGS/leader-once.log"
+  echo "leader-once: exit $rc (log: $LOGS/leader-once.log)"
+  [ "$rc" -eq 0 ] || fail=1
+fi
 if [ "$fail" -ne 0 ]; then echo "k8s-smoke: FAIL"; exit 1; fi
 echo "k8s-smoke: OK"

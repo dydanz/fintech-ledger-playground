@@ -34,7 +34,8 @@ images:
 - name: ghcr.io/dydanz/bank-middleware-d
   newTag: main
 # A laptop: one replica each, as in overlays/local/core. The base's 2 (and the
-# PDBs) are for the leader-election and drain checks (K3.9).
+# PDBs) are for bigger clusters; scripts/k8s/leader-once.sh (K3.9) scales to 2
+# for its run.
 replicas:
 - name: money-out-middleware
   count: 1
