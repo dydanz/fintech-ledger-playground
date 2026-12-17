@@ -4,9 +4,11 @@ What Flux syncs on the local kind cluster (TRD §7.2, plan K2.3). The FluxInstan
 
 | Path | What |
 | :--- | :--- |
-| `kustomization.yaml` | what Flux applies from here; K3.1 adds the `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` Kustomizations |
+| `kustomization.yaml` | what Flux applies from here: the `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` order (K3.1, K3.4) |
 | `flux-system/flux-instance.yaml` | Flux itself: version (`2.10.x`, latest patch), components, and this sync. Terraform applies it once (`modules/flux-bootstrap`); Flux owns it afterwards, so **upgrading Flux is a PR changing `distribution.version`** |
 | `sources/ledger.yaml` | `GitRepository` `ledger-app` (TRD §7.4), the source of the app and platform Kustomizations from K3 |
+| `apps.yaml` | the `data` Kustomization, and the `ResourceSet` `apps` that renders `migrations` and `apps-core` with their images pinned to GHCR's `main` digests (K3.5) |
+| `image-automation/` | one `ResourceSetInputProvider` per image (`images.yaml`), the rollback `pins.yaml`, and the GitHub commit-status `Provider` and `Alert` (`notifications.yaml`); see spec/k8s/README.md, Delivery |
 
 Both Git sources (`flux-system`, generated from the FluxInstance, and `ledger-app`) keep only `deploy/`, `config/money-out/`, `platform/clusters/` and `platform/infrastructure/` (`spec.ignore`), so a commit that changes only app code yields the same artifact and reconciles nothing. `terraform test` checks that the two lists are the same.
 

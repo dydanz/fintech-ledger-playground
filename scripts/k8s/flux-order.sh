@@ -8,9 +8,16 @@
 #      became Ready: the first object is one only that step applies
 #      (namespace edge, namespace data, namespace core, Deployment
 #      core/iam-api), and "first Ready" is the earliest
-#      ReconciliationSucceeded event of that step (the Ready condition's
-#      lastTransitionTime moves at every later reconcile);
+#      firstReconciled of the step's status.history entries with status
+#      ReconciliationSucceeded, or its earliest ReconciliationSucceeded
+#      event if that is earlier (the Ready condition's lastTransitionTime
+#      moves at every later reconcile, and the event alone isn't enough:
+#      client-go's spam filter drops a source's events past a burst of 25
+#      per object, refilled 1 per 5 min, so a step that waited long on its
+#      dependency (24 DependencyNotReady + Progressing) loses it);
 #   3. every migration Job completed before apps-core's first object (K3.4);
+#      a Job Flux replaced after migrations was first Ready (a new image)
+#      must have completed;
 #   4. prints the times, and `flux get kustomizations`.
 # Run against .local/kubeconfig (make k8s-up); refuses any context but kind-ledger.
 # shellcheck disable=SC2016  # check() evals its condition later
@@ -21,9 +28,13 @@ ctx=$(kubectl config current-context 2>/dev/null || true)
 [[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger"; exit 1; }
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-ready_at() { # earliest ReconciliationSucceeded event of Kustomization $1
-  kubectl -n flux-system get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
-    -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{"\n"}{end}' 2>/dev/null | cut -c1-19 | sort | head -1
+ready_at() { # first successful reconcile of Kustomization $1 (see 2.)
+  {
+    kubectl -n flux-system get kustomization "$1" \
+      -o jsonpath='{range .status.history[?(@.lastReconciledStatus=="ReconciliationSucceeded")]}{.firstReconciled}{"\n"}{end}' 2>/dev/null
+    kubectl -n flux-system get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
+      -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{"\n"}{end}' 2>/dev/null
+  } | grep . | cut -c1-19 | sort | head -1
 }
 ready() { kubectl -n flux-system get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
 created() { kubectl get "$@" -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null | cut -c1-19; }
@@ -53,12 +64,23 @@ for r in "${rows[@]}"; do
 done
 
 # The services started on the new schema: each migration Job had completed
-# before apps-core created its first object (run before any rerun).
+# before apps-core created its first object. A Job created after migrations
+# first became Ready is a later run: Flux replaced it because its template
+# changed, e.g. image automation followed a new main digest while the
+# cluster came up (#228). The first run's Job is gone with it; its order is
+# what "apps-core started after migrations was Ready" checked (migrations
+# waits for its Jobs). The later run must still have completed.
 c=$(created -n core deployment iam-api)
+m=$(ready_at migrations)
 for j in migrate-core migrate-money-out; do
   d=$(kubectl -n core get job "$j" -o jsonpath='{.status.completionTime}' 2>/dev/null | cut -c1-19)
-  printf '%-18s %-22s %-22s (deployment iam-api)\n' "job $j" "completed $d" "$c"
-  check "job $j completed before apps-core's first object" '[ -n "$d" ] && [ -n "$c" ] && [[ ! "$c" < "$d" ]]'
+  jc=$(created -n core job "$j")
+  printf '%-18s %-22s %-22s %-22s (deployment iam-api)\n' "job $j" "created $jc" "completed $d" "$c"
+  if [ -n "$jc" ] && [ -n "$m" ] && [[ "$jc" > "$m" ]]; then
+    check "job $j replaced after migrations was first Ready (a later run, $(kubectl -n core get job "$j" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*@//' | cut -c1-19)…), and completed" '[ -n "$d" ]'
+  else
+    check "job $j completed before apps-core's first object" '[ -n "$d" ] && [ -n "$c" ] && [[ ! "$c" < "$d" ]]'
+  fi
 done
 
 if [ "$fail" -ne 0 ]; then

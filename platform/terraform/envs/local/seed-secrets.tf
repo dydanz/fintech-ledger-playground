@@ -30,3 +30,24 @@ module "secrets" {
 
   depends_on = [module.cluster]
 }
+
+# The commit-status token for Flux's GitHub provider (K3.5,
+# platform/clusters/local/image-automation/notifications.yaml), from a file
+# outside the repository. Write-only: Terraform sends it to the cluster and
+# keeps neither the token nor a hash of it in state or plan. Only with Flux,
+# whose bootstrap makes the namespace.
+resource "kubernetes_secret_v1" "github_status" {
+  count = var.flux && var.github_status_token_file != null ? 1 : 0
+
+  metadata {
+    name      = "github-status"
+    namespace = "flux-system"
+    labels = {
+      "app.kubernetes.io/managed-by" = "terraform"
+    }
+  }
+  data_wo          = { token = trimspace(file(var.github_status_token_file)) }
+  data_wo_revision = var.github_status_token_revision
+
+  depends_on = [module.flux]
+}

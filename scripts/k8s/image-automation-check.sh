@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# The gitless image automation on a cluster Flux deployed (plan K3.5, TRD
+# §13.3, §13.4; platform/clusters/local/image-automation):
+#   1. every input provider image-NAME is Ready and exports tag main with the
+#      digest GHCR serves for main now (anonymous registry API);
+#   2. the Kustomizations migrations and apps-core pin each image to that
+#      digest, and the workloads run main@digest;
+#   3. a rollback pin (PIN=1, the default): with flux-system suspended,
+#      pins gets `iam-api: <the newest main-SHA-TIME tag whose digest isn't
+#      main's>`, i.e. the previous release, as a pins.yaml PR would; iam-api
+#      must roll to that tag, then back to main@digest once the pin is removed
+#      (a new digest rolling forward, as after a merge or a git revert). Each
+#      hop's time is printed;
+#   4. the commit Flux applied has the status local/apps-core = success
+#      (with GITHUB_TOKEN set: the Provider github-status posts it), else
+#      NOT CHECKED.
+# Run after scripts/k8s/flux-order.sh, against .local/kubeconfig (make
+# k8s-up with image automation enabled: not APPS_OVERLAY=ci, not
+# LOAD_IMAGES=1). Refuses any context but kind-ledger. Logs in
+# .local/image-automation/.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+ctx=$(kubectl config current-context 2>/dev/null || true)
+[[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger (make k8s-up; export KUBECONFIG=$PWD/.local/kubeconfig)"; exit 1; }
+
+REPO=dydanz/fintech-ledger-playground
+IMAGES=(iam-api ledger-api ledger-worker fraud-engine ledger-console ledger-migrations)
+PIN=${PIN:-1}
+dir=.local/image-automation
+mkdir -p "$dir"
+fail=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fail=1; }
+now() { date -u +%H:%M:%S; }
+ks_of() { [ "$1" = ledger-migrations ] && echo migrations || echo apps-core; }
+
+ACCEPT='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+ghcr_token() { curl -fsS "https://ghcr.io/token?scope=repository:dydanz/$1:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
+ghcr_digest() { # image tag [token]
+  local tok=${3:-$(ghcr_token "$1")}
+  curl -fsSI -H "Authorization: Bearer $tok" -H "Accept: $ACCEPT" "https://ghcr.io/v2/dydanz/$1/manifests/$2" |
+    tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}'
+}
+rsip() { kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath="$2" 2>/dev/null; }
+ready() { kubectl -n flux-system get "$1" "$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null; }
+force() { # reconcile a provider now
+  local t; t=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  kubectl -n flux-system annotate resourcesetinputprovider "$1" --overwrite \
+    "reconcile.fluxcd.io/requestedAt=$t" "reconcile.fluxcd.io/forceAt=$t" >/dev/null
+}
+ks_image() { # kustomization image -> "tag@digest" or "tag" from spec.images
+  kubectl -n flux-system get kustomization "$1" -o json |
+    python3 -c 'import json,sys; n=sys.argv[1]; i=[x for x in json.load(sys.stdin)["spec"].get("images",[]) if x["name"]=="ghcr.io/dydanz/"+n]; print((i[0].get("newTag","")+("@"+i[0]["digest"] if i[0].get("digest") else "")) if i else "")' "$2"
+}
+workload_image() { # image -> the image of its workload's template (first container using it)
+  local n=$1 kind=deployment obj=$1
+  [ "$n" = ledger-migrations ] && { kind=job; obj=migrate-core; }
+  kubectl -n core get "$kind" "$obj" -o json |
+    python3 -c 'import json,sys; s=json.load(sys.stdin)["spec"]["template"]["spec"]; print([c["image"] for c in s.get("initContainers",[])+s["containers"] if c["image"].startswith("ghcr.io/dydanz/"+sys.argv[1]+":") or c["image"].startswith("ghcr.io/dydanz/"+sys.argv[1]+"@")][0])' "$n"
+}
+
+echo "== 1. providers follow main"
+if [ "$(ready resourceset apps)" = True ]; then
+  ok "ResourceSet apps Ready"
+else
+  bad "ResourceSet apps not Ready: $(kubectl -n flux-system get resourceset apps -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null)"
+fi
+declare -A DIGEST
+for n in "${IMAGES[@]}"; do
+  want=$(ghcr_digest "$n" main)
+  got=$(rsip "image-$n" '{.status.exportedInputs[0].digest}')
+  if [ -n "$want" ] && [ "$got" != "$want" ]; then  # main moved since the last scan: scan now
+    force "image-$n"; sleep 10; got=$(rsip "image-$n" '{.status.exportedInputs[0].digest}')
+  fi
+  tag=$(rsip "image-$n" '{.status.exportedInputs[0].tag}')
+  DIGEST[$n]=$got
+  if [ "$(ready resourcesetinputprovider "image-$n")" = True ] && [ "$tag" = main ] && [ -n "$want" ] && [ "$got" = "$want" ]; then
+    ok "image-$n: main = ${got:0:19}… (GHCR's main now)"
+  else
+    bad "image-$n: ready=$(ready resourcesetinputprovider "image-$n") tag=$tag digest=$got, GHCR's main=$want"
+  fi
+done
+
+echo "== 2. Kustomizations and workloads on main@digest"
+for n in "${IMAGES[@]}"; do
+  k=$(ks_of "$n"); ref=$(ks_image "$k" "$n"); img=$(workload_image "$n")
+  if [ "$ref" = "main@${DIGEST[$n]}" ] && [ "$img" = "ghcr.io/dydanz/$n:main@${DIGEST[$n]}" ]; then
+    ok "$k pins $n; its workload runs $n:main@${DIGEST[$n]:0:19}…"
+  else
+    bad "$n: $k has '$ref', workload runs '$img', want main@${DIGEST[$n]}"
+  fi
+done
+for d in iam-api ledger-api ledger-worker fraud-engine ledger-console; do
+  kubectl -n core rollout status "deployment/$d" --timeout=3m >/dev/null 2>&1 || bad "deployment $d not rolled out"
+done
+kubectl -n flux-system get kustomization migrations apps-core -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' >"$dir/kustomization-images.txt" 2>&1 || true
+
+if [ "$PIN" = 1 ]; then
+  echo "== 3. rollback pin, then forward to main"
+  tok=$(ghcr_token iam-api)
+  prev=""
+  for t in $(curl -fsS -H "Authorization: Bearer $tok" "https://ghcr.io/v2/dydanz/iam-api/tags/list?n=10000" |
+      python3 -c 'import json,re,sys; t=[x for x in json.load(sys.stdin).get("tags",[]) if re.fullmatch(r"main-[0-9a-f]{7}-[0-9]+",x)]; print("\n".join(sorted(t,key=lambda x:int(x.rsplit("-",1)[1]),reverse=True)[:20]))'); do
+    if [ "$(ghcr_digest iam-api "$t" "$tok")" != "${DIGEST[iam-api]}" ]; then prev=$t; break; fi
+  done
+  if [ -z "$prev" ]; then
+    bad "no earlier iam-api main-SHA-TIME tag with another digest on GHCR"
+  else
+    echo "   previous release: iam-api:$prev"
+    # JSON patches: a merge patch can't remove the pin; the map keeps about,
+    # as pins.yaml does.
+    restore() {
+      kubectl -n flux-system patch resourcesetinputprovider pins --type json -p '[{"op":"replace","path":"/spec/defaultValues","value":{"about":"rollback pins, see the comment above"}}]' >/dev/null 2>&1 || true
+      flux resume kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
+    }
+    trap restore EXIT
+    flux suspend kustomization flux-system >/dev/null
+    t0=$(now); SECONDS=0
+    kubectl -n flux-system patch resourcesetinputprovider pins --type json -p "[{\"op\":\"add\",\"path\":\"/spec/defaultValues/iam-api\",\"value\":\"$prev\"}]" >/dev/null
+    echo "   $t0 pins: iam-api: $prev"
+    until [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:$prev" ] || [ "$SECONDS" -gt 300 ]; do sleep 3; done
+    t1=$(now)
+    if [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:$prev" ] && kubectl -n core rollout status deployment/iam-api --timeout=5m >/dev/null; then
+      ok "rolled back: iam-api on :$prev (template changed $t1, rolled out $(now); $SECONDS s after the pin)"
+    else
+      bad "iam-api didn't roll back to :$prev within 5 min (runs $(workload_image iam-api))"
+    fi
+    SECONDS=0
+    kubectl -n flux-system patch resourcesetinputprovider pins --type json -p '[{"op":"replace","path":"/spec/defaultValues","value":{"about":"rollback pins, see the comment above"}}]' >/dev/null
+    echo "   $(now) pins: none"
+    until [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@${DIGEST[iam-api]}" ] || [ "$SECONDS" -gt 300 ]; do sleep 3; done
+    if [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@${DIGEST[iam-api]}" ] && kubectl -n core rollout status deployment/iam-api --timeout=5m >/dev/null; then
+      ok "forward again: iam-api on main@${DIGEST[iam-api]:0:19}… (rolled out $(now); $SECONDS s after the unpin)"
+    else
+      bad "iam-api didn't come back to main@digest within 5 min (runs $(workload_image iam-api))"
+    fi
+    trap - EXIT
+    restore
+    flux reconcile kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
+    if kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system kustomization/apps-core --timeout=5m >/dev/null 2>&1; then
+      ok "flux-system resumed and Ready (pins.yaml applied again), apps-core Ready"
+    else
+      bad "flux-system or apps-core not Ready after the pin test: $(kubectl -n flux-system get kustomization flux-system -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+    fi
+  fi
+fi
+
+echo "== 4. rollout status on GitHub"
+rev=$(kubectl -n flux-system get kustomization apps-core -o jsonpath='{.status.lastAppliedRevision}')
+sha=${rev##*sha1:}
+if [ -z "${GITHUB_TOKEN:-}" ]; then
+  echo "NOT CHECKED commit status local/apps-core on ${sha:0:12}: no GITHUB_TOKEN here"
+elif [ "$(kubectl -n flux-system get secret github-status -o name 2>/dev/null)" = "" ]; then
+  bad "GITHUB_TOKEN set but no Secret flux-system/github-status (make k8s-up STATUS_TOKEN_FILE=...)"
+else
+  state=""
+  for _ in $(seq 1 24); do
+    state=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/$REPO/commits/$sha/statuses?per_page=100" |
+      python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin) if x["context"]=="local/apps-core"]; print(s[0]["state"]+" "+s[0]["created_at"]+" "+s[0]["description"][:80] if s else "")')
+    [[ "$state" == success* ]] && break
+    sleep 5
+  done
+  if [[ "$state" == success* ]]; then ok "commit ${sha:0:12} has local/apps-core = $state"; else bad "commit ${sha:0:12}: local/apps-core is '$state'"; fi
+fi
+
+if [ "$fail" -ne 0 ]; then echo "image-automation-check: FAIL"; exit 1; fi
+echo "image-automation-check: OK"

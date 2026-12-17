@@ -78,7 +78,12 @@ module "flux" {
 
   instance_yaml = file("${local.repo}/platform/clusters/local/flux-system/flux-instance.yaml")
   sync_ref      = var.sync_ref
-  runtime_vars  = var.apps_overlay == null ? {} : { apps_overlay = var.apps_overlay }
+  runtime_vars = merge(
+    var.apps_overlay == null ? {} : { apps_overlay = var.apps_overlay },
+    # Images follow GHCR's main digests unless they were loaded into kind
+    # (ci overlay, LOAD_IMAGES=1): platform/clusters/local/apps.yaml.
+    { image_automation = var.image_automation && coalesce(var.apps_overlay, "local") == "local" ? "enabled" : "disabled" },
+  )
 
   # The secret store first (seed-secrets.tf): the ClusterSecretStore Flux
   # applies is valid on its first reconcile.

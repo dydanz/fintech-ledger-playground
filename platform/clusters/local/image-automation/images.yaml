@@ -1,0 +1,110 @@
+# One input provider per image the app Kustomizations deploy (plan K3.5, TRD
+# section 13.3, Q6 as amended): each follows the digest of GHCR's moving main
+# tag (images.yml moves it on every merge to main), and the ResourceSet apps
+# (../apps.yaml) pins the images to it. Only main: the filter takes no other
+# tag (main-SHA-TIME, sha-SHA, mainline), so nothing else deploys by itself. No
+# dollar sign in the pattern: Flux substitutes variables in these files.
+# Public packages: no credentials. Checked every 3 minutes; force a check with
+# flux-operator -n flux-system reconcile rsip image-NAME.
+# scripts/k8s/image-automation-check.sh compares each with the registry.
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-iam-api
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/iam-api
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-ledger-api
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/ledger-api
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-ledger-worker
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/ledger-worker
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-fraud-engine
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/fraud-engine
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-ledger-console
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/ledger-console
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-ledger-migrations
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/ledger-migrations
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1

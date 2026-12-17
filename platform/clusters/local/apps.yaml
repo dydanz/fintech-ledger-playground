@@ -6,13 +6,26 @@
 # data: Postgres on CNPG, Kafka and its topics on Strimzi, Redis, versitygw
 # (K3.2). Its stateful objects carry prune: disabled (TRD §7.6), so a commit
 # that drops one leaves it running (scripts/k8s/prune-keeps-state.sh).
+# migrations and apps-core are rendered by the ResourceSet apps below, so
+# their images can follow GHCR (K3.5, image-automation/):
 # migrations: the migration Jobs (K3.4, deploy/k8s/migrations) and the
 # namespace core; Ready only once every Job has completed, so the services
 # never start on an old schema. A new image reruns them (Flux recreates a Job
-# whose image changed: scripts/k8s/migrations-rerun.sh).
+# whose image changed: scripts/k8s/migrations-rerun.sh). When both change at
+# once, apps-core waits: a dependency counts only once it is Ready at its new
+# generation.
 # apps-core: overlays/local/core, or the overlay the runtime variable
 # apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2); the same
 # variable picks the migrations overlay.
+#
+# Images (K3.5, TRD section 13.3, Q6 as amended; nothing is written to Git):
+# with the runtime variable image_automation enabled (the default), each image is
+# pinned to the digest of GHCR's moving main tag, as the input provider
+# image-NAME in image-automation/images.yaml last saw it, unless
+# image-automation/pins.yaml names a tag or digest for it (a rollback, by PR).
+# disabled (APPS_OVERLAY=ci or LOAD_IMAGES=1: images loaded into kind), the overlays'
+# own tags stand. The template has no Go template variables: Flux would
+# substitute them as its own.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -31,38 +44,77 @@ spec:
   prune: true
   wait: true
 ---
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSet
 metadata:
-  name: migrations
+  name: apps
   namespace: flux-system
 spec:
-  dependsOn:
-  - name: data
-  sourceRef:
-    kind: GitRepository
-    name: ledger-app
-  path: ./deploy/k8s/overlays/${apps_overlay:=local}/migrations
-  interval: 10m
-  retryInterval: 1m
-  timeout: 10m
-  prune: true
-  wait: true
----
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: apps-core
-  namespace: flux-system
-spec:
-  dependsOn:
-  - name: migrations
-  sourceRef:
-    kind: GitRepository
-    name: ledger-app
-  path: ./deploy/k8s/overlays/${apps_overlay:=local}/core
-  interval: 10m
-  retryInterval: 1m
-  timeout: 10m
-  prune: true
-  wait: true
+  inputStrategy:
+    name: Permute
+  inputs:
+  - automation: "${image_automation:=enabled}"
+  inputsFrom:
+  - apiVersion: fluxcd.controlplane.io/v1
+    kind: ResourceSetInputProvider
+    selector:
+      matchLabels:
+        image-automation.ledger/state: "${image_automation:=enabled}"
+  resourcesTemplate: |
+    <<- define "images" >>
+    <<- range . >>
+      - name: ghcr.io/dydanz/<< . >>
+    <<- if hasPrefix "sha256:" (get (get inputs "pins") . | toString) >>
+        digest: << get (get inputs "pins") . >>
+    <<- else if get (get inputs "pins") . >>
+        newTag: << get (get inputs "pins") . | quote >>
+    <<- else >>
+        newTag: << (get inputs (printf "image_%s" (replace "-" "_" .))).tag | quote >>
+        digest: << (get inputs (printf "image_%s" (replace "-" "_" .))).digest >>
+    <<- end >>
+    <<- end >>
+    <<- end >>
+    ---
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    kind: Kustomization
+    metadata:
+      name: migrations
+      namespace: flux-system
+    spec:
+      dependsOn:
+      - name: data
+      sourceRef:
+        kind: GitRepository
+        name: ledger-app
+      path: ./deploy/k8s/overlays/${apps_overlay:=local}/migrations
+      interval: 10m
+      retryInterval: 1m
+      timeout: 10m
+      prune: true
+      wait: true
+      <<- if eq inputs.apps.automation "enabled" >>
+      images:
+      <<- template "images" (list "ledger-migrations") >>
+      <<- end >>
+    ---
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    kind: Kustomization
+    metadata:
+      name: apps-core
+      namespace: flux-system
+    spec:
+      dependsOn:
+      - name: migrations
+      sourceRef:
+        kind: GitRepository
+        name: ledger-app
+      path: ./deploy/k8s/overlays/${apps_overlay:=local}/core
+      interval: 10m
+      retryInterval: 1m
+      timeout: 10m
+      prune: true
+      wait: true
+      <<- if eq inputs.apps.automation "enabled" >>
+      images:
+      <<- template "images" (list "iam-api" "ledger-api" "ledger-worker" "fraud-engine" "ledger-console") >>
+      <<- end >>

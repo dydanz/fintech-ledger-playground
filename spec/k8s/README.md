@@ -24,10 +24,10 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
 | `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
-| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3). |
+| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`; `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
@@ -168,14 +168,62 @@ again to repair drift) makes:
   (`SYNC_REF=refs/heads/<branch>` follows a pushed branch; `K8S_FLUX=0` skips
   Flux). Flux then deploys, each step once the one before is healthy
   (TRD §7.3): `infra-controllers` (the operators), `infra-configs` (the
-  Gateways), `data` (the data stores), `apps-core` (the core services and
-  their migration). The images are GHCR's `main` (or the loaded ones);
+  Gateways), `data` (the data stores), `migrations` (the migration Jobs,
+  K3.4), `apps-core` (the core services). The images are GHCR's `main`,
+  pinned by digest (below), or the loaded ones;
 - with `LOAD_IMAGES=1`, `kind-load.sh`: the images `make images` built,
   loaded into the nodes as `ghcr.io/dydanz/<name>:main`, the names the
   overlays use (so nothing is pulled from GHCR).
 
 Without `LOAD_IMAGES`, the nodes pull GHCR's `main` images (public once the
 packages are made public after K1.2).
+
+### Delivery: images follow `main` (K3.5, TRD §13.3)
+
+Nothing is written to Git when an image changes. A merge to `main` runs
+`images.yml`, which moves GHCR's `main` tag of each image it rebuilt to a new
+digest. On the cluster, `platform/clusters/local/image-automation/images.yaml`
+has one Flux Operator `ResourceSetInputProvider` per image
+(`OCIArtifactTag`, only the tag `main`, checked every 3 minutes), and the
+`ResourceSet` `apps` (`platform/clusters/local/apps.yaml`) renders the
+`migrations` and `apps-core` Kustomizations with `spec.images` set to
+`main@<that digest>`. A new digest changes the Kustomization, so Flux rolls
+the Deployments, and for `ledger-migrations` recreates the Jobs first
+(`apps-core` waits for `migrations` at its new generation). Each
+Kustomization's result is a commit status `local/<name>` on the commit it
+applied (`notifications.yaml`; with a token, below).
+
+```bash
+kubectl -n flux-system get rsip                      # each image's main digest (.status.exportedInputs)
+kubectl -n flux-system get kustomization apps-core -o jsonpath='{.spec.images}'
+flux-operator -n flux-system reconcile rsip image-ledger-api   # look at GHCR now
+scripts/k8s/image-automation-check.sh                # digests = GHCR's, a pin rolls back and forward
+```
+
+**Rolling back** is a PR, two ways:
+
+- **Pin**: add `<image>: <tag or sha256:digest>` under `defaultValues` in
+  `platform/clusters/local/image-automation/pins.yaml`, e.g. the previous
+  `main-<sha7>-<unix time>` tag. Once merged, Flux rolls that image back and
+  keeps it there, whatever `main` does, until a PR removes the entry.
+- **Revert**: `git revert` the app change. `images.yml` publishes the old
+  code as a new `main` digest, which rolls forward like any change. No pin to
+  clean up afterwards.
+
+Disabled (the overlays' own tags stand) when the images are loaded into kind:
+`APPS_OVERLAY=ci` or `LOAD_IMAGES=1` sets the runtime variable
+`image_automation` to `disabled`, and the `ResourceSet` selects no provider.
+
+**Rollout status on GitHub**: `make k8s-up STATUS_TOKEN_FILE=<file outside
+the repo>` with a GitHub token that may write commit statuses
+(fine-grained: this repository, "Commit statuses: write"). Terraform puts it
+in the Secret `flux-system/github-status` as a write-only value: it is never
+in the Terraform state or plan. Without it, nothing is posted.
+`nightly-local.yml` passes the run's own token.
+
+**Cloud environments differ** (K6): there, promotion is a PR changing
+`platform/clusters/<env>` (a digest per image, opened with a GitHub App token),
+reviewed and merged like code, so production never follows a moving tag.
 
 ### Reaching the services
 

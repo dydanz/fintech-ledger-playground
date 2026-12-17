@@ -20,3 +20,26 @@ variable "apps_overlay" {
     error_message = "apps_overlay is local or ci."
   }
 }
+
+variable "image_automation" {
+  description = "Pin the app images to GHCR's main digests (platform/clusters/local/image-automation, K3.5). false: the overlays' own tags stand, for images loaded into kind (make k8s-up LOAD_IMAGES=1; APPS_OVERLAY=ci implies it). Written to flux-runtime-info as image_automation = enabled | disabled."
+  type        = bool
+  default     = true
+}
+
+variable "github_status_token_file" {
+  description = "Path to a file outside the repository holding a GitHub token that may write commit statuses on dydanz/fintech-ledger-playground (K3.5: Flux reports each Kustomization's rollout as local/NAME). Stored in the Secret flux-system/github-status as a write-only value: never in the Terraform state or plan. null: no statuses. make k8s-up STATUS_TOKEN_FILE=..."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_status_token_file == null || !startswith(abspath(coalesce(var.github_status_token_file, "/")), abspath("${path.root}/../../../.."))
+    error_message = "github_status_token_file must be outside the repository (a token file inside it could be committed)."
+  }
+}
+
+variable "github_status_token_revision" {
+  description = "Bump to rewrite the Secret github-status after the token file changed (a write-only value is only sent when this changes)."
+  type        = number
+  default     = 1
+}
