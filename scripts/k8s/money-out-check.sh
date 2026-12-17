@@ -42,6 +42,7 @@ DURATION=${DURATION:-30s}
 WAIT_FINAL=${WAIT_FINAL:-300}   # seconds for every payout to become final
 OPS_TOKEN=${OPS_TOKEN:-dev-ops-token}   # MOM_CLIENTS' dev caller (.env.example)
 K6_IMAGE=grafana/k6:1.3.0@sha256:3ddc8b1a33a2c3d8edc6e99b6a762ae36cba08788463458f5e6a7703e14eb77d
+K6_TIMEOUT=${K6_TIMEOUT:-600}  # seconds for a k6 pod to finish (setup may take 5 min)
 dir=.local/money-out-check
 mkdir -p "$dir"
 ctx=$(kubectl config current-context 2>/dev/null || true)
@@ -79,9 +80,22 @@ k6_pod() { # namespace name configmap script [KEY=VALUE...]: run k6 in a pod, pr
   "volumes":[{"name":"scripts","configMap":{"name":"$cm"}},{"name":"tmp","emptyDir":{"sizeLimit":"64Mi"}}]}}
 JSON
 )
+  # Not `kubectl run -i`: attach starts after the container does, so a short
+  # run's first lines (the gateway probe's console.log) can be lost. The pod
+  # runs to the end, then its whole log is read.
+  local phase="" code started
   kubectl -n "$ns" delete pod "$name" --ignore-not-found >/dev/null 2>&1
-  kubectl -n "$ns" run "$name" --quiet --rm -i --restart=Never --image="$K6_IMAGE" \
-    --overrides="$overrides" --pod-running-timeout=3m
+  kubectl -n "$ns" run "$name" --quiet --restart=Never --image="$K6_IMAGE" --overrides="$overrides" >/dev/null || return 1
+  started=$SECONDS
+  until [ "$phase" = Succeeded ] || [ "$phase" = Failed ] || [ $((SECONDS - started)) -gt "$K6_TIMEOUT" ]; do
+    sleep 2
+    phase=$(kubectl -n "$ns" get pod "$name" -o jsonpath='{.status.phase}' 2>/dev/null)
+  done
+  kubectl -n "$ns" logs "$name" 2>&1
+  code=$(kubectl -n "$ns" get pod "$name" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null)
+  [ -n "$code" ] || echo "k6 pod $name: phase '${phase:-unknown}' after $((SECONDS - started))s, no exit code"
+  kubectl -n "$ns" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1
+  return "${code:-1}"
 }
 
 payouts() {
