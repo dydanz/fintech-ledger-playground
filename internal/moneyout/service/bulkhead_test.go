@@ -270,7 +270,7 @@ func TestInquiriesShareThePool(t *testing.T) {
 // to C. Once A's breaker is closed, the next transfer goes to A at once.
 func TestBreakerRefusalGivesPlaceBack(t *testing.T) {
 	e := newDispatchEnv(t, dopts{routes: withLimits(rerouteRoutes, "bmw-a", "{concurrency: 1}"), mode: service.RoutingActive,
-		health: &liveHealth{}, breaker: breakerCfg()})
+		health: &liveHealth{}, breaker: staysOpen()})
 	e.openA()
 	first := e.receiveAt("022", "750965.00")
 	e.drive(first, transfer.Succeeded)
