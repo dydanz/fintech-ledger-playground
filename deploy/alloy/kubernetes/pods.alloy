@@ -30,5 +30,18 @@ discovery.relabel "pods" {
 
 loki.source.kubernetes "pods" {
   targets    = discovery.relabel.pods.output
+  forward_to = [loki.relabel.pods.receiver]
+}
+
+// loki.source.kubernetes adds job (its component name) and instance
+// (namespace/pod:container) to every stream. instance changes with each pod,
+// so neither becomes a stream label: the pod is in namespace and container,
+// and the line keeps service, as on compose.
+loki.relabel "pods" {
   forward_to = [loki.process.json.receiver]
+
+  rule {
+    action = "labeldrop"
+    regex  = "job|instance"
+  }
 }

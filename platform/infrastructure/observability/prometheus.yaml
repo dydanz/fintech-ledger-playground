@@ -77,6 +77,9 @@ spec:
           cpu: 500m
           memory: 256Mi
     kube-state-metrics:
+      # The subchart names itself <release>-kube-state-metrics; the release
+      # is kube-prometheus-stack, so pin the name like the parent's.
+      fullnameOverride: kps-kube-state-metrics
       resources:
         requests:
           cpu: 20m
