@@ -85,7 +85,7 @@ if [ "${LEADER:-1}" != 0 ]; then
   echo "== leader-once"
   scripts/k8s/leader-once.sh >"$LOGS/leader-once.log" 2>&1
   rc=$?
-  grep -E '^(ok|FAIL)' "$LOGS/leader-once.log"
+  grep -vE '^leader-once: ' "$LOGS/leader-once.log" # short: the leaders and takeovers are the evidence
   echo "leader-once: exit $rc (log: $LOGS/leader-once.log)"
   [ "$rc" -eq 0 ] || fail=1
 fi
