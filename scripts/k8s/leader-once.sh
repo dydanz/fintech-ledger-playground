@@ -41,8 +41,10 @@ now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 
 # pods NAMESPACE NAME: the Deployment's pods that are not being deleted.
 pods() {
+  # (kubectl's JSONPath has no negation: print the timestamp, keep those without)
   kubectl -n "$1" get pods -l "app.kubernetes.io/name=$2" \
-    -o jsonpath='{range .items[?(!@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}'
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}' |
+    awk 'NF == 1 {print $1}'
 }
 
 # leaders NAMESPACE NAME SINCE [EXCLUDE]: reads each pod's log into $dir and
