@@ -6,7 +6,14 @@
 # (APPS_OVERLAY=ci); then make k8s-smoke. Since K3.2 the data stores need the
 # operators, so there's no Flux-less path any more. On failure the cluster's
 # events, pods, logs and Flux state are an artifact. Budget: under 25
-# minutes.
+# minutes. The money-out component stays off there (MONEY_OUT=0).
+#
+# money-out (plan K3.7): nightly and on dispatch, the money-out e2e suite on
+# Kubernetes. The same build plus the 7 money-out images, the cluster with
+# overlays/ci and the component on (its ci overlay carries compose's e2e
+# settings), then make k8s-e2e-money-out (E2E_STACK=kube: the scenarios of
+# make test-money-out-e2e, with port-forwards and kubectl instead of
+# docker compose). Budget: under 60 minutes.
 name: kind-e2e
 
 on:
@@ -29,7 +36,16 @@ on:
     - scripts/**
     - Makefile
     - .github/workflows/kind-e2e.yml
+  schedule:
+  # After nightly-local (19:30 UTC): 03:00 WIB.
+  - cron: '0 20 * * *'
   workflow_dispatch:
+    inputs:
+      job:
+        description: Which job (core, money-out or both)
+        type: choice
+        options: [both, core, money-out]
+        default: both
 
 permissions:
   contents: read
@@ -40,6 +56,7 @@ concurrency:
 
 jobs:
   core:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.job != 'money-out')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -143,7 +160,7 @@ jobs:
     - name: Cluster (make k8s-up, Flux on this branch, overlays/ci, images loaded as :ci)
       run: |
         SECONDS=0
-        make k8s-up SYNC_REF="$SYNC_REF" APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci
+        make k8s-up SYNC_REF="$SYNC_REF" APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci MONEY_OUT=0
         echo "k8s-up: ${SECONDS}s"
 
     - name: Flux deploys operators, data, migrations and core in order
@@ -169,5 +186,231 @@ jobs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: kind-e2e-diagnostics
+        path: ${{ runner.temp }}/k8s-dump
+        retention-days: 7
+
+  money-out:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.job != 'core')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+      KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
+      # Flux follows the dispatched ref, or main at night.
+      SYNC_REF: ${{ github.ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl kind flux2
+
+    - name: Put the pinned tools on PATH for every step
+      working-directory: platform
+      run: mise bin-paths | tee -a "$GITHUB_PATH"
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build iam-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=iam-api
+        platforms: linux/amd64
+        load: true
+        tags: fintech-ledger:local
+        cache-from: type=gha,scope=kind-iam-api
+        cache-to: type=gha,mode=max,scope=kind-iam-api
+
+    - name: Build ledger-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-api
+        platforms: linux/amd64
+        load: true
+        tags: ledger-api:local
+        cache-from: type=gha,scope=kind-ledger-api
+        cache-to: type=gha,mode=max,scope=kind-ledger-api
+
+    - name: Build ledger-worker
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-worker
+        platforms: linux/amd64
+        load: true
+        tags: ledger-worker:local
+        cache-from: type=gha,scope=kind-ledger-worker
+        cache-to: type=gha,mode=max,scope=kind-ledger-worker
+
+    - name: Build fraud-engine
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=fraud-engine
+        platforms: linux/amd64
+        load: true
+        tags: fraud-engine:local
+        cache-from: type=gha,scope=kind-fraud-engine
+        cache-to: type=gha,mode=max,scope=kind-fraud-engine
+
+    - name: Build ledger-console
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.console
+        platforms: linux/amd64
+        load: true
+        tags: ledger-console:local
+        cache-from: type=gha,scope=kind-ledger-console
+        cache-to: type=gha,mode=max,scope=kind-ledger-console
+
+    - name: Build ledger-migrations
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.migrate
+        platforms: linux/amd64
+        load: true
+        tags: ledger-migrations:local
+        cache-from: type=gha,scope=kind-ledger-migrations
+        cache-to: type=gha,mode=max,scope=kind-ledger-migrations
+
+    - name: Build money-out-middleware
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=money-out-middleware
+        platforms: linux/amd64
+        load: true
+        tags: money-out-middleware:local
+        cache-from: type=gha,scope=kind-money-out-middleware
+        cache-to: type=gha,mode=max,scope=kind-money-out-middleware
+
+    - name: Build payout-adapter
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=payout-adapter
+        platforms: linux/amd64
+        load: true
+        tags: payout-adapter:local
+        cache-from: type=gha,scope=kind-payout-adapter
+        cache-to: type=gha,mode=max,scope=kind-payout-adapter
+
+    - name: Build bank-middleware-a
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=bank-middleware-a
+        platforms: linux/amd64
+        load: true
+        tags: bank-middleware-a:local
+        cache-from: type=gha,scope=kind-bank-middleware-a
+        cache-to: type=gha,mode=max,scope=kind-bank-middleware-a
+
+    - name: Build bank-middleware-b
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=bank-middleware-b
+        platforms: linux/amd64
+        load: true
+        tags: bank-middleware-b:local
+        cache-from: type=gha,scope=kind-bank-middleware-b
+        cache-to: type=gha,mode=max,scope=kind-bank-middleware-b
+
+    - name: Build bank-middleware-c
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=bank-middleware-c
+        platforms: linux/amd64
+        load: true
+        tags: bank-middleware-c:local
+        cache-from: type=gha,scope=kind-bank-middleware-c
+        cache-to: type=gha,mode=max,scope=kind-bank-middleware-c
+
+    - name: Build bank-middleware-d
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=bank-middleware-d
+        platforms: linux/amd64
+        load: true
+        tags: bank-middleware-d:local
+        cache-from: type=gha,scope=kind-bank-middleware-d
+        cache-to: type=gha,mode=max,scope=kind-bank-middleware-d
+
+    - name: Build bank-simulator
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=bank-simulator
+        platforms: linux/amd64
+        load: true
+        tags: bank-simulator:local
+        cache-from: type=gha,scope=kind-bank-simulator
+        cache-to: type=gha,mode=max,scope=kind-bank-simulator
+
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
+    - name: Cluster (make k8s-up, overlays/ci, the money-out component on, images loaded as :ci)
+      run: |
+        SECONDS=0
+        make k8s-up SYNC_REF="$SYNC_REF" APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci
+        echo "k8s-up: ${SECONDS}s"
+
+    - name: Flux deploys operators, data, migrations, core, partners and money-out in order
+      run: |
+        SECONDS=0
+        scripts/k8s/flux-order.sh
+        echo "deploy: ${SECONDS}s"
+
+    - name: make k8s-e2e-money-out (E2E_STACK=kube)
+      timeout-minutes: 35
+      run: |
+        SECONDS=0
+        make k8s-e2e-money-out
+        echo "e2e: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Diagnostics
+      if: failure() || cancelled()
+      run: |
+        scripts/k8s/dump.sh "$RUNNER_TEMP/k8s-dump"
+        cp -r .local/k8s-e2e-money-out "$RUNNER_TEMP/k8s-dump/e2e" 2>/dev/null || true
+        tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
+        cat "$RUNNER_TEMP/k8s-dump/pods.txt"
+        cat "$RUNNER_TEMP/k8s-dump/flux.txt"
+        for f in .local/k8s-e2e-money-out/money-out-middleware.log .local/k8s-e2e-money-out/money-out-middleware-2.log; do
+          echo "::group::$f (errors and warnings)"
+          grep -E '"level":"(ERROR|WARN)"' "$f" | tail -n 60 || true
+          echo "::endgroup::"
+        done
+
+    - name: Upload diagnostics
+      if: failure() || cancelled()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: kind-e2e-money-out-diagnostics
         path: ${{ runner.temp }}/k8s-dump
         retention-days: 7

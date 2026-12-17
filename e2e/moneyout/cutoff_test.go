@@ -5,7 +5,6 @@ package moneyout_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +32,7 @@ func TestOrch_08_StandardAfterCutoffWaitsForWindow(t *testing.T) {
 	if opens.Hour() == 23 && opens.Minute() >= 58 || opens.Day() != now.Day() {
 		t.Skipf("at %s the window can't open before midnight (open must be before close)", now.Format("15:04:05"))
 	}
-	orig, err := os.ReadFile(e2eRouting)
+	orig, err := stk.routing()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,16 +42,14 @@ func TestOrch_08_StandardAfterCutoffWaitsForWindow(t *testing.T) {
 	if !strings.Contains(test, "SKNBI: {open:") || !strings.Contains(test, "  standard:\n    rails: [SKNBI]\n") {
 		t.Fatal("the e2e routing file's windows or standard class changed: update TestOrch_08")
 	}
-	if err := os.WriteFile(e2eRouting, []byte(test), 0o644); err != nil {
+	if err := stk.setRouting([]byte(test)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.WriteFile(e2eRouting, orig, 0o644); err != nil {
-			t.Errorf("restore %s: %v", e2eRouting, err)
+		if err := stk.setRouting(orig); err != nil {
+			t.Errorf("restore the routing file: %v", err)
 		}
-		time.Sleep(2500 * time.Millisecond) // MOM_ROUTING_RELOAD
 	})
-	time.Sleep(2500 * time.Millisecond) // MOM_ROUTING_RELOAD
 
 	id := uuid.NewString()
 	cmd := command(t, id, "1000000.00", "022")

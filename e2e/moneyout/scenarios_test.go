@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -266,7 +265,7 @@ func TestP5_10_BankMiddlewareCRestartMidHandshake(t *testing.T) {
 			t.Fatalf("never reached C: %v", who(v))
 		}
 	}
-	compose(t, "restart", "bank-middleware-c")
+	must(t, "restart bank-middleware-c", stk.restart("bank-middleware-c"))
 	v := wait(t, id, 90, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
 	if got := simCalls(t, "c")["execute"] - exec0; got > 1 {
 		t.Fatalf("C executed %d times", got)
@@ -320,7 +319,9 @@ func TestP5_12_TwoInstancesOneDispatch(t *testing.T) {
 	}
 	seen := 0
 	for _, svc := range []string{"money-out-middleware", "money-out-middleware-2"} {
-		for _, l := range strings.Split(compose(t, "logs", "--no-color", svc), "\n") {
+		logs, err := stk.logs(svc)
+		must(t, "logs of "+svc, err)
+		for _, l := range strings.Split(logs, "\n") {
 			if strings.Contains(l, `"event":"transfer.receive"`) && strings.Contains(l, id) {
 				seen++
 				break
@@ -403,10 +404,10 @@ func TestP5_14_OutboxPublishesOnceAfterACrash(t *testing.T) {
 	id := uuid.NewString()
 	produce(t, command(t, id, "1000000.00", "022"))
 	wait(t, id, 30, "DISPATCHING")
-	compose(t, "stop", "kafka")
+	must(t, "stop kafka", stk.stop("kafka"))
 	t.Cleanup(func() { // whatever happened: Kafka and both instances back, and consuming, for the next scenario
-		_ = exec.Command("docker", "compose", "up", "-d", "--wait", "--no-deps", "kafka").Run()
-		_ = exec.Command("docker", "compose", "up", "-d", "--wait", "--no-deps", "money-out-middleware", "money-out-middleware-2").Run()
+		_ = stk.start("kafka")
+		_ = stk.start("money-out-middleware", "money-out-middleware-2")
 		waitConsuming(t)
 	})
 	for end := time.Now().Add(60 * time.Second); psql(t, "money_out", "SELECT state FROM transfers WHERE transfer_id = '"+id+"'") != "SUCCEEDED"; time.Sleep(500 * time.Millisecond) {
@@ -418,9 +419,9 @@ func TestP5_14_OutboxPublishesOnceAfterACrash(t *testing.T) {
 	if unpublished == "0" {
 		t.Fatal("everything was published before the crash: the scenario didn't happen")
 	}
-	compose(t, "kill", "-s", "SIGKILL", "money-out-middleware", "money-out-middleware-2")
-	compose(t, "up", "-d", "--wait", "--no-deps", "kafka")
-	compose(t, "up", "-d", "--wait", "--no-deps", "money-out-middleware", "money-out-middleware-2")
+	must(t, "kill both MOM instances", stk.kill("money-out-middleware", "money-out-middleware-2"))
+	must(t, "start kafka", stk.start("kafka"))
+	must(t, "start both MOM instances", stk.start("money-out-middleware", "money-out-middleware-2"))
 	for end := time.Now().Add(60 * time.Second); psql(t, "money_out", "SELECT count(*) FROM outbox WHERE msg_key = '"+id+"' AND published_at IS NULL") != "0"; time.Sleep(time.Second) {
 		if time.Now().After(end) {
 			t.Fatal("the relay didn't publish after the restart")
@@ -518,7 +519,7 @@ func TestP5_16_ReconciliationFlagsBothDirections(t *testing.T) {
 	_, vb := transferOf(t, paidB)
 	time.Sleep(3 * time.Second) // past MOM_RECON_JOURNAL_SETTLE
 	day := time.Now().In(time.FixedZone("WIB", 7*3600)).Format(time.DateOnly)
-	out, err := exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "recon", "--date", day).Output()
+	out, err := stk.cli(true, "recon", "--date", day)
 	if err != nil {
 		t.Fatalf("recon: %v\n%s", err, out)
 	}
@@ -558,8 +559,7 @@ func TestRunbook_ForceBreaker(t *testing.T) {
 	clean(t)
 	force := func(state string) {
 		t.Helper()
-		out, err := exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "breaker",
-			"--bank-middleware", "bank-middleware-a", "--rail", "BIFAST", "--state", state, "--by", "e2e-operator").CombinedOutput()
+		out, err := stk.cli(false, "breaker", "--bank-middleware", "bank-middleware-a", "--rail", "BIFAST", "--state", state, "--by", "e2e-operator")
 		if err != nil || !strings.Contains(string(out), "bank-middleware-a/BIFAST "+state+" (changed: true)") {
 			t.Fatalf("force %s: %v\n%s", state, err, out)
 		}
@@ -601,8 +601,7 @@ func TestRunbook_ResolveParkedTransfer(t *testing.T) {
 		t.Fatalf("not parked: %s", v.Transfer.State)
 	}
 	resolve := func() (string, error) {
-		out, err := exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "resolve",
-			"--transfer", id, "--status", "SUCCEEDED", "--bank-reference", "OPS-CHECKED-1", "--by", "e2e-operator").CombinedOutput()
+		out, err := stk.cli(false, "resolve", "--transfer", id, "--status", "SUCCEEDED", "--bank-reference", "OPS-CHECKED-1", "--by", "e2e-operator")
 		return string(out), err
 	}
 	if out, err := resolve(); err != nil || !strings.Contains(out, id+" SUCCEEDED") {

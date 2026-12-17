@@ -30,8 +30,9 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
+| `deploy/k8s/overlays/ci/money-out/`, `overlays/ci/partners/` | The same for the money-out component and the simulators, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`). |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
 ### What every app workload has (TRD §8)
@@ -277,8 +278,9 @@ renders neither Kustomization, and Flux deletes their workloads and the two
 namespaces. What the component uses but doesn't own stays: the `money_out`
 database (a CNPG `Database` in `data`), the five money-out topics, and the
 schemas (`migrations`). `make k8s-up` turns it back on; MOM finds its
-transfers as they were. `APPS_OVERLAY=ci` turns it off until K3.7 gives
-`overlays/ci` the component.
+transfers as they were. With `APPS_OVERLAY=ci` it is the e2e suite's
+variant, `overlays/ci/money-out` (K3.7, below); `kind-e2e.yml`'s `core` job
+passes `MONEY_OUT=0`.
 
 MOM reads `routing.yaml` from the ConfigMap `money-out-routing`, generated
 from `config/money-out/routing.yaml` (the file compose mounts) without a name
@@ -314,6 +316,39 @@ puts the public hostname there instead.
 - `on` (after `make k8s-up`): the component is Ready again and MOM serves the
   same transfers in the same states.
 
+### The money-out e2e suite on Kubernetes (K3.7)
+
+`make k8s-e2e-money-out` runs `e2e/moneyout`, the suite of
+`make test-money-out-e2e`, with `E2E_STACK=kube`. The scenarios are the same
+Go tests; `e2e/moneyout/stack_test.go` puts what they did with
+`docker compose` behind one interface:
+
+| The suite… | compose | kube |
+| :--- | :--- | :--- |
+| calls MOM, payout-adapter, ledger-api, the bank middlewares and simulators | ports published on `127.0.0.1` | a `kubectl port-forward` per Service on the same ports, started again whenever it drops |
+| reads and writes Kafka | `127.0.0.1:19094` | the listener `host`, `127.0.0.1:19094` |
+| runs MOM's CLI (`route`, `policy`, `recon`, `breaker`, `resolve`) | `docker compose run` a one-off container | `kubectl exec` the binary in the running container (distroless: no shell) |
+| runs SQL | `psql` in the postgres container as `auth` | `psql` in the CNPG primary as its superuser |
+| reads MOM's signing key | `docker compose cp` | the Secret `money-out-middleware-keys` |
+| reads a service's logs | `docker compose logs` | `kubectl logs -l app.kubernetes.io/name=<svc>` |
+| restarts, stops, kills, starts a service | `restart`, `stop`, `kill -s SIGKILL`, `up --wait` | scale the Deployment to 0 (force-deleting the pods for a kill) and back to 1, then `rollout status` |
+| stops Kafka | `stop kafka` | pause Strimzi's reconciliation, delete the `StrimziPodSet` (the volume stays); starting it resumes reconciliation and waits for the broker |
+| edits `routing.yaml` | writes `deploy/e2e/money-out/routing.yaml` | patches the ConfigMap `money-out-routing-e2e`, nudges the kubelet with a pod annotation and waits until both MOM instances log the reload |
+
+It needs the cluster with the ci overlays and the component on:
+`make images`, then `make k8s-up APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci`.
+`overlays/ci/money-out` carries compose's e2e project settings
+(`deploy/e2e/money-out.yml`): its `routing.yaml` (ConfigMap
+`money-out-routing-e2e` from `deploy/e2e/money-out`), the short timings of
+MOM, payout-adapter, the bank middlewares and bank C, and a second MOM,
+`money-out-middleware-2`, in its own consumer group (P§5 #12). The script
+suspends `partners` and `apps-money-out` while the suite runs, so Flux doesn't
+undo a scaled-down service or an edited `routing.yaml` halfway through a
+scenario, and resumes them after (Flux then puts the manifests back); a Kafka
+left stopped is started again. Logs: `.local/k8s-e2e-money-out/`.
+`kind-e2e.yml`'s `money-out` job runs it every night (20:00 UTC) and on
+dispatch.
+
 ### In CI
 
 `.github/workflows/kind-e2e.yml` runs on every PR that touches the
@@ -325,7 +360,9 @@ operators, the data stores and `overlays/ci/core` (`flux-order.sh`), then
 the data stores' resources, every pod's logs, the smoke logs) is the
 `kind-e2e-diagnostics` artifact. `nightly-local.yml` runs the same cluster on
 GHCR's images every night and on PRs that change the environment, and adds
-`make k8s-test-integration` and `prune-keeps-state.sh`.
+`make k8s-test-integration` and `prune-keeps-state.sh`. `kind-e2e.yml`'s
+`money-out` job (nightly, dispatch) builds the money-out images too and runs
+`make k8s-e2e-money-out` (above).
 
 ### Differences from compose
 

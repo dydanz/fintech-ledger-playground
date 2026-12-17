@@ -11,10 +11,10 @@ TAG="${IMAGE_TAG:-main}"
 dir=.local/kind-load
 mkdir -p "$dir"
 # compose image -> GHCR name (iam-api is compose's fintech-ledger:local). The
-# money-out ones only when the cluster runs the component (K3.6: MONEY_OUT not
-# 0, local overlay).
+# money-out ones only when the cluster runs the component (MONEY_OUT not 0;
+# K3.6, and since K3.7 the ci overlay too).
 money_out=1
-if [ "${MONEY_OUT:-1}" = 0 ] || [ "${APPS_OVERLAY:-local}" != local ]; then money_out=0; fi
+if [ "${MONEY_OUT:-1}" = 0 ]; then money_out=0; fi
 while read -r src name mo; do
   if [ "$mo" = money-out ] && [ "$money_out" = 0 ]; then continue; fi
   [ -n "$src" ] || continue

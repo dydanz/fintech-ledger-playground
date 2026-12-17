@@ -1,0 +1,18 @@
+# The e2e suite's routing.yaml as the ConfigMap money-out-routing-e2e, for the
+# money-out component on kind in CI (deploy/k8s/overlays/ci/money-out, plan
+# K3.7): the same file compose's e2e project mounts, so both stacks route the
+# same way. No name hash: the suite replaces the ConfigMap while it runs
+# (e2e/moneyout/stack_test.go) and MOM reloads it, as when it edits the file
+# under compose. A Kustomize root can't read files above itself, so the
+# overlay includes this directory (as the component does config/money-out).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/name: money-out-middleware
+    app.kubernetes.io/part-of: fintech-ledger
+configMapGenerator:
+- name: money-out-routing-e2e
+  files:
+  - routing.yaml

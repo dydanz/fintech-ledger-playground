@@ -4,12 +4,12 @@
 // (spec/2026-11-25 PROMPT-money-out.md §5) against the whole stack in its own
 // compose project. Run it with `make test-money-out-e2e`, which starts the
 // project (deploy/e2e/money-out.yml), runs this package with -tags e2e, and
-// tears it down. The tests run in order and share the stack; each clears the
-// simulators' faults before and after.
+// tears it down; or, with E2E_STACK=kube, on the kind cluster with the ci
+// overlays (make k8s-e2e-money-out; stack_test.go). The tests run in order
+// and share the stack; each clears the simulators' faults before and after.
 package moneyout_test
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -18,7 +18,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +55,10 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if err := stk.open(); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: %v\n", err)
+		os.Exit(1)
+	}
 	deadline := time.Now().Add(2 * time.Minute)
 	for _, u := range []string{momURL + "/readyz", payoutURL + "/readyz", ledgerURL + "/readyz"} {
 		for {
@@ -67,32 +70,33 @@ func TestMain(m *testing.M) {
 				}
 			}
 			if time.Now().After(deadline) {
-				fmt.Fprintf(os.Stderr, "e2e: %s not ready; start the stack with make test-money-out-e2e\n", u)
+				fmt.Fprintf(os.Stderr, "e2e: %s not ready; start the stack with make test-money-out-e2e (or make k8s-e2e-money-out)\n", u)
+				stk.close()
 				os.Exit(1)
 			}
 			time.Sleep(time.Second)
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	stk.close()
+	os.Exit(code)
 }
 
-// compose runs docker compose in the suite's project (COMPOSE_* from the script).
-func compose(t *testing.T, args ...string) string {
+// must fails t when a stack operation (stack_test.go) does.
+func must(t *testing.T, what string, err error) {
 	t.Helper()
-	out, err := exec.Command("docker", append([]string{"compose"}, args...)...).CombinedOutput()
 	if err != nil {
-		t.Fatalf("docker compose %s: %v\n%s", strings.Join(args, " "), err, out)
+		t.Fatalf("%s: %v", what, err)
 	}
-	return string(out)
 }
 
 func psql(t *testing.T, db, sql string) string {
 	t.Helper()
-	out, err := exec.Command("docker", "compose", "exec", "-T", "postgres", "psql", "-U", "auth", "-d", db, "-tAc", sql).CombinedOutput()
+	out, err := stk.psql(db, sql)
 	if err != nil {
 		t.Fatalf("psql %s: %v\n%s", sql, err, out)
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
 func call(t *testing.T, method, url, tok, key string, body any) (int, map[string]any) {
@@ -347,18 +351,14 @@ func noResult(t *testing.T, id string) {
 }
 
 // momKey is money-out-middleware's request-signing key, read from its keys
-// volume (money-out-keys-init writes it once); no file is written here.
+// volume (money-out-keys-init writes it once; on kind, the Secret behind it);
+// no file is written here.
 func momKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
-	out, err := exec.Command("docker", "compose", "cp", "money-out-middleware:/keys/mom-signing.key", "-").Output()
+	b, err := stk.momKey()
 	if err != nil {
 		t.Fatalf("read the signing key: %v", err)
 	}
-	tr := tar.NewReader(bytes.NewReader(out))
-	if _, err := tr.Next(); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(tr)
 	key, err := signing.ParsePrivateKey(strings.TrimSpace(string(b)))
 	if err != nil {
 		t.Fatal(err)

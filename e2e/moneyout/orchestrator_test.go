@@ -5,7 +5,6 @@ package moneyout_test
 import (
 	"encoding/json"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,8 +21,7 @@ import (
 // bank-middleware-a/BIFAST) the way the RUNBOOK does (§3a).
 func route(t *testing.T, verb, r, reason string) {
 	t.Helper()
-	out, err := exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", verb,
-		r, "--by", "e2e-operator", "--reason", reason).CombinedOutput()
+	out, err := stk.cli(false, "route", verb, r, "--by", "e2e-operator", "--reason", reason)
 	if err != nil || !strings.Contains(string(out), r+" "+verb+"ed (changed: true)") {
 		t.Fatalf("route %s %s: %v\n%s", verb, r, err, out)
 	}
@@ -34,8 +32,7 @@ func route(t *testing.T, verb, r, reason string) {
 func undrainOnFailure(t *testing.T, r string) {
 	t.Cleanup(func() {
 		if t.Failed() {
-			_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", "undrain",
-				r, "--by", "e2e-cleanup", "--reason", "e2e cleanup after a failure").Run()
+			_, _ = stk.cli(false, "route", "undrain", r, "--by", "e2e-cleanup", "--reason", "e2e cleanup after a failure")
 			waitDrained(t, r, false)
 		}
 	})
@@ -284,17 +281,16 @@ func ptr[T any](v T) *T { return &v }
 // does (§3d) and returns the new policy's id; it's retired when t ends.
 func addPolicy(t *testing.T, args ...string) string {
 	t.Helper()
-	args = append([]string{"compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "policy", "add"}, args...)
+	args = append([]string{"policy", "add"}, args...)
 	args = append(args, "--valid-until", time.Now().Add(48*time.Hour).Format("2006-01-02"), "--by", "e2e-operator")
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	out, err := stk.cli(false, args...)
 	m := regexp.MustCompile(`(?m)^added ([0-9a-f-]{36}):`).FindSubmatch(out)
 	if err != nil || m == nil {
 		t.Fatalf("policy add: %v\n%s", err, out)
 	}
 	id := string(m[1])
 	t.Cleanup(func() {
-		_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "policy", "retire", id,
-			"--by", "e2e-cleanup", "--reason", "e2e scenario finished").Run()
+		_, _ = stk.cli(false, "policy", "retire", id, "--by", "e2e-cleanup", "--reason", "e2e scenario finished")
 	})
 	time.Sleep(500 * time.Millisecond) // NOTIFY policy_changed reaches every instance's cache well within this
 	return id
@@ -325,8 +321,7 @@ func TestOrch_04_HardPinBankDownDefersThenFails(t *testing.T) {
 	pin := addPolicy(t, "--client", "payments", "--kind", "pin", "--mode", "hard", "--bank-middlewares", "bank-middleware-c",
 		"--rails", "BIFAST", "--reason", "e2e: payments contracted with bank C only")
 	t.Cleanup(func() {
-		_ = exec.Command("docker", "compose", "run", "--rm", "--no-deps", "-T", "money-out-middleware", "route", "undrain",
-			"bank-middleware-c/BIFAST", "--by", "e2e-cleanup", "--reason", "e2e scenario finished").Run()
+		_, _ = stk.cli(false, "route", "undrain", "bank-middleware-c/BIFAST", "--by", "e2e-cleanup", "--reason", "e2e scenario finished")
 		waitDrained(t, "bank-middleware-c/BIFAST", false)
 	})
 	route(t, "drain", "bank-middleware-c/BIFAST", "e2e: bank C down for the pinned client")
