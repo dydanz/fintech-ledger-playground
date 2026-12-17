@@ -1,4 +1,4 @@
-# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.4, TRD
+# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.5, TRD
 # §6.3, §7.3, §7.6, §10, §19): `make k8s-up` (platform/terraform/envs/local:
 # kind-cluster, the local secret store, Flux following main); Flux deploys
 # everything from Git in the reconciliation order (operators, Gateways and the
@@ -9,6 +9,8 @@
 # Redis (scripts/k8s/test-integration.sh); a commit that drops the database
 # and the topics must leave them and their data (prune-keeps-state.sh);
 # a new migrations image reruns the migration Jobs (migrations-rerun.sh, K3.4);
+# the images follow GHCR's main digest, a pin rolls one back, and the rollout
+# is a commit status (image-automation-check.sh, K3.5);
 # `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR
 # that changes the environment or what Flux deploys runs it too, with Flux following the PR's
 # branch (images: GHCR's `main`). On failure the cluster's state and the logs
@@ -46,6 +48,9 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      statuses: write   # Flux's rollout statuses (K3.5)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
       KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
@@ -71,11 +76,16 @@ jobs:
       with:
         go-version-file: go.mod
 
+    # The run's token, so Flux posts each Kustomization's rollout as a commit
+    # status local/<name> (K3.5); a file outside the repository, never logged.
     - name: make k8s-up
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         mkdir -p .local
+        (umask 077; printf '%s' "$GITHUB_TOKEN" > "$RUNNER_TEMP/github-status-token")
         SECONDS=0
-        make k8s-up SYNC_REF="$SYNC_REF" > .local/k8s-up.log 2>&1 || { tail -60 .local/k8s-up.log; exit 1; }
+        make k8s-up SYNC_REF="$SYNC_REF" STATUS_TOKEN_FILE="$RUNNER_TEMP/github-status-token" > .local/k8s-up.log 2>&1 || { tail -60 .local/k8s-up.log; exit 1; }
         grep -E '^Apply complete|^k8s-up' .local/k8s-up.log
         echo "k8s-up: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -111,6 +121,14 @@ jobs:
         scripts/k8s/migrations-rerun.sh
         echo "migrations rerun: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+    - name: Images follow GHCR's main digest; a pin rolls back; rollout status on the commit
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        SECONDS=0
+        scripts/k8s/image-automation-check.sh
+        echo "image automation: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
     - name: prune-keeps-state (a commit dropping the database and topics deletes nothing)
       run: scripts/k8s/prune-keeps-state.sh
 
@@ -130,7 +148,7 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/k8s-it .local/migrations-rerun .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/k8s-it .local/migrations-rerun .local/image-automation .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets; do
           echo "::group::$ns: pods and events"
@@ -140,6 +158,11 @@ jobs:
         done
         echo "::group::bootstrap Job pods' logs"
         kubectl -n flux-operator-bootstrap logs -l job-name=flux-operator-bootstrap --all-containers --prefix --tail=60 || true
+        echo "::endgroup::"
+        echo "::group::image automation"
+        kubectl -n flux-system get resourcesets,resourcesetinputproviders -o wide || true
+        kubectl -n flux-system get resourcesetinputproviders -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.exportedInputs}{"\n"}{end}' || true
+        kubectl -n flux-system get kustomization migrations apps-core -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' || true
         echo "::endgroup::"
         echo "::group::migration Jobs"
         kubectl -n core get jobs -o wide || true

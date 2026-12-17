@@ -1,0 +1,8 @@
+# Gitless image automation and rollout status (plan K3.5): the inputs of the
+# ResourceSet apps (../apps.yaml) and the GitHub commit-status alert.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- images.yaml
+- pins.yaml
+- notifications.yaml

@@ -6,7 +6,7 @@
 #   3. scripts/k8s/parity.py (every compose service has a counterpart);
 #   4. scripts/k8s/secret-classes.py (secrets only from External Secrets,
 #      configuration only in ConfigMaps, K3.3).
-# Needs kustomize, kubeconform, kyverno and python3 with PyYAML on PATH;
+# Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # .github/workflows/k8s-manifests.yml installs the pinned versions.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -38,6 +38,9 @@ python3 scripts/k8s/parity.py || fail=1
 
 echo "== secret classes"
 python3 scripts/k8s/secret-classes.py || fail=1
+
+echo "== image automation (the ResourceSet apps rendered offline, K3.5)"
+CRD_SCHEMAS="$CRD_SCHEMAS" K8S_VERSION="$K8S_VERSION" python3 scripts/k8s/render-apps.py || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"

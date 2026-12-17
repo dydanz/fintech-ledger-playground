@@ -1,0 +1,32 @@
+# Rollout status on GitHub (plan K3.5, TRD section 13.4): every Kustomization's
+# result on a revision becomes a commit status on that commit, context
+# local/NAME (success when it applied and its objects are Ready, failure when
+# not). The token is the Secret github-status (key token), which
+# platform/terraform/envs/local makes from a file outside the repository
+# (variable github_status_token_file; nightly-local.yml passes the run's
+# GITHUB_TOKEN). Without it nothing is posted, and notification-controller
+# logs each event it couldn't send.
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Provider
+metadata:
+  name: github-status
+  namespace: flux-system
+spec:
+  type: github
+  address: https://github.com/dydanz/fintech-ledger-playground
+  secretRef:
+    name: github-status
+  commitStatusExpr: "'local/' + event.involvedObject.name"
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Alert
+metadata:
+  name: rollout-status
+  namespace: flux-system
+spec:
+  providerRef:
+    name: github-status
+  eventSeverity: info
+  eventSources:
+  - kind: Kustomization
+    name: '*'

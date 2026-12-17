@@ -1,0 +1,21 @@
+# Rollback pins (plan K3.5, TRD section 13.3): an entry here wins over the
+# newest main digest for that image, until a PR removes it. Merged by PR like
+# any change; Flux rolls the image within a minute of the merge.
+#
+#   defaultValues:
+#     ledger-api: main-1a2b3c4-1765900000   # a tag images.yml published
+#     iam-api: sha256:0123abcd...           # or a digest
+#
+# Keys are image names (images.yaml, without image-). The other way back is
+# git revert of the app change: images.yml publishes the old code as a new
+# main digest, which rolls forward. Empty: every image follows main.
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: pins
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+spec:
+  type: Static
+  defaultValues: {}
