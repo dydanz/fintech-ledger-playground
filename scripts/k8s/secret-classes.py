@@ -3,7 +3,8 @@
 
 TRD §8.3: anything in .env.example that is a token, a hash of a token, a
 password or a key is a secret; everything else is configuration. In the
-rendered overlays (default: every deploy/k8s/overlays/*/*):
+rendered overlays (default: every deploy/k8s/overlays/*/*, and
+platform/infrastructure/observability, K3.8):
 
 1. No Secret object: every Secret comes from an ExternalSecret.
 2. Every ExternalSecret reads the ClusterSecretStore app-secrets, and every
@@ -37,13 +38,11 @@ SEED = "platform/terraform/envs/local/seed-secrets.tf"
 GENERATED = ("money-out-keys", {"bank-a-partner.key", "bank-a-partner.pub", "mom-signing.key", "mom-public.keys"})
 
 # Keys whose service isn't on Kubernetes yet: in neither place until then.
-LATER = {
-    "GRAFANA_ADMIN_USER": "K3.8 observability",
-    "GRAFANA_ADMIN_PASSWORD": "K3.8 observability",
-}
-# Configuration that an ExternalSecret may read: assembled with a password
-# into DATABASE_URL (and CNPG's basic-auth Secret).
-CONNECTION_PARTS = {"POSTGRES_USER", "POSTGRES_DB"}
+LATER = {}
+# Configuration that an ExternalSecret may read, because it travels with a
+# password: assembled into DATABASE_URL (and CNPG's basic-auth Secret), and
+# Grafana's admin login (K3.8).
+CONNECTION_PARTS = {"POSTGRES_USER", "POSTGRES_DB", "GRAFANA_ADMIN_USER"}
 
 SECRET_NAME = re.compile(r"(PASSWORD|TOKEN|SECRET|_KEY)$")
 TOKEN_HASH = re.compile(r"\b[0-9a-f]{64}\b")
@@ -82,7 +81,8 @@ def rendered(overlays):
 
 
 def main(argv):
-    overlays = argv or sorted(glob.glob(os.path.join(ROOT, "deploy/k8s/overlays/*/*")))
+    overlays = argv or sorted(glob.glob(os.path.join(ROOT, "deploy/k8s/overlays/*/*"))) + [
+        os.path.join(ROOT, "platform/infrastructure/observability")]
     env = dotenv(os.path.join(ROOT, ".env.example"))
     seeded = seeded_keys()
     # The dev values of every secret, .env.example's and compose's defaults
@@ -164,8 +164,9 @@ def main(argv):
             print("FAIL", p)
         print(f"secret-classes: FAIL ({len(problems)} problems)")
         return 1
+    later = f" ({', '.join(sorted(set(LATER.values())))})" if LATER else ""
     print(f"ok   {len(secrets)} .env.example keys from the store, {len(configs)} in ConfigMaps, "
-          f"{len(LATER)} later ({', '.join(sorted(set(LATER.values())))}); no Secret in the manifests")
+          f"{len(LATER)} later{later}; no Secret in the manifests")
     print("secret-classes: OK")
     return 0
 

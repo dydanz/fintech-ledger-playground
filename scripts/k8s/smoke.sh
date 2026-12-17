@@ -7,7 +7,10 @@
 #     console answers only on its allowed hosts (see base/routes);
 #   - the `ops` Gateway: /healthz reaches the console, anything else is
 #     refused with host_not_allowed;
-#   - SMOKE_RUNTIME=k8s for the helpers in scripts/lib/runtime.sh.
+#   - SMOKE_RUNTIME=k8s for the helpers in scripts/lib/runtime.sh;
+#   - with the Flux Kustomization observability on the cluster (K3.8), it
+#     waits for it (OBS_WAIT, default 10m), and smoke-console then requires
+#     the console's activity signals from Loki (SIGNALS_REQUIRED=1).
 # SMOKES selects the smokes (default: all five). Exits non-zero if any fails.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -20,6 +23,13 @@ mkdir -p "$LOGS"
 
 ctx=$(kubectl config current-context)
 [[ "$ctx" == "kind-$CLUSTER" ]] || { echo "FAIL kubectl context is $ctx, want kind-$CLUSTER"; exit 1; }
+
+if kubectl -n flux-system get kustomization observability >/dev/null 2>&1; then
+  kubectl -n flux-system wait --for=condition=Ready kustomization/observability --timeout="${OBS_WAIT:-10m}" >/dev/null ||
+    { echo "FAIL Kustomization observability not Ready within ${OBS_WAIT:-10m}"; exit 1; }
+  export SIGNALS_REQUIRED=1
+  echo "ok   observability Ready: smoke-console requires the console's activity signals"
+fi
 
 gateway_url() { # namespace/name -> http://127.0.0.1:<published port of listener 80>
   local id port

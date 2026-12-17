@@ -4,7 +4,4 @@
 # compose service that is neither rendered nor listed here, and on an entry
 # that is no longer needed (the service is gone, or now has a counterpart).
 k6: "a load-test tool run on demand (`make load-*`), not a service"
-loki: "observability stack, K3.8"
-alloy: "observability stack, K3.8"
-grafana: "observability stack, K3.8"
 money-out-keys-init: "the keygen Job of the secret store's seed (platform/terraform/modules/local-secrets, K3.3), applied by Terraform, outside the overlays"

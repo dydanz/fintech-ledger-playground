@@ -13,7 +13,11 @@
 # is a commit status (image-automation-check.sh, K3.5); the money-out
 # component takes payouts to a final state, bank C's callbacks come through
 # the Gateway partner, and switching it off keeps its database and topics
-# (money-out-check.sh, K3.6);
+# (money-out-check.sh, K3.6); Loki, Alloy, Grafana and Prometheus from the
+# same sources as compose, the alert rules checked against the cluster
+# (observability-check.sh, K3.8), and the same smokes log the same
+# (service, event, level) set on kind as on a compose stack of the same images
+# (jobs compose-events and event-parity, K3.8);
 # `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR
 # that changes the environment or what Flux deploys runs it too, with Flux following the PR's
 # branch (images: GHCR's `main`). On failure the cluster's state and the logs
@@ -36,6 +40,11 @@ on:
     - platform/mise.toml
     - Makefile
     - docker-compose.yml
+    - deploy/alloy/**
+    - deploy/loki/**
+    - deploy/grafana/**
+    - scripts/check-alerts.sh
+    - scripts/observability-*
     - .github/workflows/nightly-local.yml
   workflow_dispatch:
 
@@ -86,7 +95,8 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        mkdir -p .local
+        mkdir -p .local/observability
+        date +%s > .local/observability/since   # the event set's start (K3.8)
         (umask 077; printf '%s' "$GITHUB_TOKEN" > "$RUNNER_TEMP/github-status-token")
         SECONDS=0
         make k8s-up SYNC_REF="$SYNC_REF" STATUS_TOKEN_FILE="$RUNNER_TEMP/github-status-token" > .local/k8s-up.log 2>&1 || { tail -60 .local/k8s-up.log; exit 1; }
@@ -110,8 +120,32 @@ jobs:
     - name: Secrets through External Secrets; generated keys not in Git
       run: make k8s-secrets-check
 
+    # Before the smokes: check-alerts needs a quiet stack for its baseline.
+    - name: Observability (Loki, Alloy, Grafana, Prometheus; the alert rules against the cluster)
+      run: |
+        SECONDS=0
+        make k8s-observability-check
+        echo "observability: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
     - name: make k8s-smoke (on what Flux deployed)
       run: make k8s-smoke
+
+    - name: The event set after the smokes (compared with compose in job event-parity)
+      run: |
+        kubectl -n observability port-forward svc/loki 13100:3100 > .local/observability/port-forward-events.log 2>&1 &
+        pf=$!
+        for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:13100/ready && break; sleep 1; done
+        sleep 15   # the last smoke's lines
+        SINCE=$(cat .local/observability/since) LOKI_URL=http://127.0.0.1:13100 scripts/observability-events.sh > .local/observability/events-kind.tsv
+        kill "$pf"
+        echo "$(( $(wc -l < .local/observability/events-kind.tsv) - 1 )) (service, event, level) triples"
+
+    - name: Upload the event set
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: events-kind
+        path: .local/observability/events-kind.tsv
+        retention-days: 7
 
     - name: make test-integration against the cluster's data stores
       run: |
@@ -173,9 +207,9 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
-        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets money-out partners; do
+        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets money-out partners observability; do
           echo "::group::$ns: pods and events"
           kubectl -n "$ns" get pods -o wide || true
           kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -40 || true
@@ -195,6 +229,11 @@ jobs:
         kubectl -n money-out logs -l app.kubernetes.io/part-of=fintech-ledger --all-containers --prefix --tail=30 || true
         kubectl -n partners logs -l app.kubernetes.io/part-of=fintech-ledger --all-containers --prefix --tail=20 || true
         kubectl -n edge get gateways,httproutes -A -o wide 2>/dev/null || kubectl get gateways,httproutes -A -o wide || true
+        echo "::endgroup::"
+        echo "::group::observability"
+        cat .local/observability/check-alerts.log 2>/dev/null | tail -40 || true
+        kubectl -n observability get helmreleases,ocirepositories,pods -o wide || true
+        kubectl -n observability logs -l app.kubernetes.io/part-of=observability --all-containers --prefix --tail=20 || true
         echo "::endgroup::"
         echo "::group::migration Jobs"
         kubectl -n core get jobs -o wide || true
@@ -224,3 +263,49 @@ jobs:
         name: nightly-local-diagnostics
         path: .local/nightly
         retention-days: 7
+
+  # The compose side of the event set (K3.8, step 2): a default compose stack
+  # of GHCR's main images (what the cluster above runs), the same alert check
+  # and smokes, and its (service, event, level) set.
+  compose-events:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Compose stack, check-alerts, the five smokes, the event set
+      run: |
+        SECONDS=0
+        IMAGES=main scripts/observability-compose-events.sh .local/observability/events-compose.tsv
+        echo "compose events: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload the event set
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: events-compose
+        path: |
+          .local/observability/events-compose.tsv
+          .local/observability-compose
+        retention-days: 7
+
+  # Same smokes, same events (K3.8, step 2): the set may not differ for the
+  # services both stacks run, the counts may.
+  event-parity:
+    needs: [local, compose-events]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: events-*
+        path: .local/events
+
+    - name: Compare the event sets
+      run: python3 scripts/observability-events-diff.py .local/events/events-compose/observability/events-compose.tsv .local/events/events-kind/events-kind.tsv

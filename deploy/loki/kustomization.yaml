@@ -1,0 +1,9 @@
+# Loki's configuration as a ConfigMap for Kubernetes (platform task K3.8):
+# the same file compose mounts, so the two stores behave alike. Used by
+# platform/infrastructure/observability.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+- name: loki-config
+  files:
+  - config.yaml

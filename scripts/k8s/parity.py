@@ -9,7 +9,8 @@ Database, a Strimzi Kafka or KafkaTopic, K3.2), with the service's name, or
 the name RENAMED gives it. An allowlist entry that is no longer needed fails too, so the list
 only shrinks as phases land.
 
-Usage: parity.py [OVERLAY ...]   (default: every deploy/k8s/overlays/*/*)
+Usage: parity.py [OVERLAY ...]   (default: every deploy/k8s/overlays/*/*, and
+platform/infrastructure/observability: Loki, Alloy and Grafana, K3.8)
 Needs kustomize on PATH (or $KUSTOMIZE) and PyYAML.
 """
 import glob
@@ -64,7 +65,8 @@ def rendered_names(overlays):
 
 def main(argv):
     overlays = argv or sorted(os.path.dirname(p) for p in
-                              glob.glob(os.path.join(ROOT, "deploy/k8s/overlays/*/*/kustomization.yaml")))
+                              glob.glob(os.path.join(ROOT, "deploy/k8s/overlays/*/*/kustomization.yaml"))) + [
+        os.path.join(ROOT, "platform/infrastructure/observability")]
     with open(os.path.join(ROOT, "docker-compose.yml")) as f:
         services = sorted(yaml.safe_load(f)["services"])
     with open(os.path.join(ROOT, "scripts/k8s/parity-allowlist.yaml")) as f:

@@ -1,0 +1,25 @@
+# Grafana's provisioning for Kubernetes (platform task K3.8, TRD §14): the
+# same files compose mounts, as ConfigMaps, so deploy/grafana stays the single
+# source of the dashboards, the datasource and the alert rules. A Kustomize
+# root can't read files above itself, hence this file here. Used by
+# platform/infrastructure/observability, whose Grafana mounts each one where
+# compose mounts the folder. kubernetes/ holds what only the cluster has.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+- name: grafana-datasources
+  files:
+  - provisioning/datasources/loki.yaml
+  - kubernetes/prometheus.yaml
+- name: grafana-dashboard-providers
+  files:
+  - provisioning/dashboards/dashboards.yaml
+- name: grafana-alerting
+  files:
+  - provisioning/alerting/ledger.yaml
+- name: grafana-dashboards
+  files:
+  - dashboards/iam-api.json
+  - dashboards/iam.json
+  - dashboards/ledger.json
+  - dashboards/money-out.json
