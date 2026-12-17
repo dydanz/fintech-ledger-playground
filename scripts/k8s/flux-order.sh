@@ -16,6 +16,8 @@
 #      per object, refilled 1 per 5 min, so a step that waited long on its
 #      dependency (24 DependencyNotReady + Progressing) loses it);
 #   3. every migration Job completed before apps-core's first object (K3.4);
+#      a Job Flux replaced after migrations was first Ready (a new image)
+#      must have completed;
 #   4. prints the times, and `flux get kustomizations`.
 # Run against .local/kubeconfig (make k8s-up); refuses any context but kind-ledger.
 # shellcheck disable=SC2016  # check() evals its condition later
@@ -62,12 +64,23 @@ for r in "${rows[@]}"; do
 done
 
 # The services started on the new schema: each migration Job had completed
-# before apps-core created its first object (run before any rerun).
+# before apps-core created its first object. A Job created after migrations
+# first became Ready is a later run: Flux replaced it because its template
+# changed, e.g. image automation followed a new main digest while the
+# cluster came up (#228). The first run's Job is gone with it; its order is
+# what "apps-core started after migrations was Ready" checked (migrations
+# waits for its Jobs). The later run must still have completed.
 c=$(created -n core deployment iam-api)
+m=$(ready_at migrations)
 for j in migrate-core migrate-money-out; do
   d=$(kubectl -n core get job "$j" -o jsonpath='{.status.completionTime}' 2>/dev/null | cut -c1-19)
-  printf '%-18s %-22s %-22s (deployment iam-api)\n' "job $j" "completed $d" "$c"
-  check "job $j completed before apps-core's first object" '[ -n "$d" ] && [ -n "$c" ] && [[ ! "$c" < "$d" ]]'
+  jc=$(created -n core job "$j")
+  printf '%-18s %-22s %-22s %-22s (deployment iam-api)\n' "job $j" "created $jc" "completed $d" "$c"
+  if [ -n "$jc" ] && [ -n "$m" ] && [[ "$jc" > "$m" ]]; then
+    check "job $j replaced after migrations was first Ready (a later run, $(kubectl -n core get job "$j" -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*@//' | cut -c1-19)…), and completed" '[ -n "$d" ]'
+  else
+    check "job $j completed before apps-core's first object" '[ -n "$d" ] && [ -n "$c" ] && [[ ! "$c" < "$d" ]]'
+  fi
 done
 
 if [ "$fail" -ne 0 ]; then
