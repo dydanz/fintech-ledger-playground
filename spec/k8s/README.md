@@ -4,10 +4,11 @@ How the app runs on Kubernetes: what is where under `deploy/k8s/`, and how to
 check and apply it. The design is the
 [Platform TRD](<../2026-12-13 TRD - Platform, IaC & GitOps.md>); the order of work is the
 [development plan](<../2026-12-15 Development Plan - Platform, IaC & GitOps.md>).
-This page grows with each phase. It describes **K1.3–K2.4**: plain manifests
-applied by `scripts/k8s/deploy.sh` to a kind cluster made by Terraform
-(`make k8s-up`, K2.4), which also installs Flux; Flux takes over the app's
-manifests in K3.
+This page grows with each phase. It describes **K1.3–K3.1**: a kind cluster
+made by Terraform (`make k8s-up`, K2.4) with Flux, which deploys the
+operators, the Gateways, the data stores and the core services from Git in
+order (K3.1); without Flux (`K8S_FLUX=0`, as `kind-e2e.yml` does),
+`scripts/k8s/deploy.sh` applies the same folders.
 
 ## Layout
 
@@ -19,10 +20,12 @@ manifests in K3.
 | `deploy/k8s/overlays/local/core/` | Namespace `core`, image tags, one replica each, and the Secrets from `secrets/*.env`. |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` and the data stores' Secrets, including Redis's `users.acl`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
-| `deploy/k8s/edge/`, `overlays/local/edge/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`). |
+| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public` and `ops` (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. |
+| `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
+| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `apps-core` (TRD §7.3). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `deploy.sh` (apply in order and wait); `smoke.sh` (`make k8s-smoke`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `deploy.sh` (apply in order and wait, without Flux); `flux-order.sh` (checks Flux's order); `smoke.sh` (`make k8s-smoke`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/` | The local core overlay with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
@@ -92,10 +95,13 @@ to `~/.kube/config` (which may point at a real cluster):
 make images                                   # the 13 images, one at a time
 make k8s-up LOAD_IMAGES=1                     # cluster, registry, cloud-provider-kind, Flux, images
 export KUBECONFIG=$PWD/.local/kubeconfig
-scripts/k8s/deploy.sh                         # data, Gateways, core, in order, with waits
+scripts/k8s/flux-order.sh                     # waits for Flux to deploy it all, checks the order
 make k8s-smoke
 make k8s-down                                 # destroys it all; leftovers.sh must find nothing
 ```
+
+Without Flux: `make k8s-up K8S_FLUX=0 LOAD_IMAGES=1`, then
+`scripts/k8s/deploy.sh` (data, Gateways, core, in order, with waits).
 
 `make k8s-up` (`terraform apply` of `platform/terraform/envs/local`; run it
 again to repair drift) makes:
@@ -113,8 +119,10 @@ again to repair drift) makes:
   an ephemeral localhost port;
 - Flux (module `flux-bootstrap`), following `main`'s `platform/clusters/local`
   (`SYNC_REF=refs/heads/<branch>` follows a pushed branch; `K8S_FLUX=0` skips
-  Flux). Until K3.1 Flux manages only itself and its sources; the app is
-  still applied by `deploy.sh`;
+  Flux). Flux then deploys, each step once the one before is healthy
+  (TRD §7.3): `infra-controllers` (the operators), `infra-configs` (the
+  Gateways), `data` (the data stores), `apps-core` (the core services and
+  their migration). The images are GHCR's `main` (or the loaded ones);
 - with `LOAD_IMAGES=1`, `kind-load.sh`: the images `make images` built,
   loaded into the nodes as `ghcr.io/dydanz/<name>:main`, the names the
   overlays use (so nothing is pulled from GHCR).

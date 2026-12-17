@@ -1,9 +1,12 @@
-# The laptop environment, every night on a runner (plan K2.4, TRD §6.3, §19):
-# `make k8s-up` (platform/terraform/envs/local: kind-cluster + Flux following
-# main), wait until Flux is Ready, `make k8s-down`, and
+# The laptop environment, every night on a runner (plan K2.4, K3.1, TRD §6.3,
+# §7.3, §19): `make k8s-up` (platform/terraform/envs/local: kind-cluster +
+# Flux following main); Flux deploys everything from Git in the reconciliation
+# order (operators, Gateways, data, core; scripts/k8s/flux-order.sh checks it);
+# the five smokes against what Flux deployed; `make k8s-down`, and
 # platform/scripts/leftovers.sh must find nothing. A PR that changes the
-# environment runs it too, with Flux following the PR's branch. On failure
-# the cluster's state and the Terraform logs are an artifact.
+# environment or what Flux deploys runs it too, with Flux following the PR's
+# branch (images: GHCR's `main`). On failure the cluster's state and the logs
+# are printed and kept as an artifact.
 name: nightly-local
 
 on:
@@ -14,7 +17,10 @@ on:
     - platform/terraform/envs/local/**
     - platform/terraform/modules/**
     - platform/clusters/local/**
+    - platform/infrastructure/**
     - platform/scripts/**
+    - deploy/k8s/**
+    - scripts/k8s/**
     - platform/mise.toml
     - Makefile
     - .github/workflows/nightly-local.yml
@@ -32,7 +38,7 @@ jobs:
     # A fork's branch isn't in this repository, so Flux couldn't follow it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
       KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
@@ -66,11 +72,24 @@ jobs:
         SECONDS=0
         kubectl -n flux-system wait --for=condition=Ready fluxinstance/flux --timeout=300s
         kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system gitrepository/flux-system gitrepository/ledger-app --timeout=300s
+        kubectl -n flux-system get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
+        echo "flux ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Reconciliation order (operators, Gateways, data, core)
+      run: |
+        SECONDS=0
+        scripts/k8s/flux-order.sh
+        echo "chain ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: make k8s-smoke (on what Flux deployed)
+      run: make k8s-smoke
+
+    - name: Every Flux object Ready
+      run: |
         flux get all -A | tee .local/flux-get-all.log
         notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' .local/flux-get-all.log)
         [ -z "$notready" ] || { echo "not ready: $notready"; exit 1; }
-        kubectl -n flux-system get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
-        echo "flux ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+        kubectl get pods -A -o wide | grep -Ev '^kube-system|^local-path-storage'
 
     - name: Diagnostics
       if: failure()
@@ -80,6 +99,7 @@ jobs:
         kubectl -n flux-system get fluxinstance,gitrepositories,kustomizations -o yaml > .local/nightly/flux.yaml 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system; do
           echo "::group::$ns: pods and events"
@@ -92,6 +112,7 @@ jobs:
         echo "::endgroup::"
         echo "::group::Flux objects"
         flux get all -A || true
+        flux events -A 2>/dev/null | tail -60 || true
         kubectl -n flux-system get fluxinstance flux -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
         echo "::endgroup::"
 

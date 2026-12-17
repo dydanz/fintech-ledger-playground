@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Checks the reconciliation order on a cluster Flux deployed (plan K3.1,
+# TRD §7.3): infra-controllers → infra-configs → data → apps-core.
+#   1. waits until apps-core is Ready (WAIT, default 20m), then every step of
+#      the chain must be Ready;
+#   2. each step's first object was created after the step before it first
+#      became Ready: the first object is one only that step applies
+#      (namespace edge, namespace data, Deployment core/iam-api), and "first
+#      Ready" is the earliest ReconciliationSucceeded event of that step (the
+#      Ready condition's lastTransitionTime moves at every later reconcile);
+#   3. prints the times, and `flux get kustomizations`.
+# Run against .local/kubeconfig (make k8s-up); refuses any context but kind-ledger.
+# shellcheck disable=SC2016  # check() evals its condition later
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+WAIT="${WAIT:-20m}"
+ctx=$(kubectl config current-context 2>/dev/null || true)
+[[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger"; exit 1; }
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+ready_at() { # earliest ReconciliationSucceeded event of Kustomization $1
+  kubectl -n flux-system get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
+    -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{"\n"}{end}' 2>/dev/null | cut -c1-19 | sort | head -1
+}
+ready() { kubectl -n flux-system get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
+created() { kubectl get "$@" -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null | cut -c1-19; }
+
+echo "== waiting for apps-core (up to $WAIT)"
+SECONDS=0
+kubectl -n flux-system wait --for=condition=Ready kustomization/apps-core --timeout="$WAIT" || true
+echo "waited ${SECONDS}s"
+flux get kustomizations
+
+chain=(infra-controllers infra-configs data apps-core)
+for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
+
+# step, the step before it, the step's first object
+rows=("infra-configs infra-controllers namespace edge"
+      "data infra-configs namespace data"
+      "apps-core data -n core deployment iam-api")
+printf '%-18s %-22s %-22s\n' STEP "BEFORE FIRST READY" "FIRST OBJECT CREATED"
+for r in "${rows[@]}"; do
+  read -r step before rest <<<"$r"
+  read -ra obj <<<"$rest"
+  b=$(ready_at "$before"); c=$(created "${obj[@]}")
+  printf '%-18s %-22s %-22s (%s)\n' "$step" "$b" "$c" "$rest"
+  # Both cut to YYYY-MM-DDTHH:MM:SS (UTC), which compare as strings.
+  check "$step started after $before was Ready" '[ -n "$b" ] && [ -n "$c" ] && [[ ! "$c" < "$b" ]]'
+done
+
+if [ "$fail" -ne 0 ]; then
+  # What a step that never started left out: its namespace isn't there.
+  for ns in edge data core; do
+    if kubectl get namespace "$ns" >/dev/null 2>&1; then echo "namespace $ns: exists"; else echo "namespace $ns: absent"; fi
+  done
+  kubectl -n flux-system get kustomizations -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,REASON:.status.conditions[?(@.type=="Ready")].reason,MESSAGE:.status.conditions[?(@.type=="Ready")].message'
+  echo "flux-order: FAIL"; exit 1
+fi
+echo "flux-order: OK"

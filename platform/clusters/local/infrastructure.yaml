@@ -1,0 +1,37 @@
+# The platform part of the reconciliation order (TRD §7.3): the operators,
+# then the cluster-wide config that needs them. Each step starts only when the
+# one before is healthy (dependsOn + wait: every object it applies Ready).
+# Source: ledger-app (sources/ledger.yaml), which follows sync_ref like Flux.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-controllers
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./platform/infrastructure/controllers
+  interval: 1h
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-configs
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-controllers
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./platform/infrastructure/configs/local
+  interval: 1h
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true

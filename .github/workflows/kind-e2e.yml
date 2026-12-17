@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
     - deploy/k8s/**
+    - platform/infrastructure/configs/**
     - platform/terraform/modules/kind-cluster/**
     - platform/terraform/envs/local/**
     - platform/mise.toml

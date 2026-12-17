@@ -4,9 +4,11 @@
 # `migrate-baseline` and `migrate` services, in the same order.
 #
 # A Job's pod template can't change, so a new image tag needs the old Job gone
-# first. ttlSecondsAfterFinished removes it ten minutes after it ends; until
-# K3.4 runs it from Flux, `kubectl delete job migrate-core` and apply again.
-# Migrations are idempotent: a rerun on an up-to-date schema is "no change".
+# first: Flux recreates it (the force annotation below), and
+# scripts/k8s/deploy.sh deletes it before applying. The finished Job stays, so
+# Flux doesn't see it missing and rerun it at every reconcile. K3.4 names it by
+# image. Migrations are idempotent: a rerun on an up-to-date schema is
+# "no change".
 #
 # The Secret `migrations` holds DATABASE_URL (for migrate) and PGHOST, PGUSER,
 # PGPASSWORD, PGDATABASE (for psql in baseline.sh); each overlay provides it.
@@ -14,12 +16,13 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: migrate-core
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
   labels:
     app.kubernetes.io/name: migrate-core
     app.kubernetes.io/part-of: fintech-ledger
 spec:
   backoffLimit: 6
-  ttlSecondsAfterFinished: 600
   template:
     metadata:
       labels:

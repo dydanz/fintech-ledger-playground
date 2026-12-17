@@ -1,0 +1,44 @@
+# Strimzi (TRD §9): Kafka in KRaft mode with the v1 APIs, and KafkaTopic
+# resources in place of the kafka-init Job, from K3.2. The chart's version is
+# the operator's.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: strimzi-system
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: strimzi
+  namespace: strimzi-system
+spec:
+  interval: 12h
+  url: oci://quay.io/strimzi-helm/strimzi-kafka-operator
+  ref:
+    tag: "1.4.0"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: strimzi
+  namespace: strimzi-system
+spec:
+  interval: 1h
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: strimzi
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  values:
+    # The Kafka cluster lives in namespace data (K3.2), not here.
+    watchAnyNamespace: true

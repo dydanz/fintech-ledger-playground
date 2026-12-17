@@ -1,0 +1,8 @@
+# What every cluster gets after the controllers and before the data stores
+# (TRD §7.3 `infra-configs`): the Gateways now; the secret store comes with
+# K3.3. An environment's folder (configs/<env>) adds its namespaces and what
+# differs there, such as the GatewayClass.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- gateways.yaml
