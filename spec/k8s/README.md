@@ -280,7 +280,10 @@ signals. nightly-local's jobs `compose-events` and `event-parity` run the
 same check-alerts and smokes on a compose stack of the same images and
 compare the `(service, event, level)` sets
 (`scripts/observability-events.sh`, `observability-events-diff.py`): the
-counts may differ, the set may not.
+counts may differ, the set may not, except for triples a check run on one
+stack alone causes (`ONE_SIDE` in the script: the kind smoke's `ops` Gateway
+host check logs ledger-console's `console.access` warn), which must then be
+found on that side.
 
 ### `make k8s-smoke`
 
