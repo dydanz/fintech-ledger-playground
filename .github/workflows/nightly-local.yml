@@ -156,7 +156,11 @@ jobs:
     - name: Every Flux object Ready
       run: |
         flux get all -A | tee .local/flux-get-all.log
-        notready=$(awk -F'\t' '$1 !~ /^NAMESPACE/ && NF >= 5 { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' .local/flux-get-all.log)
+        # Each table has its own columns (a Provider has no SUSPENDED): find
+        # READY in the table's header.
+        notready=$(awk -F'\t' '{ for (i = 1; i <= NF; i++) { f[i] = $i; gsub(/ /, "", f[i]) } }
+          f[1] == "NAMESPACE" { col = 0; for (i = 1; i <= NF; i++) if (f[i] == "READY") col = i; next }
+          col && NF >= col && f[col] != "True" { print f[2] }' .local/flux-get-all.log)
         [ -z "$notready" ] || { echo "not ready: $notready"; exit 1; }
         kubectl get pods -A -o wide | grep -Ev '^kube-system|^local-path-storage'
 
