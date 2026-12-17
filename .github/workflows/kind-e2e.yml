@@ -402,8 +402,10 @@ jobs:
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
         cat "$RUNNER_TEMP/k8s-dump/flux.txt"
         for f in .local/k8s-e2e-money-out/money-out-middleware.log .local/k8s-e2e-money-out/money-out-middleware-2.log; do
-          echo "::group::$f (errors and warnings)"
-          grep -E '"level":"(ERROR|WARN)"' "$f" | tail -n 60 || true
+          # slog levels are lower case; routing reloads and route states
+          # show which file each instance ran when.
+          echo "::group::$f (errors, warnings, routing reloads, route states)"
+          grep -E '"level":"(error|warn)"|"event":"transfer\.(routing_config|route_health)"' "$f" | tail -n 120 || true
           echo "::endgroup::"
         done
 

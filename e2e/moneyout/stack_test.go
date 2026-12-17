@@ -399,30 +399,74 @@ func (k *kubeStack) routing() ([]byte, error) {
 
 // setRouting replaces the ConfigMap, then nudges the kubelet (a pod
 // annotation makes it sync the pod, and so the mounted file, now rather than
-// within a minute or so) and waits until both MOM instances log the reload.
+// within a minute or so) and waits until both MOM instances have reloaded
+// it: each pod's latest transfer.routing_config is a reload to another
+// config_version (a hash of the file) than the one it ran before the patch.
+// Not "a reload logged since the patch": --since-time has whole seconds, so
+// the previous change's reload (the last test's cleanup, a moment earlier)
+// matched, and the suite went on with an instance on the old file (dry run
+// #228: TestOrch_06's bank signal flapped between the two instances).
 func (k *kubeStack) setRouting(b []byte) error {
-	since := time.Now().Add(-time.Second).UTC().Format(time.RFC3339)
+	var pods []string
+	for _, svc := range []string{"money-out-middleware", "money-out-middleware-2"} {
+		out, err := kubectl("-n", "money-out", "get", "pod", "-l", "app.kubernetes.io/name="+svc, "-o", "name").Output()
+		if err != nil {
+			return err
+		}
+		pods = append(pods, strings.Fields(string(out))...)
+	}
+	before := map[string]string{}
+	for _, pod := range pods {
+		v, _, err := routingVersion(pod)
+		if err != nil {
+			return err
+		}
+		before[pod] = v
+	}
 	patch, _ := json.Marshal(map[string]any{"data": map[string]string{"routing.yaml": string(b)}})
 	if err := kubeRun("-n", "money-out", "patch", "configmap", kubeRouting, "--type=merge", "-p", string(patch)); err != nil {
 		return err
 	}
-	for _, svc := range []string{"money-out-middleware", "money-out-middleware-2"} {
-		pods, err := kubectl("-n", "money-out", "get", "pod", "-l", "app.kubernetes.io/name="+svc, "-o", "name").Output()
-		if err != nil {
-			return err
-		}
-		for _, pod := range strings.Fields(string(pods)) {
-			_ = kubeRun("-n", "money-out", "annotate", "--overwrite", pod, "e2e.ledger/routing-sync="+fmt.Sprint(time.Now().UnixNano()))
-			for end := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
-				out, _ := kubectl("-n", "money-out", "logs", pod, "--since-time="+since).Output()
-				if strings.Contains(string(out), `"event":"transfer.routing_config"`) && strings.Contains(string(out), `"reason":"reloaded"`) {
-					break
-				}
-				if time.Now().After(end) {
-					return fmt.Errorf("%s didn't reload routing.yaml within 2 minutes", pod)
-				}
+	for _, pod := range pods {
+		_ = kubeRun("-n", "money-out", "annotate", "--overwrite", pod, "e2e.ledger/routing-sync="+fmt.Sprint(time.Now().UnixNano()))
+		for end := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+			v, reason, err := routingVersion(pod)
+			if err != nil {
+				return err
+			}
+			if reason == "invalid_config" {
+				return fmt.Errorf("%s refused the routing file (transfer.routing_config invalid_config)", pod)
+			}
+			if reason == "reloaded" && v != before[pod] {
+				break
+			}
+			if time.Now().After(end) {
+				return fmt.Errorf("%s didn't reload routing.yaml within 2 minutes (still %s)", pod, before[pod])
 			}
 		}
 	}
 	return nil
+}
+
+// routingVersion is the config_version and reason of pod's latest
+// transfer.routing_config event.
+func routingVersion(pod string) (version, reason string, err error) {
+	out, err := kubectl("-n", "money-out", "logs", pod).Output()
+	if err != nil {
+		return "", "", fmt.Errorf("logs of %s: %w", pod, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.Contains(line, `"transfer.routing_config"`) {
+			continue
+		}
+		var e struct {
+			Event         string `json:"event"`
+			Reason        string `json:"reason"`
+			ConfigVersion string `json:"config_version"`
+		}
+		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "transfer.routing_config" {
+			version, reason = e.ConfigVersion, e.Reason
+		}
+	}
+	return version, reason, nil
 }
