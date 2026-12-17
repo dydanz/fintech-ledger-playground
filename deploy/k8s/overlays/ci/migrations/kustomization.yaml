@@ -1,0 +1,30 @@
+# The migrations in CI (.github/workflows/kind-e2e.yml): the local overlay
+# with the image the workflow built and loaded (tag ci, never pulled).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../local/migrations
+images:
+- name: ghcr.io/dydanz/ledger-migrations
+  newTag: ci
+patches:
+- target:
+    kind: Job
+    name: migrate-core
+  patch: |-
+    - op: add
+      path: /spec/template/spec/initContainers/0/imagePullPolicy
+      value: Never
+    - op: add
+      path: /spec/template/spec/initContainers/1/imagePullPolicy
+      value: Never
+    - op: add
+      path: /spec/template/spec/containers/0/imagePullPolicy
+      value: Never
+- target:
+    kind: Job
+    name: migrate-money-out
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/imagePullPolicy
+      value: Never

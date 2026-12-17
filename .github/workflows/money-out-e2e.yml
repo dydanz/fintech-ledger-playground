@@ -22,6 +22,8 @@ on:
       - '.github/workflows/kind-e2e.yml'
       - '.github/workflows/images.yml'
       - '.github/workflows/nightly-local.yml'
+      - '.github/workflows/migrations-compat.yml'
+      - 'scripts/ci/migrations-compat.sh'
   push:
     branches: [main]
   workflow_dispatch:

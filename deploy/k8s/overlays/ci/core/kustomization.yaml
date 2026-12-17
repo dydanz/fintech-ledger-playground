@@ -17,8 +17,6 @@ images:
   newTag: ci
 - name: ghcr.io/dydanz/ledger-console
   newTag: ci
-- name: ghcr.io/dydanz/ledger-migrations
-  newTag: ci
 patches:
 - target:
     kind: Deployment
@@ -28,13 +26,4 @@ patches:
       value: {cpu: 10m, memory: 32Mi}
     - op: add
       path: /spec/template/spec/containers/0/imagePullPolicy
-      value: Never
-- target:
-    kind: Job
-  patch: |-
-    - op: add
-      path: /spec/template/spec/containers/0/imagePullPolicy
-      value: Never
-    - op: add
-      path: /spec/template/spec/initContainers/0/imagePullPolicy
       value: Never

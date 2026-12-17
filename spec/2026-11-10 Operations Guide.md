@@ -157,12 +157,30 @@ sum by (route) (rate({service="iam-api"} | json | message="http_request" [1m]))
 - **Volumes from before the runner:** migrations 001–004 used to run as Postgres init scripts. Such volumes are baselined automatically on the first `make up`: `deploy/migrate/baseline.sh` records the version already in place, then `migrate` applies the rest.
 - **A new migration** is an `NNN_name.up.sql` / `NNN_name.down.sql` pair with the next number. `make test-integration` applies every up file to a throwaway database.
 - **Starting over:** `make reset` drops all volumes; the next `up` migrates an empty database.
-- **The image:** every schema service (`migrate`, `migrate-baseline`, `migrate-payout`, `migrate-money-out`, `money-out-db-init`) runs `ledger-migrations` (`Dockerfile.migrate`): golang-migrate, the `migrations/` tree and `baseline.sh`, with no bind mount. So a changed migration needs the image rebuilt: `make up` and `make migrate` both do that. Kubernetes runs the same image as Jobs (platform plan K1.3).
+- **The image:** every schema service (`migrate`, `migrate-baseline`, `migrate-payout`, `migrate-money-out`, `money-out-db-init`) runs `ledger-migrations` (`Dockerfile.migrate`): golang-migrate, the `migrations/` tree and `baseline.sh`, with no bind mount. So a changed migration needs the image rebuilt: `make up` and `make migrate` both do that. Kubernetes runs the same image as Jobs (below).
 - **Production:** run the same `ledger-migrations` image against the database before deploying the services.
 
 **Money-out migrations** (`make up-money-out`) are separate from the core's:
 - `migrations/money_out/` is MOM's own database `money_out`, applied by `migrate-money-out` (its version table is that database's `schema_migrations`).
 - `migrations/payout/` is the `payout` schema in the core database, applied by `migrate-payout` after `migrate`, with its own version table `payout_schema_migrations`. Its numbers (008–) follow the core's.
+
+**In Kubernetes** (platform plan K3.4): Flux's `migrations` Kustomization (`deploy/k8s/migrations`, `overlays/<env>/migrations`) runs two Jobs from the `ledger-migrations` image after `data` and before `apps-core`, which waits for them:
+- `migrate-core`: `baseline.sh`, then `migrate` (core), then `migrate-payout`, in order (init containers);
+- `migrate-money-out`: MOM's `money_out` database.
+
+A Job's pod template can't change, so each carries Flux's `kustomize.toolkit.fluxcd.io/force: enabled`. When the image changes (a new tag or digest, K3.5's automation), Flux deletes the Job and creates it again, and the services aren't touched until it has finished. A rerun with nothing new to apply prints `no change`. `scripts/k8s/migrations-rerun.sh` (nightly-local) checks this on a cluster.
+
+**Expand, then contract.** The Jobs finish before the new pods roll out, so for a while the previous release serves on the new schema, and it can come back on a rollback (`pins.yaml`, K3.5). A migration must therefore never break the release before it:
+1. **Expand** (release N): add what the new code needs, beside what the old code reads: a new nullable column or one with a default, a new table, a new index (`CONCURRENTLY` where the table is large). Don't rename or drop, and don't add a constraint that the old code's writes would break.
+2. **Migrate the code** (release N, or N+1): write both, read the new; backfill in a job or a migration that can run while the old release serves.
+3. **Contract** (a later release, once no running or pinned release reads the old shape): drop the old column, table or constraint.
+
+Example: renaming `ledger.accounts.status` to `state`.
+- N: `ALTER TABLE ledger.accounts ADD COLUMN state TEXT;` and a trigger (or the code) keeping it equal to `status`; backfill `UPDATE ledger.accounts SET state = status WHERE state IS NULL` in batches.
+- N+1: the code reads and writes `state`; `ALTER TABLE ledger.accounts ALTER COLUMN state SET NOT NULL`.
+- N+2: drop the trigger and `status`.
+
+The one-step `ALTER TABLE ledger.accounts RENAME COLUMN status TO state` would fail the previous release's queries the moment the Job ran. The **migrations compat** check (`.github/workflows/migrations-compat.yml`, `scripts/ci/migrations-compat.sh`, on every PR that changes `migrations/`) catches it: it applies the PR's migrations on top of the previous release's schema, then runs the previous release's `make test-integration` with the PR's migrations, and prints the failing tests. Locally: `scripts/ci/migrations-compat.sh` (compose project `compat`; stop another stack first, it uses the same ports).
 
 **Partitions:** `002_ledger.up.sql` creates the `ledger` schema with monthly partitions for the current month and 3 ahead. The `partitions` job keeps them 3 months ahead and raises a ticket alert when fewer than 2 future months exist. By hand: `SELECT ledger.ensure_partitions((now() AT TIME ZONE 'UTC')::date, 4);`
 

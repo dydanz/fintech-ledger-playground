@@ -1,13 +1,14 @@
-# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.3, TRD
+# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.4, TRD
 # §6.3, §7.3, §7.6, §10, §19): `make k8s-up` (platform/terraform/envs/local:
 # kind-cluster, the local secret store, Flux following main); Flux deploys
 # everything from Git in the reconciliation order (operators, Gateways and the
-# ClusterSecretStore, data, core; scripts/k8s/flux-order.sh checks it); every
+# ClusterSecretStore, data, the migration Jobs, core; scripts/k8s/flux-order.sh checks it); every
 # Secret synced by External Secrets and the generated keys nowhere in Git's
 # history (scripts/k8s/secrets-check.sh); the five smokes against what Flux
 # deployed; `make test-integration` against the cluster's Postgres, Kafka and
 # Redis (scripts/k8s/test-integration.sh); a commit that drops the database
 # and the topics must leave them and their data (prune-keeps-state.sh);
+# a new migrations image reruns the migration Jobs (migrations-rerun.sh, K3.4);
 # `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR
 # that changes the environment or what Flux deploys runs it too, with Flux following the PR's
 # branch (images: GHCR's `main`). On failure the cluster's state and the logs
@@ -104,6 +105,12 @@ jobs:
         make k8s-test-integration
         echo "test-integration (kind): ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+    - name: A new migrations image reruns the migration Jobs (and nothing else changes)
+      run: |
+        SECONDS=0
+        scripts/k8s/migrations-rerun.sh
+        echo "migrations rerun: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
     - name: prune-keeps-state (a commit dropping the database and topics deletes nothing)
       run: scripts/k8s/prune-keeps-state.sh
 
@@ -123,7 +130,7 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/k8s-it .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/k8s-it .local/migrations-rerun .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets; do
           echo "::group::$ns: pods and events"
@@ -133,6 +140,10 @@ jobs:
         done
         echo "::group::bootstrap Job pods' logs"
         kubectl -n flux-operator-bootstrap logs -l job-name=flux-operator-bootstrap --all-containers --prefix --tail=60 || true
+        echo "::endgroup::"
+        echo "::group::migration Jobs"
+        kubectl -n core get jobs -o wide || true
+        kubectl -n core logs -l 'job-name in (migrate-core,migrate-money-out)' --all-containers --prefix --tail=40 || true
         echo "::endgroup::"
         echo "::group::External Secrets"
         kubectl get clustersecretstores,externalsecrets -A -o wide || true
