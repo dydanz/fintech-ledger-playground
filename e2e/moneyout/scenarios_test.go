@@ -489,10 +489,18 @@ func TestP5_15_CircuitBreaker(t *testing.T) {
 		t.Fatalf("probe attempts %v", who(v))
 	}
 	waitBreaker(t, "CLOSED")
+	// The journal reaches Kafka through MOM's outbox relay, a moment after
+	// the breaker's row changed: read until the last transition is there.
 	breakerEvents := 0
-	for _, e := range events(t, contract.TopicJournal, "bank-middleware-a/BIFAST") {
-		if e.EventType == contract.EventBreakerChanged {
-			breakerEvents++
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
+		breakerEvents = 0
+		for _, e := range events(t, contract.TopicJournal, "bank-middleware-a/BIFAST") {
+			if e.EventType == contract.EventBreakerChanged {
+				breakerEvents++
+			}
+		}
+		if breakerEvents >= 3 || time.Now().After(end) {
+			break
 		}
 	}
 	if breakerEvents < 3 { // CLOSED → OPEN → HALF_OPEN → CLOSED

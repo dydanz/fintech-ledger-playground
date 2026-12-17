@@ -79,6 +79,9 @@ func TestOrch_09_QuotaExhaustedMovesTraffic(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	// That was one instance's snapshot; the router may run on the other,
+	// whose snapshot can be up to MOM_HEALTH_INTERVAL older.
+	time.Sleep(1500 * time.Millisecond)
 
 	_, v = send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
 	if v.Transfer.State != "SUCCEEDED" || len(v.Attempts) != 1 || v.Attempts[0].BankMiddleware != "bank-middleware-c" {
