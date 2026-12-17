@@ -9,9 +9,14 @@
 #      became Ready: the first object is one only that step applies
 #      (namespace edge, namespace data, namespace core, Deployment
 #      core/iam-api, namespace partners, Deployment money-out/payout-adapter),
-#      and "first Ready" is the earliest
-#      ReconciliationSucceeded event of that step (the Ready condition's
-#      lastTransitionTime moves at every later reconcile);
+#      and "first Ready" is the earliest firstReconciled of the step's
+#      status.history entries with status ReconciliationSucceeded, or its
+#      earliest ReconciliationSucceeded event if that is earlier (the Ready
+#      condition's lastTransitionTime moves at every later reconcile, and
+#      the event alone isn't enough: client-go's spam filter drops a
+#      source's events past a burst of 25 per object, refilled 1 per 5 min,
+#      so a step that waited long on its dependency (24 DependencyNotReady
+#      + Progressing) loses it);
 #   3. every migration Job completed before apps-core's first object (K3.4);
 #   4. prints the times, and `flux get kustomizations`.
 # Run against .local/kubeconfig (make k8s-up); refuses any context but kind-ledger.
@@ -23,9 +28,13 @@ ctx=$(kubectl config current-context 2>/dev/null || true)
 [[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger"; exit 1; }
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-ready_at() { # earliest ReconciliationSucceeded event of Kustomization $1
-  kubectl -n flux-system get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
-    -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{"\n"}{end}' 2>/dev/null | cut -c1-19 | sort | head -1
+ready_at() { # first successful reconcile of Kustomization $1 (see 2.)
+  {
+    kubectl -n flux-system get kustomization "$1" \
+      -o jsonpath='{range .status.history[?(@.lastReconciledStatus=="ReconciliationSucceeded")]}{.firstReconciled}{"\n"}{end}' 2>/dev/null
+    kubectl -n flux-system get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
+      -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{"\n"}{end}' 2>/dev/null
+  } | grep . | cut -c1-19 | sort | head -1
 }
 ready() { kubectl -n flux-system get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
 created() { kubectl get "$@" -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null | cut -c1-19; }
