@@ -4,8 +4,6 @@ package moneyout_test
 
 import (
 	"net/http"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -14,9 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// e2eRouting is the routing file the e2e stack mounts (MOM_ROUTING_RELOAD 1s).
-const e2eRouting = "../../deploy/e2e/money-out/routing.yaml"
-
 // withHealthThresholds rewrites the mounted routing file's health section
 // so a few slow calls make a route degraded (the e2e file keeps min_calls
 // at a million so the other tests' routing stays on the declared priors),
@@ -24,7 +19,7 @@ const e2eRouting = "../../deploy/e2e/money-out/routing.yaml"
 // restored min_calls would otherwise hold A degraded for good.
 func withHealthThresholds(t *testing.T) {
 	t.Helper()
-	orig, err := os.ReadFile(e2eRouting)
+	orig, err := stk.routing()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,22 +29,19 @@ func withHealthThresholds(t *testing.T) {
 	if test == string(orig) || !strings.Contains(test, "min_calls: 5 ") {
 		t.Fatal("the e2e routing file's health section changed: update withHealthThresholds")
 	}
-	if err := os.WriteFile(e2eRouting, []byte(test), 0o644); err != nil {
+	if err := stk.setRouting([]byte(test)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.WriteFile(e2eRouting, orig, 0o644); err != nil {
-			t.Errorf("restore %s: %v", e2eRouting, err)
+		if err := stk.setRouting(orig); err != nil {
+			t.Errorf("restore the routing file: %v", err)
 		}
-		time.Sleep(2500 * time.Millisecond) // MOM_ROUTING_RELOAD
-		out, err := exec.Command("docker", "compose", "exec", "-T", "postgres", "psql", "-U", env("POSTGRES_USER", "auth"), "-d", "money_out",
-			"-c", "DELETE FROM route_health WHERE bank_middleware = 'bank-middleware-a' AND drained_by IS NULL").CombinedOutput()
+		out, err := stk.psql("money_out", "DELETE FROM route_health WHERE bank_middleware = 'bank-middleware-a' AND drained_by IS NULL")
 		if err != nil {
 			t.Errorf("reset bank A's route state: %v\n%s", err, out)
 		}
 		time.Sleep(1500 * time.Millisecond) // MOM_HEALTH_INTERVAL
 	})
-	time.Sleep(2500 * time.Millisecond) // MOM_ROUTING_RELOAD
 }
 
 // routeState is GET /routes/health's state and reason for r.

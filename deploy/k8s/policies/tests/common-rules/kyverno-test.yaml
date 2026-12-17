@@ -1,5 +1,6 @@
 # Unit check of common-rules against the base manifests (plan task K1.3),
-# the money-out component and the bank simulators (K3.6).
+# the money-out component and the bank simulators (K3.6), and the e2e
+# suite's second MOM (overlays/ci/money-out, K3.7).
 # Every app workload passes every rule; bad-example fails every rule.
 # Run: kyverno test deploy/k8s/policies/tests
 apiVersion: cli.kyverno.io/v1alpha1
@@ -16,6 +17,7 @@ resources:
 - ../../../base/ledger-console/deployment.yaml
 - ../../../migrations/jobs.yaml
 - ../../../components/money-out/money-out-middleware/deployment.yaml
+- ../../../overlays/ci/money-out/money-out-middleware-2.yaml
 - ../../../components/money-out/payout-adapter/deployment.yaml
 - ../../../components/money-out/bank-middleware-a/deployment.yaml
 - ../../../components/money-out/bank-middleware-b/deployment.yaml
@@ -37,6 +39,7 @@ results:
   - fraud-engine
   - ledger-console
   - money-out-middleware
+  - money-out-middleware-2
   - payout-adapter
   - bank-middleware-a
   - bank-middleware-b
@@ -70,6 +73,7 @@ results:
   - fraud-engine
   - ledger-console
   - money-out-middleware
+  - money-out-middleware-2
   - payout-adapter
   - bank-middleware-a
   - bank-middleware-b
@@ -103,6 +107,7 @@ results:
   - fraud-engine
   - ledger-console
   - money-out-middleware
+  - money-out-middleware-2
   - payout-adapter
   - bank-middleware-a
   - bank-middleware-b
@@ -136,6 +141,7 @@ results:
   - fraud-engine
   - ledger-console
   - money-out-middleware
+  - money-out-middleware-2
   - payout-adapter
   - bank-middleware-a
   - bank-middleware-b
@@ -169,6 +175,7 @@ results:
   - fraud-engine
   - ledger-console
   - money-out-middleware
+  - money-out-middleware-2
   - payout-adapter
   - bank-middleware-a
   - bank-middleware-b

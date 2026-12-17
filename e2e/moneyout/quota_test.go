@@ -5,7 +5,6 @@ package moneyout_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,7 +43,7 @@ func TestOrch_09_QuotaExhaustedMovesTraffic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orig, err := os.ReadFile(e2eRouting)
+	orig, err := stk.routing()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,16 +52,14 @@ func TestOrch_09_QuotaExhaustedMovesTraffic(t *testing.T) {
 		t.Fatal("the e2e routing file's bank-middleware-a changed: update TestOrch_09")
 	}
 	test := strings.Replace(string(orig), a, a+fmt.Sprintf("    quota: {BIFAST: {daily_count: %d}}\n", used+1), 1)
-	if err := os.WriteFile(e2eRouting, []byte(test), 0o644); err != nil {
+	if err := stk.setRouting([]byte(test)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.WriteFile(e2eRouting, orig, 0o644); err != nil {
-			t.Errorf("restore %s: %v", e2eRouting, err)
+		if err := stk.setRouting(orig); err != nil {
+			t.Errorf("restore the routing file: %v", err)
 		}
-		time.Sleep(2500 * time.Millisecond) // MOM_ROUTING_RELOAD
 	})
-	time.Sleep(2500 * time.Millisecond) // MOM_ROUTING_RELOAD
 
 	_, v := send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
 	if v.Transfer.State != "SUCCEEDED" || len(v.Attempts) != 1 || v.Attempts[0].BankMiddleware != "bank-middleware-a" {
@@ -82,6 +79,9 @@ func TestOrch_09_QuotaExhaustedMovesTraffic(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	// That was one instance's snapshot; the router may run on the other,
+	// whose snapshot can be up to MOM_HEALTH_INTERVAL older.
+	time.Sleep(1500 * time.Millisecond)
 
 	_, v = send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED", "NEEDS_MANUAL_REVIEW")
 	if v.Transfer.State != "SUCCEEDED" || len(v.Attempts) != 1 || v.Attempts[0].BankMiddleware != "bank-middleware-c" {

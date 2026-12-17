@@ -18,9 +18,10 @@
 # apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2); the same
 # variable picks the migrations overlay.
 # partners and apps-money-out (K3.6, TRD §8.4), only with the runtime variable
-# money_out enabled (the default; make k8s-up MONEY_OUT=0, or any overlay but
-# local, disables it): the bank simulators in namespace partners, then the
-# money-out component (overlays/local/money-out) once apps-core serves
+# money_out enabled (the default; make k8s-up MONEY_OUT=0 disables it): the
+# bank simulators in namespace partners, then the money-out component
+# (overlays/local/money-out, or overlays/ci/money-out: the e2e suite's
+# variant, K3.7) once apps-core serves
 # ledger-api. Disabled, the ResourceSet deletes both Kustomizations and Flux
 # prunes their workloads and namespaces; the money_out database, the
 # money-out topics and the schemas stay (data and migrations own them).

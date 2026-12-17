@@ -83,9 +83,9 @@ module "flux" {
     # Images follow GHCR's main digests unless they were loaded into kind
     # (ci overlay, LOAD_IMAGES=1): platform/clusters/local/apps.yaml.
     { image_automation = var.image_automation && coalesce(var.apps_overlay, "local") == "local" ? "enabled" : "disabled" },
-    # The money-out component and the bank simulators (K3.6), on the local
-    # overlay only until overlays/ci has them (K3.7).
-    { money_out = var.money_out && coalesce(var.apps_overlay, "local") == "local" ? "enabled" : "disabled" },
+    # The money-out component and the bank simulators (K3.6; overlays/ci has
+    # them since K3.7, for the e2e suite on Kubernetes).
+    { money_out = var.money_out ? "enabled" : "disabled" },
   )
 
   # The secret store first (seed-secrets.tf): the ClusterSecretStore Flux

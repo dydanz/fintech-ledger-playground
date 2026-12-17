@@ -1,0 +1,103 @@
+# The e2e suite's second money-out-middleware (deploy/e2e/money-out.yml's
+# money-out-middleware-2, plan K3.7): the component's Deployment with its own
+# name and labels, SERVICE_NAME, and consumer group, so every command reaches
+# two instances at once (P§5 #12). Same configuration, Secret, keys and
+# routing file as the first. No Service: the suite talks to the first.
+# TEST ONLY: overlays/ci/money-out.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: money-out-middleware-2
+  labels:
+    app.kubernetes.io/name: money-out-middleware-2
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: money-out-middleware-2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: money-out-middleware-2
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      serviceAccountName: money-out-middleware
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: money-out-middleware
+        image: ghcr.io/dydanz/money-out-middleware
+        ports:
+        - name: http
+          containerPort: 8085
+        envFrom:
+        - configMapRef:
+            name: money-out-middleware
+        - secretRef:
+            name: money-out-middleware
+        env:
+        - name: SERVICE_NAME
+          value: money-out-middleware-2
+        # Its own group on the commands topic: every command reaches both instances (P§5 #12).
+        - name: MOM_CONSUMER_GROUP
+          value: money-out-middleware-e2e-second
+        volumeMounts:
+        - name: routing
+          mountPath: /etc/money-out
+          readOnly: true
+        - name: keys
+          mountPath: /keys
+          readOnly: true
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: '1'
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: routing
+        configMap:
+          name: money-out-routing-e2e
+      - name: keys
+        secret:
+          secretName: money-out-middleware-keys
+          items:
+            - key: mom-signing.key
+              path: mom-signing.key

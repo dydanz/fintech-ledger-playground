@@ -198,10 +198,10 @@ def main():
             ok(f"with pins: {some[0]} on tag {pins[some[0]]}, {some[-1]} on its pinned digest, the rest on main@digest")
         else:
             bad(f"with pins: {merged}")
-        # 4. disabled, local and ci (Terraform turns money_out off for ci)
-        for overlay, money_out in (("local", "enabled"), ("ci", "disabled")):
+        # 4. disabled, local and ci, with and without money_out (K3.7: ci has it)
+        for overlay, money_out in (("local", "enabled"), ("ci", "enabled"), ("ci", "disabled")):
             text = substitute(rs_doc, {"image_automation": "disabled", "apps_overlay": overlay, "money_out": money_out})
-            out = build(text, providers({}), tmp, f"disabled-{overlay}")
+            out = build(text, providers({}), tmp, f"disabled-{overlay}-{money_out}")
             paths = {k: v.get("spec", {}).get("path") for k, v in out.items()}
             expect = {"migrations": f"./deploy/k8s/overlays/{overlay}/migrations", "apps-core": f"./deploy/k8s/overlays/{overlay}/core"}
             if money_out == "enabled":

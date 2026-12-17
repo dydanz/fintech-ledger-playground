@@ -1,0 +1,110 @@
+# The money-out component on kind in CI, for the e2e suite on Kubernetes
+# (plan K3.7: make k8s-e2e-money-out, the money-out job of kind-e2e.yml):
+# overlays/local/money-out with compose's e2e project settings
+# (deploy/e2e/money-out.yml), so the same scenarios run on both stacks:
+# - the images the workflow built and loaded (tag ci, never pulled) and
+#   smaller requests, as overlays/ci/core;
+# - routing.yaml from deploy/e2e/money-out (ConfigMap money-out-routing-e2e,
+#   mounted instead of money-out-routing);
+# - the e2e timings for MOM, payout-adapter and the bank middlewares;
+# - a second MOM, money-out-middleware-2, in its own consumer group, so every
+#   command reaches two instances at once (P§5 #12). TEST ONLY.
+# BANK_C_CALLBACK_BASE_URL is the local overlay's (same cluster name).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: money-out
+resources:
+- ../../local/money-out
+- ../../../../e2e/money-out
+- money-out-middleware-2.yaml
+images:
+- name: ghcr.io/dydanz/money-out-middleware
+  newTag: ci
+- name: ghcr.io/dydanz/payout-adapter
+  newTag: ci
+- name: ghcr.io/dydanz/bank-middleware-a
+  newTag: ci
+- name: ghcr.io/dydanz/bank-middleware-b
+  newTag: ci
+- name: ghcr.io/dydanz/bank-middleware-c
+  newTag: ci
+- name: ghcr.io/dydanz/bank-middleware-d
+  newTag: ci
+patches:
+- target:
+    kind: Deployment
+  patch: |-
+    - op: replace
+      path: /spec/template/spec/containers/0/resources/requests
+      value: {cpu: 10m, memory: 32Mi}
+    - op: add
+      path: /spec/template/spec/containers/0/imagePullPolicy
+      value: Never
+- target:
+    kind: Deployment
+    name: money-out-middleware
+  patch: |-
+    - op: replace
+      path: /spec/template/spec/volumes/0/configMap/name
+      value: money-out-routing-e2e
+- target:
+    kind: ConfigMap
+    name: money-out-middleware
+  patch: |-
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: money-out-middleware
+    data:
+      MOM_ROUTING_RELOAD: 1s
+      MOM_BMW_TIMEOUT: 3s
+      MOM_STALE_DISPATCH: 6s
+      MOM_INQUIRY_INTERVAL: 500ms
+      MOM_INQUIRY_FOR: 10s
+      MOM_HEALTH_INTERVAL: 1s
+      MOM_DEFER_RECHECK: 1s
+      MOM_DISPATCH_WAIT: 200ms
+      MOM_RETRY_BASE: 200ms
+      MOM_RETRY_MAX: 1s
+      MOM_BREAKER_FAILURES: '4'
+      MOM_BREAKER_MIN_CALLS: '1000'
+      MOM_BREAKER_COOLDOWN: 5s
+      MOM_RECON_ACK_AFTER: 5s
+      MOM_RECON_JOURNAL_SETTLE: 2s
+- target:
+    kind: ConfigMap
+    name: payout-adapter
+  patch: |-
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: payout-adapter
+    data:
+      PAYOUT_LEDGER_TIMEOUT: 2s
+      PAYOUT_RESUME_INTERVAL: 500ms
+      PAYOUT_RETRY_BASE: 200ms
+      PAYOUT_RETRY_MAX: 1s
+- target:
+    kind: ConfigMap
+    name: bank-middleware-[abd]
+  patch: |-
+    - op: add
+      path: /data/BMW_BANK_TIMEOUT
+      value: 2s
+- target:
+    kind: ConfigMap
+    name: bank-middleware-c
+  patch: |-
+    - op: add
+      path: /data/BMW_BANK_TIMEOUT
+      value: 2s
+    - op: add
+      path: /data/BANK_C_POLL_INTERVAL
+      value: 300ms
+- target:
+    kind: ConfigMap
+    name: bank-middleware-d
+  patch: |-
+    - op: add
+      path: /data/BANK_D_POLL_INTERVAL
+      value: 300ms
