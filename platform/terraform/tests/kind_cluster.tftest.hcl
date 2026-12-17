@@ -87,6 +87,43 @@ run "registry_on_loopback_only" {
   }
 }
 
+run "data_ports_on_the_data_node_loopback_only" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    data_ports = [{ host_port = 15432, node_port = 30432 }, { host_port = 16379, node_port = 30379 }]
+  }
+
+  assert {
+    condition = alltrue([
+      for n in kind_cluster.this.kind_config[0].node :
+      length(try(n.extra_port_mappings, [])) == (try(n.labels["zone"], "") == "data" ? 2 : 0)
+    ])
+    error_message = "data_ports map onto the data node only"
+  }
+  assert {
+    condition = alltrue(flatten([
+      for n in kind_cluster.this.kind_config[0].node : [
+        for p in try(n.extra_port_mappings, []) : p.listen_address == "127.0.0.1"
+      ]
+    ]))
+    error_message = "data_ports bind 127.0.0.1 only"
+  }
+}
+
+run "refuses_a_data_port_outside_the_nodeport_range" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    data_ports = [{ host_port = 15432, node_port = 5432 }]
+  }
+  expect_failures = [var.data_ports]
+}
+
 run "lb_exclusion_on_app_and_data" {
   command = plan
   module {

@@ -1,7 +1,6 @@
 # infra-configs on the local kind cluster: the Gateways in namespace `edge`,
 # on GatewayClass `cloud-provider-kind` (the kind-cluster module runs it).
-# Flux applies it (Kustomization infra-configs, platform/clusters/local);
-# scripts/k8s/deploy.sh applies it on a cluster without Flux (kind-e2e).
+# Flux applies it (Kustomization infra-configs, platform/clusters/local).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: edge

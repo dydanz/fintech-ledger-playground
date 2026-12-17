@@ -1,7 +1,7 @@
 # The baseline every app workload meets (TRD §8.2, §12.2). K1.3 runs it only
 # as a unit check (`kyverno test deploy/k8s/policies/tests`, in make k8s-lint);
 # K4.5 installs Kyverno and enforces it at admission, scoped to the app
-# namespaces (the dev data stores in `data` are replaced by operators in K3.2).
+# namespaces (the data stores in `data` run on operators since K3.2).
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:

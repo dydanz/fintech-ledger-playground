@@ -4,6 +4,12 @@
 # until then the core overlay's migrate-core Job runs with the services, which
 # wait for it as they do under compose (they restart until the schema is
 # there). apps-money-out comes with K3.6.
+#
+# data: Postgres on CNPG, Kafka and its topics on Strimzi, Redis, versitygw
+# (K3.2). Its stateful objects carry prune: disabled (TRD §7.6), so a commit
+# that drops one leaves it running (scripts/k8s/prune-keeps-state.sh).
+# apps-core: overlays/local/core, or the overlay the runtime variable
+# apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2).
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -18,7 +24,7 @@ spec:
   path: ./deploy/k8s/overlays/local/data
   interval: 10m
   retryInterval: 1m
-  timeout: 10m
+  timeout: 15m
   prune: true
   wait: true
 ---
@@ -33,7 +39,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: ledger-app
-  path: ./deploy/k8s/overlays/local/core
+  path: ./deploy/k8s/overlays/${apps_overlay:=local}/core
   interval: 10m
   retryInterval: 1m
   timeout: 10m

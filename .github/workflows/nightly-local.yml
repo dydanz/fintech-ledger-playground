@@ -1,9 +1,12 @@
-# The laptop environment, every night on a runner (plan K2.4, K3.1, TRD §6.3,
-# §7.3, §19): `make k8s-up` (platform/terraform/envs/local: kind-cluster +
-# Flux following main); Flux deploys everything from Git in the reconciliation
-# order (operators, Gateways, data, core; scripts/k8s/flux-order.sh checks it);
-# the five smokes against what Flux deployed; `make k8s-down`, and
-# platform/scripts/leftovers.sh must find nothing. A PR that changes the
+# The laptop environment, every night on a runner (plan K2.4, K3.1, K3.2, TRD
+# §6.3, §7.3, §7.6, §19): `make k8s-up` (platform/terraform/envs/local:
+# kind-cluster + Flux following main); Flux deploys everything from Git in the
+# reconciliation order (operators, Gateways, data, core;
+# scripts/k8s/flux-order.sh checks it); the five smokes against what Flux
+# deployed; `make test-integration` against the cluster's Postgres, Kafka and
+# Redis (scripts/k8s/test-integration.sh); a commit that drops the database
+# and the topics must leave them and their data (prune-keeps-state.sh);
+# `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR that changes the
 # environment or what Flux deploys runs it too, with Flux following the PR's
 # branch (images: GHCR's `main`). On failure the cluster's state and the logs
 # are printed and kept as an artifact.
@@ -23,6 +26,7 @@ on:
     - scripts/k8s/**
     - platform/mise.toml
     - Makefile
+    - docker-compose.yml
     - .github/workflows/nightly-local.yml
   workflow_dispatch:
 
@@ -38,7 +42,7 @@ jobs:
     # A fork's branch isn't in this repository, so Flux couldn't follow it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
       KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
@@ -58,6 +62,10 @@ jobs:
     - name: Put the pinned tools on PATH for every step
       working-directory: platform
       run: mise bin-paths | tee -a "$GITHUB_PATH"
+
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
 
     - name: make k8s-up
       run: |
@@ -84,6 +92,15 @@ jobs:
     - name: make k8s-smoke (on what Flux deployed)
       run: make k8s-smoke
 
+    - name: make test-integration against the cluster's data stores
+      run: |
+        SECONDS=0
+        make k8s-test-integration
+        echo "test-integration (kind): ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: prune-keeps-state (a commit dropping the database and topics deletes nothing)
+      run: scripts/k8s/prune-keeps-state.sh
+
     - name: Every Flux object Ready
       run: |
         flux get all -A | tee .local/flux-get-all.log
@@ -99,7 +116,7 @@ jobs:
         kubectl -n flux-system get fluxinstance,gitrepositories,kustomizations -o yaml > .local/nightly/flux.yaml 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/k8s-it .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system; do
           echo "::group::$ns: pods and events"

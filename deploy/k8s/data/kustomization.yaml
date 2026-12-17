@@ -1,0 +1,16 @@
+# The data stores (TRD §9), all on the data node: Postgres on CloudNativePG,
+# Kafka and its topics on Strimzi, Redis and versitygw as StatefulSets with
+# compose's images and settings. The operators come from
+# platform/infrastructure/controllers, which Flux reconciles first (§7.3).
+# No namespace and no Secrets: overlays/<env>/data adds them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+- pairs:
+    app.kubernetes.io/part-of: fintech-ledger
+resources:
+- postgres.yaml
+- kafka.yaml
+- topics.yaml
+- redis.yaml
+- archive-store.yaml

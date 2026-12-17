@@ -65,6 +65,17 @@ resource "kind_cluster" "this" {
         )
         kubeadm_config_patches = node.value.taint ? [local.taint_patch[node.key]] : []
 
+        # Loopback only, like the registry (TRD §5.3).
+        dynamic "extra_port_mappings" {
+          for_each = node.key == "data" ? var.data_ports : []
+          content {
+            container_port = extra_port_mappings.value.node_port
+            host_port      = extra_port_mappings.value.host_port
+            listen_address = "127.0.0.1"
+            protocol       = "TCP"
+          }
+        }
+
         extra_mounts {
           host_path      = local.registry_dir
           container_path = "/etc/containerd/certs.d"
