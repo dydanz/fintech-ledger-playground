@@ -1,0 +1,89 @@
+# bank-middleware-d (money-out TRD §3.5): stateless, MOM-signed requests only.
+# S:D, async: answers ACCEPTED, then polls remit-status and publishes
+# PROCESSING and the terminal status to money-out.bank-events.v1.
+# One replica (TRD §8.1, §16 R7). SHUTDOWN_TIMEOUT is 15 s.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bank-middleware-d
+  labels:
+    app.kubernetes.io/name: bank-middleware-d
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bank-middleware-d
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bank-middleware-d
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      serviceAccountName: bank-middleware-d
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: bank-middleware-d
+        image: ghcr.io/dydanz/bank-middleware-d
+        ports:
+        - name: http
+          containerPort: 8086
+        envFrom:
+        - configMapRef:
+            name: bank-middleware-d
+        - secretRef:
+            name: bank-middleware-d
+        volumeMounts:
+        - name: keys
+          mountPath: /keys
+          readOnly: true
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: '1'
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: keys
+        secret:
+          secretName: bank-middleware-d-keys
+          items:
+            - key: mom-public.keys
+              path: mom-public.keys

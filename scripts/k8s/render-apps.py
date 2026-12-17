@@ -2,8 +2,8 @@
 """Renders the ResourceSet `apps` (platform/clusters/local/apps.yaml) offline
 and checks the image automation (plan K3.5), in make k8s-lint:
 
-  1. every ghcr.io/dydanz image the overlays local/migrations and local/core
-     deploy has an input provider image-NAME (image-automation/images.yaml)
+  1. every ghcr.io/dydanz image the overlays local/migrations, local/core,
+     local/partners and local/money-out deploy has an input provider image-NAME (image-automation/images.yaml)
      that follows only the main tag, and every provider is used;
   2. image_automation enabled, no pins: each Kustomization pins each of its
      images to its provider's digest (tag main);
@@ -11,7 +11,9 @@ and checks the image automation (plan K3.5), in make k8s-lint:
      still follow main; the committed pins.yaml renders too;
   4. image_automation disabled (and apps_overlay ci): no images, so the
      overlays' own tags (images loaded into kind) stand;
-  5. every rendering validates with kubeconform -strict.
+  5. money_out (K3.6): enabled renders partners and apps-money-out after
+     apps-core; disabled renders neither, so Flux prunes them;
+  6. every rendering validates with kubeconform -strict.
 
 The providers are replaced by Static ones with made-up digests (flux-operator
 build rset --inputs-from-provider). Flux's own variables are substituted the
@@ -112,7 +114,9 @@ def main():
 
     # 1. coverage and filters
     want = {"migrations": overlay_images("deploy/k8s/overlays/local/migrations"),
-            "apps-core": overlay_images("deploy/k8s/overlays/local/core")}
+            "apps-core": overlay_images("deploy/k8s/overlays/local/core"),
+            "partners": overlay_images("deploy/k8s/overlays/local/partners"),
+            "apps-money-out": overlay_images("deploy/k8s/overlays/local/money-out")}
     used = set().union(*want.values())
     names = {}
     for p in rsips:
@@ -180,7 +184,7 @@ def main():
                 if set(got) != imgs:
                     bad(f"{label}: {ks} images {sorted(got)}, want {sorted(imgs)}")
             if not fail:
-                ok(f"{label}: migrations and apps-core pin every image (main@digest{', or the pin' if pins else ''})")
+                ok(f"{label}: {', '.join(want)} pin every image (main@digest{', or the pin' if pins else ''})")
         # 3. a tag pin and a digest pin
         some = sorted(used)
         pins = {some[0]: "main-1a2b3c4-1765900000", some[-1]: "sha256:" + "f" * 64}
@@ -194,17 +198,36 @@ def main():
             ok(f"with pins: {some[0]} on tag {pins[some[0]]}, {some[-1]} on its pinned digest, the rest on main@digest")
         else:
             bad(f"with pins: {merged}")
-        # 4. disabled, local and ci
-        for overlay in ("local", "ci"):
-            text = substitute(rs_doc, {"image_automation": "disabled", "apps_overlay": overlay})
+        # 4. disabled, local and ci (Terraform turns money_out off for ci)
+        for overlay, money_out in (("local", "enabled"), ("ci", "disabled")):
+            text = substitute(rs_doc, {"image_automation": "disabled", "apps_overlay": overlay, "money_out": money_out})
             out = build(text, providers({}), tmp, f"disabled-{overlay}")
             paths = {k: v.get("spec", {}).get("path") for k, v in out.items()}
+            expect = {"migrations": f"./deploy/k8s/overlays/{overlay}/migrations", "apps-core": f"./deploy/k8s/overlays/{overlay}/core"}
+            if money_out == "enabled":
+                expect.update({"partners": f"./deploy/k8s/overlays/{overlay}/partners",
+                               "apps-money-out": f"./deploy/k8s/overlays/{overlay}/money-out"})
             if any(v.get("spec", {}).get("images") for v in out.values()):
                 bad(f"disabled ({overlay}): images set: {[images_of(v) for v in out.values()]}")
-            elif paths != {"migrations": f"./deploy/k8s/overlays/{overlay}/migrations", "apps-core": f"./deploy/k8s/overlays/{overlay}/core"}:
-                bad(f"disabled ({overlay}): paths {paths}")
+            elif paths != expect:
+                bad(f"disabled ({overlay}): paths {paths}, want {expect}")
             else:
-                ok(f"disabled ({overlay}): no images, the overlays' tags stand ({paths['apps-core']})")
+                ok(f"disabled ({overlay}): no images, the overlays' tags stand ({', '.join(sorted(set(p.split('/')[-1] for p in paths.values())))})")
+            for p in expect.values():
+                if not os.path.isfile(os.path.join(ROOT, p, "kustomization.yaml")):
+                    bad(f"disabled ({overlay}): {p} has no kustomization.yaml")
+        # 5. money_out
+        out = build(enabled, providers({}), tmp, "money-out-enabled")
+        deps = {k: sorted(d["name"] for d in v.get("spec", {}).get("dependsOn", [])) for k, v in out.items()}
+        if deps.get("apps-money-out") == ["apps-core", "partners"] and deps.get("partners") == ["infra-configs"]:
+            ok("money_out enabled (default): partners after infra-configs, apps-money-out after apps-core and partners")
+        else:
+            bad(f"money_out enabled: dependsOn {deps}")
+        out = build(substitute(rs_doc, {"money_out": "disabled"}), providers({}), tmp, "money-out-disabled")
+        if sorted(out) == ["apps-core", "migrations"]:
+            ok("money_out disabled: only migrations and apps-core, so Flux prunes partners and apps-money-out")
+        else:
+            bad(f"money_out disabled: renders {sorted(out)}")
     if fail:
         print("render-apps: FAIL")
         sys.exit(1)

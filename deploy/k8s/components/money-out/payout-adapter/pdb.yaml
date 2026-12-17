@@ -1,0 +1,13 @@
+# Keeps one replica up through a node drain (TRD §8.2).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payout-adapter
+  labels:
+    app.kubernetes.io/name: payout-adapter
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payout-adapter

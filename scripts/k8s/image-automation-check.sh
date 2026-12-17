@@ -3,7 +3,8 @@
 # §13.3, §13.4; platform/clusters/local/image-automation):
 #   1. every input provider image-NAME is Ready and exports tag main with the
 #      digest GHCR serves for main now (anonymous registry API);
-#   2. the Kustomizations migrations and apps-core pin each image to that
+#   2. the Kustomizations migrations and apps-core (and, with money_out
+#      enabled, partners and apps-money-out, K3.6) pin each image to that
 #      digest, and the workloads run main@digest;
 #   3. a rollback pin (PIN=1, the default): with flux-system suspended,
 #      pins gets `iam-api: <the newest main-SHA-TIME tag whose digest isn't
@@ -25,6 +26,10 @@ ctx=$(kubectl config current-context 2>/dev/null || true)
 
 REPO=dydanz/fintech-ledger-playground
 IMAGES=(iam-api ledger-api ledger-worker fraud-engine ledger-console ledger-migrations)
+MONEY_OUT_IMAGES=(money-out-middleware payout-adapter bank-middleware-a bank-middleware-b bank-middleware-c bank-middleware-d bank-simulator)
+if [ "$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null)" != disabled ]; then
+  IMAGES+=("${MONEY_OUT_IMAGES[@]}")
+fi
 PIN=${PIN:-1}
 dir=.local/image-automation
 mkdir -p "$dir"
@@ -32,7 +37,15 @@ fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 now() { date -u +%H:%M:%S; }
-ks_of() { [ "$1" = ledger-migrations ] && echo migrations || echo apps-core; }
+ks_of() {
+  case "$1" in
+    ledger-migrations) echo migrations ;;
+    bank-simulator) echo partners ;;
+    money-out-middleware|payout-adapter|bank-middleware-?) echo apps-money-out ;;
+    *) echo apps-core ;;
+  esac
+}
+ns_of() { case "$(ks_of "$1")" in partners) echo partners ;; apps-money-out) echo money-out ;; *) echo core ;; esac; }
 
 ACCEPT='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 ghcr_token() { curl -fsS "https://ghcr.io/token?scope=repository:dydanz/$1:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
@@ -55,7 +68,8 @@ ks_image() { # kustomization image -> "tag@digest" or "tag" from spec.images
 workload_image() { # image -> the image of its workload's template (first container using it)
   local n=$1 kind=deployment obj=$1
   [ "$n" = ledger-migrations ] && { kind=job; obj=migrate-core; }
-  kubectl -n core get "$kind" "$obj" -o json |
+  [ "$n" = bank-simulator ] && obj=bank-sim-a
+  kubectl -n "$(ns_of "$n")" get "$kind" "$obj" -o json |
     python3 -c 'import json,sys; s=json.load(sys.stdin)["spec"]["template"]["spec"]; print([c["image"] for c in s.get("initContainers",[])+s["containers"] if c["image"].startswith("ghcr.io/dydanz/"+sys.argv[1]+":") or c["image"].startswith("ghcr.io/dydanz/"+sys.argv[1]+"@")][0])' "$n"
 }
 
@@ -90,10 +104,17 @@ for n in "${IMAGES[@]}"; do
     bad "$n: $k has '$ref', workload runs '$img', want main@${DIGEST[$n]}"
   fi
 done
-for d in iam-api ledger-api ledger-worker fraud-engine ledger-console; do
-  kubectl -n core rollout status "deployment/$d" --timeout=3m >/dev/null 2>&1 || bad "deployment $d not rolled out"
+for n in "${IMAGES[@]}"; do
+  case "$n" in
+    ledger-migrations) continue ;;
+    bank-simulator) ds=(bank-sim-a bank-sim-b bank-sim-c bank-sim-d) ;;
+    *) ds=("$n") ;;
+  esac
+  for d in "${ds[@]}"; do
+    kubectl -n "$(ns_of "$n")" rollout status "deployment/$d" --timeout=3m >/dev/null 2>&1 || bad "deployment $(ns_of "$n")/$d not rolled out"
+  done
 done
-kubectl -n flux-system get kustomization migrations apps-core -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' >"$dir/kustomization-images.txt" 2>&1 || true
+kubectl -n flux-system get kustomization -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' >"$dir/kustomization-images.txt" 2>&1 || true
 
 if [ "$PIN" = 1 ]; then
   echo "== 3. rollback pin, then forward to main"

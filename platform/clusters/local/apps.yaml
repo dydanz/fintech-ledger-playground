@@ -1,7 +1,7 @@
 # The app part of the reconciliation order (TRD §7.3): the data stores once the
 # platform config is healthy, then the schema migrations, then the core
-# services. Same source and rules as infrastructure.yaml. apps-money-out
-# comes with K3.6.
+# services, then (runtime variable money_out enabled) the money-out component.
+# Same source and rules as infrastructure.yaml.
 #
 # data: Postgres on CNPG, Kafka and its topics on Strimzi, Redis, versitygw
 # (K3.2). Its stateful objects carry prune: disabled (TRD §7.6), so a commit
@@ -17,6 +17,13 @@
 # apps-core: overlays/local/core, or the overlay the runtime variable
 # apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2); the same
 # variable picks the migrations overlay.
+# partners and apps-money-out (K3.6, TRD §8.4), only with the runtime variable
+# money_out enabled (the default; make k8s-up MONEY_OUT=0, or any overlay but
+# local, disables it): the bank simulators in namespace partners, then the
+# money-out component (overlays/local/money-out) once apps-core serves
+# ledger-api. Disabled, the ResourceSet deletes both Kustomizations and Flux
+# prunes their workloads and namespaces; the money_out database, the
+# money-out topics and the schemas stay (data and migrations own them).
 #
 # Images (K3.5, TRD section 13.3, Q6 as amended; nothing is written to Git):
 # with the runtime variable image_automation enabled (the default), each image is
@@ -54,6 +61,7 @@ spec:
     name: Permute
   inputs:
   - automation: "${image_automation:=enabled}"
+    money_out: "${money_out:=enabled}"
   inputsFrom:
   - apiVersion: fluxcd.controlplane.io/v1
     kind: ResourceSetInputProvider
@@ -118,3 +126,50 @@ spec:
       images:
       <<- template "images" (list "iam-api" "ledger-api" "ledger-worker" "fraud-engine" "ledger-console") >>
       <<- end >>
+    <<- if eq inputs.apps.money_out "enabled" >>
+    ---
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    kind: Kustomization
+    metadata:
+      name: partners
+      namespace: flux-system
+    spec:
+      dependsOn:
+      - name: infra-configs
+      sourceRef:
+        kind: GitRepository
+        name: ledger-app
+      path: ./deploy/k8s/overlays/${apps_overlay:=local}/partners
+      interval: 10m
+      retryInterval: 1m
+      timeout: 10m
+      prune: true
+      wait: true
+      <<- if eq inputs.apps.automation "enabled" >>
+      images:
+      <<- template "images" (list "bank-simulator") >>
+      <<- end >>
+    ---
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    kind: Kustomization
+    metadata:
+      name: apps-money-out
+      namespace: flux-system
+    spec:
+      dependsOn:
+      - name: apps-core
+      - name: partners
+      sourceRef:
+        kind: GitRepository
+        name: ledger-app
+      path: ./deploy/k8s/overlays/${apps_overlay:=local}/money-out
+      interval: 10m
+      retryInterval: 1m
+      timeout: 10m
+      prune: true
+      wait: true
+      <<- if eq inputs.apps.automation "enabled" >>
+      images:
+      <<- template "images" (list "money-out-middleware" "payout-adapter" "bank-middleware-a" "bank-middleware-b" "bank-middleware-c" "bank-middleware-d") >>
+      <<- end >>
+    <<- end >>

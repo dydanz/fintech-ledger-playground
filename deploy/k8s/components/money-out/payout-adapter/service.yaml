@@ -1,0 +1,15 @@
+# ClusterIP only, like its 127.0.0.1 binding in compose.
+apiVersion: v1
+kind: Service
+metadata:
+  name: payout-adapter
+  labels:
+    app.kubernetes.io/name: payout-adapter
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  selector:
+    app.kubernetes.io/name: payout-adapter
+  ports:
+  - name: http
+    port: 8087
+    targetPort: http

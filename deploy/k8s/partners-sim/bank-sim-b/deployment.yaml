@@ -1,0 +1,77 @@
+# bank-sim-b: the test-only simulator of bank B (money-out plan M2.1), one
+# image for all four. In namespace partners until K5.3 moves the banks onto
+# the Docker network partners outside the cluster (plan amendment 3).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bank-sim-b
+  labels:
+    app.kubernetes.io/name: bank-sim-b
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bank-sim-b
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bank-sim-b
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      serviceAccountName: bank-sim-b
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: bank-sim-b
+        image: ghcr.io/dydanz/bank-simulator
+        ports:
+        - name: http
+          containerPort: 8090
+        envFrom:
+        - configMapRef:
+            name: bank-sim-b
+        - secretRef:
+            name: bank-sim-b
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: '1'
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL

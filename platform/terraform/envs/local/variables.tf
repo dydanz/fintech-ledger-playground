@@ -27,6 +27,12 @@ variable "image_automation" {
   default     = true
 }
 
+variable "money_out" {
+  description = "Run the money-out component (deploy/k8s/components/money-out: MOM, payout-adapter, the bank middlewares) and the bank simulators (namespace partners), K3.6. false: Flux removes their workloads; the money_out database, the topics and the schemas stay. Local overlay only (APPS_OVERLAY=ci implies false until K3.7). Written to flux-runtime-info as money_out = enabled | disabled. make k8s-up MONEY_OUT=0."
+  type        = bool
+  default     = true
+}
+
 variable "github_status_token_file" {
   description = "Path to a file outside the repository holding a GitHub token that may write commit statuses on dydanz/fintech-ledger-playground (K3.5: Flux reports each Kustomization's rollout as local/NAME). Stored in the Secret flux-system/github-status as a write-only value: never in the Terraform state or plan. null: no statuses. make k8s-up STATUS_TOKEN_FILE=..."
   type        = string

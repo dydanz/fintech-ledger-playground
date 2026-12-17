@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Checks the reconciliation order on a cluster Flux deployed (plan K3.1,
-# K3.4, TRD §7.3): infra-controllers → infra-configs → data → migrations →
-# apps-core.
-#   1. waits until apps-core is Ready (WAIT, default 20m), then every step of
-#      the chain must be Ready;
+# K3.4, K3.6, TRD §7.3): infra-controllers → infra-configs → data →
+# migrations → apps-core, and with money_out enabled (flux-runtime-info)
+# infra-configs → partners → apps-money-out after apps-core.
+#   1. waits until apps-core (and apps-money-out) is Ready (WAIT, default
+#      20m), then every step of the chain must be Ready;
 #   2. each step's first object was created after the step before it first
 #      became Ready: the first object is one only that step applies
 #      (namespace edge, namespace data, namespace core, Deployment
-#      core/iam-api), and "first Ready" is the earliest
+#      core/iam-api, namespace partners, Deployment money-out/payout-adapter),
+#      and "first Ready" is the earliest
 #      ReconciliationSucceeded event of that step (the Ready condition's
 #      lastTransitionTime moves at every later reconcile);
 #   3. every migration Job completed before apps-core's first object (K3.4);
@@ -28,13 +30,19 @@ ready_at() { # earliest ReconciliationSucceeded event of Kustomization $1
 ready() { kubectl -n flux-system get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
 created() { kubectl get "$@" -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null | cut -c1-19; }
 
-echo "== waiting for apps-core (up to $WAIT)"
+money_out=$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null)
+last=apps-core
+[ "${money_out:-enabled}" = enabled ] && last=apps-money-out
+echo "== waiting for $last (up to $WAIT; money_out ${money_out:-unset, so enabled})"
 SECONDS=0
-kubectl -n flux-system wait --for=condition=Ready kustomization/apps-core --timeout="$WAIT" || true
+# The ResourceSet creates the Kustomization a moment after Flux starts.
+until kubectl -n flux-system get kustomization "$last" >/dev/null 2>&1 || [ "$SECONDS" -gt 300 ]; do sleep 5; done
+kubectl -n flux-system wait --for=condition=Ready "kustomization/$last" --timeout="$WAIT" || true
 echo "waited ${SECONDS}s"
 flux get kustomizations
 
 chain=(infra-controllers infra-configs data migrations apps-core)
+[ "$last" = apps-money-out ] && chain+=(partners apps-money-out)
 for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
 
 # step, the step before it, the step's first object
@@ -42,6 +50,10 @@ rows=("infra-configs infra-controllers namespace edge"
       "data infra-configs namespace data"
       "migrations data namespace core"
       "apps-core migrations -n core deployment iam-api")
+[ "$last" = apps-money-out ] && rows+=(
+      "partners infra-configs namespace partners"
+      "apps-money-out apps-core -n money-out deployment payout-adapter"
+      "apps-money-out partners -n money-out deployment payout-adapter")
 printf '%-18s %-22s %-22s\n' STEP "BEFORE FIRST READY" "FIRST OBJECT CREATED"
 for r in "${rows[@]}"; do
   read -r step before rest <<<"$r"
@@ -63,7 +75,7 @@ done
 
 if [ "$fail" -ne 0 ]; then
   # What a step that never started left out: its namespace isn't there.
-  for ns in edge data core; do
+  for ns in edge data core partners money-out; do
     if kubectl get namespace "$ns" >/dev/null 2>&1; then echo "namespace $ns: exists"; else echo "namespace $ns: absent"; fi
   done
   kubectl -n flux-system get kustomizations -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,REASON:.status.conditions[?(@.type=="Ready")].reason,MESSAGE:.status.conditions[?(@.type=="Ready")].message'

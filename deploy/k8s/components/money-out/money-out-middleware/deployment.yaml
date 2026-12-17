@@ -1,0 +1,98 @@
+# money-out-middleware (MOM): routes and dispatches payouts to the bank
+# middlewares; its ops API (GET /transfers/{id}, /sla, /routes/health) is
+# ClusterIP only, like its 127.0.0.1 binding in compose.
+# routing.yaml is the ConfigMap money-out-routing (config/money-out, one
+# file for compose and Kubernetes), mounted as a directory so a change Flux
+# applies reaches the pods and MOM reloads it (MOM_ROUTING_RELOAD), as when
+# the file is edited under compose. Shutdown: SHUTDOWN_TIMEOUT is 15 s.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: money-out-middleware
+  labels:
+    app.kubernetes.io/name: money-out-middleware
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: money-out-middleware
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: money-out-middleware
+        app.kubernetes.io/part-of: fintech-ledger
+        logging: alloy
+    spec:
+      serviceAccountName: money-out-middleware
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: money-out-middleware
+        image: ghcr.io/dydanz/money-out-middleware
+        ports:
+        - name: http
+          containerPort: 8085
+        envFrom:
+        - configMapRef:
+            name: money-out-middleware
+        - secretRef:
+            name: money-out-middleware
+        volumeMounts:
+        - name: routing
+          mountPath: /etc/money-out
+          readOnly: true
+        - name: keys
+          mountPath: /keys
+          readOnly: true
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: '1'
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: routing
+        configMap:
+          name: money-out-routing
+      - name: keys
+        secret:
+          secretName: money-out-middleware-keys
+          items:
+            - key: mom-signing.key
+              path: mom-signing.key

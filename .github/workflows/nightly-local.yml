@@ -1,4 +1,4 @@
-# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.5, TRD
+# The laptop environment, every night on a runner (plan K2.4, K3.1–K3.6, TRD
 # §6.3, §7.3, §7.6, §10, §19): `make k8s-up` (platform/terraform/envs/local:
 # kind-cluster, the local secret store, Flux following main); Flux deploys
 # everything from Git in the reconciliation order (operators, Gateways and the
@@ -10,7 +10,10 @@
 # and the topics must leave them and their data (prune-keeps-state.sh);
 # a new migrations image reruns the migration Jobs (migrations-rerun.sh, K3.4);
 # the images follow GHCR's main digest, a pin rolls one back, and the rollout
-# is a commit status (image-automation-check.sh, K3.5);
+# is a commit status (image-automation-check.sh, K3.5); the money-out
+# component takes payouts to a final state, bank C's callbacks come through
+# the Gateway partner, and switching it off keeps its database and topics
+# (money-out-check.sh, K3.6);
 # `make k8s-down`, and platform/scripts/leftovers.sh must find nothing. A PR
 # that changes the environment or what Flux deploys runs it too, with Flux following the PR's
 # branch (images: GHCR's `main`). On failure the cluster's state and the logs
@@ -28,6 +31,7 @@ on:
     - platform/infrastructure/**
     - platform/scripts/**
     - deploy/k8s/**
+    - config/money-out/**
     - scripts/k8s/**
     - platform/mise.toml
     - Makefile
@@ -47,7 +51,7 @@ jobs:
     # A fork's branch isn't in this repository, so Flux couldn't follow it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     permissions:
       contents: read
       statuses: write   # Flux's rollout statuses (K3.5)
@@ -129,6 +133,23 @@ jobs:
         scripts/k8s/image-automation-check.sh
         echo "image automation: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+    - name: Money-out component (payouts to a final state; bank C's callbacks through the Gateway partner)
+      run: |
+        SECONDS=0
+        scripts/k8s/money-out-check.sh payouts
+        echo "money-out payouts: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Money-out switched off keeps its data, then on again (make k8s-up MONEY_OUT=0, then make k8s-up)
+      run: |
+        SECONDS=0
+        make k8s-up SYNC_REF="$SYNC_REF" STATUS_TOKEN_FILE="$RUNNER_TEMP/github-status-token" MONEY_OUT=0 > .local/k8s-up-money-out-off.log 2>&1 || { tail -60 .local/k8s-up-money-out-off.log; exit 1; }
+        grep -E '^Apply complete' .local/k8s-up-money-out-off.log
+        scripts/k8s/money-out-check.sh off
+        make k8s-up SYNC_REF="$SYNC_REF" STATUS_TOKEN_FILE="$RUNNER_TEMP/github-status-token" > .local/k8s-up-money-out-on.log 2>&1 || { tail -60 .local/k8s-up-money-out-on.log; exit 1; }
+        grep -E '^Apply complete' .local/k8s-up-money-out-on.log
+        scripts/k8s/money-out-check.sh on
+        echo "money-out off and on: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
     - name: prune-keeps-state (a commit dropping the database and topics deletes nothing)
       run: scripts/k8s/prune-keeps-state.sh
 
@@ -148,9 +169,9 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/k8s-it .local/migrations-rerun .local/image-automation .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
-        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets; do
+        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets money-out partners; do
           echo "::group::$ns: pods and events"
           kubectl -n "$ns" get pods -o wide || true
           kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -40 || true
@@ -162,7 +183,14 @@ jobs:
         echo "::group::image automation"
         kubectl -n flux-system get resourcesets,resourcesetinputproviders -o wide || true
         kubectl -n flux-system get resourcesetinputproviders -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.exportedInputs}{"\n"}{end}' || true
-        kubectl -n flux-system get kustomization migrations apps-core -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' || true
+        kubectl -n flux-system get kustomization -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' || true
+        echo "::endgroup::"
+        echo "::group::money-out"
+        kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data}{"\n"}' || true
+        cat .local/money-out-check/outcome.txt .local/money-out-check/gateway.txt 2>/dev/null || true
+        kubectl -n money-out logs -l app.kubernetes.io/part-of=fintech-ledger --all-containers --prefix --tail=30 || true
+        kubectl -n partners logs -l app.kubernetes.io/part-of=fintech-ledger --all-containers --prefix --tail=20 || true
+        kubectl -n edge get gateways,httproutes -A -o wide 2>/dev/null || kubectl get gateways,httproutes -A -o wide || true
         echo "::endgroup::"
         echo "::group::migration Jobs"
         kubectl -n core get jobs -o wide || true

@@ -1,0 +1,15 @@
+# ClusterIP only: MOM's dispatches.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bank-middleware-b
+  labels:
+    app.kubernetes.io/name: bank-middleware-b
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  selector:
+    app.kubernetes.io/name: bank-middleware-b
+  ports:
+  - name: http
+    port: 8086
+    targetPort: http

@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths: &paths
     - deploy/k8s/**
+    - config/money-out/**
     - platform/clusters/**
     - platform/infrastructure/**
     - docker-compose.yml

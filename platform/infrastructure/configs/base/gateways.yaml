@@ -2,10 +2,14 @@
 # runs each Gateway as an Envoy container on the kind network, with the
 # listener's port published on an ephemeral localhost port (make k8s-smoke
 # reads it). In the cloud the overlays put them behind load balancers:
-# `public` external, `ops` internal. `partner` comes with money-out (K3.6).
+# `public` external, `ops` internal, `partner` external with a source
+# allowlist (K6).
 #
-# Routes attach only from namespace `core` for now; each HTTPRoute lives next
-# to its Service, so no ReferenceGrant is needed.
+# Routes attach only from the namespace that owns the service: `core` for
+# public and ops, `money-out` for partner (bank-middleware-c's callback path,
+# K3.6). Each HTTPRoute lives next to its Service, so no ReferenceGrant is
+# needed. Locally the banks reach `partner` from namespace partners by the
+# Envoy container's name (deploy/k8s/overlays/local/money-out).
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -43,3 +47,22 @@ spec:
         selector:
           matchLabels:
             kubernetes.io/metadata.name: core
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: partner
+  labels:
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  gatewayClassName: cloud-provider-kind
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: money-out

@@ -1,0 +1,21 @@
+# The money-out component (TRD §8.4, plan K3.6): compose's profile
+# `money-out` as a Kustomize component. MOM, payout-adapter and the four bank
+# middlewares, without namespace or image tags: overlays/<env>/money-out adds
+# those, and switching it on or off is that overlay's Flux Kustomization
+# (platform/clusters/<env>/apps.yaml, runtime variable money_out).
+#
+# What it needs and doesn't own, so switching it off keeps it: the money_out
+# database and the five money-out topics (deploy/k8s/data, prune disabled),
+# MOM's and payout's schemas (deploy/k8s/migrations), and the banks
+# (deploy/k8s/partners-sim locally; real banks in the cloud).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+- ../../../../config/money-out
+- money-out-middleware
+- payout-adapter
+- bank-middleware-a
+- bank-middleware-b
+- bank-middleware-c
+- bank-middleware-d
+- routes

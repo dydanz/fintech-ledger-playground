@@ -108,3 +108,122 @@ spec:
     includeTag: "^main"
     excludeTag: "^main."
     limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-money-out-middleware
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/money-out-middleware
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-payout-adapter
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/payout-adapter
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-bank-middleware-a
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/bank-middleware-a
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-bank-middleware-b
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/bank-middleware-b
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-bank-middleware-c
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/bank-middleware-c
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-bank-middleware-d
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/bank-middleware-d
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSetInputProvider
+metadata:
+  name: image-bank-simulator
+  namespace: flux-system
+  labels:
+    image-automation.ledger/state: enabled
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: 3m
+spec:
+  type: OCIArtifactTag
+  url: oci://ghcr.io/dydanz/bank-simulator
+  filter:
+    includeTag: "^main"
+    excludeTag: "^main."
+    limit: 1
