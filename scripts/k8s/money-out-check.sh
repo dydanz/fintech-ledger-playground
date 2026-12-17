@@ -12,11 +12,17 @@
 #        refused by bank-middleware-c itself, 400 invalid_input) while any other
 #        path is a 404 from the Gateway;
 #     3. payouts at RATE/s for DURATION (1/s for 30 s) from
-#        scripts/load/money-out.js in a k6 pod, through payout-adapter; each
-#        one, read back with GET /transfers/{id} through a port-forward to MOM,
-#        must reach SUCCEEDED or FAILED with the core's acknowledgement, at
-#        least one SUCCEEDED, none in NEEDS_MANUAL_REVIEW. Prints the outcome
-#        by state, bank middleware and rail.
+#        scripts/load/money-out.js in a k6 pod, through payout-adapter, from
+#        2 accounts. fraud-engine's payout rule (compose defaults: 10 payouts
+#        or 500 M IDR an hour per account) freezes them during the run, so
+#        the core refuses the later debits: payout-adapter answers the core's
+#        refusal and sends no command (stage REFUSED). k6 runs without its
+#        thresholds (every payout 201), and each payout must end final: REFUSED
+#        with account_frozen, after a fraud.decision freeze in fraud-engine's
+#        log, or, read back with GET /transfers/{id} through a port-forward to
+#        MOM, SUCCEEDED or FAILED with the core's acknowledgement; at least one
+#        SUCCEEDED, none in NEEDS_MANUAL_REVIEW. Prints the outcome by state,
+#        bank middleware and rail.
 #   off, after make k8s-up MONEY_OUT=0: Flux removes partners and
 #     apps-money-out, their workloads and namespaces; the money_out database
 #     keeps every transfer of the payouts run, the CNPG Database and the five
@@ -128,7 +134,7 @@ JS
   start=$(psql_db auth -c 'SELECT now()' | head -1)
   kubectl -n money-out create configmap money-out-check-load --from-file=money-out.js=scripts/load/money-out.js --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   SECONDS=0
-  k6_pod money-out money-out-check-load money-out-check-load money-out.js \
+  k6_pod money-out money-out-check-load money-out-check-load money-out.js K6_NO_THRESHOLDS=true \
     "RATE=$RATE" "DURATION=$DURATION" ACCOUNTS=2 FUND=100000000000 "RUN=k8s-$(date +%s)" \
     AUTH_URL=http://iam-api.core.svc.cluster.local:8080 \
     LEDGER_URL=http://ledger-api.core.svc.cluster.local:8081 \
@@ -136,10 +142,12 @@ JS
   k6=$?
   kubectl -n money-out delete configmap money-out-check-load --ignore-not-found >/dev/null
   grep -E 'checks|http_req_failed|http_reqs|iterations\.' "$dir/k6.txt" | sed 's/^/   /'
-  check "k6 exit $k6 (thresholds: under 1 % failed requests, every payout 201), ${SECONDS}s" '[ "$k6" = 0 ]'
-  psql_db auth -c "SELECT transfer_id FROM payout.payouts WHERE created_at >= '$start' ORDER BY created_at" > "$dir/transfer-ids.txt"
-  n=$(grep -c . "$dir/transfer-ids.txt")
-  check "$n payouts stored by payout-adapter" '[ "$n" -gt 0 ]'
+  iterations=$(sed -n 's/^ *iterations\.*: *\([0-9]*\) .*/\1/p' "$dir/k6.txt" | head -1)
+  check "k6 exit $k6 (thresholds off: refusals are checked below), ${SECONDS}s" '[ "$k6" = 0 ]'
+  payout_rows() { psql_db auth -F ' ' -c "SELECT transfer_id, stage, coalesce(refusal_code, '-') FROM payout.payouts WHERE created_at >= '$start' ORDER BY created_at"; }
+  payout_rows > "$dir/payouts.txt"
+  n=$(grep -c . "$dir/payouts.txt")
+  check "$n payouts stored by payout-adapter, one per k6 request (${iterations:-?})" '[ "$n" -gt 0 ] && [ "$n" = "$iterations" ]'
 
   kubectl -n money-out port-forward svc/money-out-middleware 18085:8085 > "$dir/port-forward.log" 2>&1 &
   pf=$!
@@ -147,19 +155,26 @@ JS
   for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:18085/healthz 2>/dev/null && break; sleep 1; done
   SECONDS=0
   while :; do
+    # A DEBITING payout (the core answered 202) may still end either way.
+    payout_rows > "$dir/payouts.txt"
     : > "$dir/transfers.jsonl"
-    while read -r id; do
+    while read -r id stage code; do
+      if [ "$stage" = REFUSED ]; then
+        printf '{"refused":"%s"}\n' "$code" >> "$dir/transfers.jsonl"
+        continue
+      fi
       curl -fsS -H "Authorization: Bearer $OPS_TOKEN" "http://127.0.0.1:18085/transfers/$id" >> "$dir/transfers.jsonl" 2>/dev/null || echo '{}' >> "$dir/transfers.jsonl"
       echo >> "$dir/transfers.jsonl"
-    done < "$dir/transfer-ids.txt"
+    done < "$dir/payouts.txt"
     open=$(python3 - "$dir/transfers.jsonl" <<'PY'
 import json, sys
 n = 0
 for line in open(sys.argv[1]):
     if not line.strip():
         continue
-    t = json.loads(line).get("transfer", {})
-    if t.get("state") not in ("SUCCEEDED", "FAILED") or t.get("core_ack") != "done":
+    d = json.loads(line)
+    t = d.get("transfer", {})
+    if "refused" not in d and (t.get("state") not in ("SUCCEEDED", "FAILED") or t.get("core_ack") != "done"):
         n += 1
 print(n)
 PY
@@ -175,6 +190,10 @@ for line in open(sys.argv[1]):
     if not line.strip():
         continue
     d = json.loads(line)
+    if "refused" in d:  # the core refused the debit: payout-adapter sent no command
+        by[("REFUSED (core)", "", "", "-", "-", d["refused"])] += 1
+        states["REFUSED"] += 1
+        continue
     t, a = d.get("transfer", {}), d.get("attempts", [])
     last = a[-1] if a else {}
     key = (t.get("state", "not found"), t.get("core_ack", ""), t.get("service_class", ""),
@@ -191,6 +210,15 @@ PY
   check "every payout final (SUCCEEDED or FAILED) and acknowledged by the core within ${WAIT_FINAL}s (${SECONDS}s)" '[ "$open" = 0 ]'
   check "at least one SUCCEEDED" '[[ "$states" == *SUCCEEDED=* ]]'
   check "none NEEDS_MANUAL_REVIEW" '[[ "$states" != *NEEDS_MANUAL_REVIEW* ]]'
+  refused=$(awk '$2 == "REFUSED"' "$dir/payouts.txt" | grep -c .)
+  frozen=$(awk '$2 == "REFUSED" && $3 == "account_frozen"' "$dir/payouts.txt" | grep -c .)
+  kubectl -n core logs deployment/fraud-engine --since=30m 2>/dev/null | grep '"event":"fraud.decision"' > "$dir/fraud-decisions.jsonl"
+  freezes=$(grep -c '"outcome":"success"' "$dir/fraud-decisions.jsonl")
+  echo "   fraud.decision freezes in fraud-engine's log: $freezes ($(grep -o '"rule":"[a-z_]*"' "$dir/fraud-decisions.jsonl" | sort | uniq -c | tr -s ' \n' ' '))"
+  check "every refused payout ($refused) is account_frozen ($frozen), after a fraud freeze ($freezes)" \
+    '[ "$refused" = "$frozen" ] && { [ "$refused" = 0 ] || [ "$freezes" -gt 0 ]; }'
+  # The transfers MOM has, for the off and on modes.
+  awk '$2 != "REFUSED" { print $1 }' "$dir/payouts.txt" > "$dir/transfer-ids.txt"
   kill "$pf" 2>/dev/null; trap - EXIT
   psql_db money_out -c 'SELECT count(*) FROM transfers' > "$dir/money-out-transfers.txt"
   echo "   money_out.transfers: $(cat "$dir/money-out-transfers.txt") rows (kept for the off and on modes)"

@@ -300,10 +300,14 @@ puts the public hostname there instead.
   `ExternalSecret` synced; from namespace `partners`, `/callbacks/bank-c` on
   the Gateway reaches bank-middleware-c and any other path is a 404; then
   `scripts/load/money-out.js` in a k6 pod at 1/s for 30 s through
-  payout-adapter, and every payout read back with `GET /transfers/{id}` until
-  it is `SUCCEEDED` or `FAILED` with the core's acknowledgement (at least one
-  `SUCCEEDED`, none in review). It prints the outcomes by bank middleware and
-  rail.
+  payout-adapter from 2 accounts, and every payout read back with
+  `GET /transfers/{id}` until it is `SUCCEEDED` or `FAILED` with the core's
+  acknowledgement (at least one `SUCCEEDED`, none in review). fraud-engine's
+  payout rule (10 payouts or 500 M IDR an hour per account, as in compose)
+  freezes both accounts during the run, so the later payouts are refused by
+  the core (`account_frozen`, stage `REFUSED`, no command to MOM): those must
+  follow a `fraud.decision` freeze, and k6's own thresholds (every payout
+  `201`) are off. It prints the outcomes by bank middleware and rail.
 - `off` (after `make k8s-up MONEY_OUT=0`): the Kustomizations and namespaces
   are gone, `apps-core` is Ready, and the database, its transfers and the
   topics are still there.
