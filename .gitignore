@@ -22,3 +22,6 @@ terraform.rc
 *.tfvars.json
 !*.tfvars.example
 platform/terraform/modules/**/.terraform.lock.hcl
+
+# Python bytecode (scripts run with python3)
+__pycache__/
