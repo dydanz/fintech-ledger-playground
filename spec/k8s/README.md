@@ -31,7 +31,7 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `deploy/k8s/overlays/ci/money-out/`, `overlays/ci/partners/` | The same for the money-out component and the simulators, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`). |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
@@ -204,7 +204,18 @@ kubectl -n flux-system get rsip                      # each image's main digest 
 kubectl -n flux-system get kustomization apps-core -o jsonpath='{.spec.images}'
 flux-operator -n flux-system reconcile rsip image-ledger-api   # look at GHCR now
 scripts/k8s/image-automation-check.sh                # digests = GHCR's, a pin rolls back and forward
+scripts/k8s/image-automation-hold.sh hold|release|status   # pause the providers for a check run
 ```
+
+**Holding the providers for a check run**: a merge to `main` rolls every
+pod within minutes, which breaks a check that is running (its
+port-forwards, the pod logs it reads). `image-automation-hold.sh hold` sets
+`fluxcd.controlplane.io/reconcile: disabled` on each `image-*` provider
+(its own field manager, so Flux's apply leaves it), checks that a reconcile
+request goes unhandled, and waits until what they last exported is rolled
+out; `release` removes it. nightly-local holds them after `flux-order.sh`;
+`image-automation-check.sh` releases them for its own run and holds them
+again. `pins` is never held.
 
 **Rolling back** is a PR, two ways:
 

@@ -10,7 +10,9 @@
 # and the topics must leave them and their data (prune-keeps-state.sh);
 # a new migrations image reruns the migration Jobs (migrations-rerun.sh, K3.4);
 # the images follow GHCR's main digest, a pin rolls one back, and the rollout
-# is a commit status (image-automation-check.sh, K3.5); the money-out
+# is a commit status (image-automation-check.sh, K3.5; the image providers are
+# held after flux-order.sh, so a merge mid-run doesn't roll pods under the
+# other checks: image-automation-hold.sh); the money-out
 # component takes payouts to a final state, bank C's callbacks come through
 # the Gateway partner, and switching it off keeps its database and topics
 # (money-out-check.sh, K3.6); Loki, Alloy, Grafana and Prometheus from the
@@ -116,6 +118,13 @@ jobs:
         SECONDS=0
         scripts/k8s/flux-order.sh
         echo "chain ready: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # A merge to main publishes new images, and the providers would roll every
+    # pod under the checks that follow (2026-12-17: money-out-check lost its
+    # port-forward and fraud-engine's log). image-automation-check.sh releases
+    # the providers for its own run and holds them again.
+    - name: Hold image automation for the run (the images it started with)
+      run: scripts/k8s/image-automation-hold.sh hold
 
     - name: Secrets through External Secrets; generated keys not in Git
       run: make k8s-secrets-check
