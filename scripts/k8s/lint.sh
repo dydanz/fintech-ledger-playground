@@ -9,7 +9,8 @@
 #   5. scripts/k8s/render-apps.py (the ResourceSet apps, K3.5 and K3.6);
 #   6. the partner Gateway's address in bank-middleware-c's callback URL (K3.6).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
-# .github/workflows/k8s-manifests.yml installs the pinned versions.
+# platform/mise.toml pins them (`mise -C platform bin-paths`), and
+# .github/workflows/k8s-manifests.yml installs the same versions.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -23,7 +24,10 @@ echo "== kubeconform (Kubernetes $K8S_VERSION)"
 # The app overlays, their test fixtures (deploy/k8s/tests, K3.2), each
 # cluster's Flux entry point (platform/clusters/<env>,
 # K2.3) and the platform's own folders (platform/infrastructure, K3.1).
-mapfile -t overlays < <(find deploy/k8s/overlays deploy/k8s/tests platform/clusters platform/infrastructure -name kustomization.yaml -printf '%h\n' 2>/dev/null | sort)
+# (A read loop and dirname, not mapfile and find -printf: the Mac's bash 3.2
+# and BSD find have neither.)
+overlays=()
+while IFS= read -r o; do overlays+=("$o"); done < <(find deploy/k8s/overlays deploy/k8s/tests platform/clusters platform/infrastructure -name kustomization.yaml 2>/dev/null | sed 's#/kustomization\.yaml$##' | sort)
 for o in "${overlays[@]}"; do
   if out=$(kustomize build "$o" | kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" -schema-location default -schema-location "$CRD_SCHEMAS" 2>&1); then
     echo "ok   $o: ${out##*$'\n'}"

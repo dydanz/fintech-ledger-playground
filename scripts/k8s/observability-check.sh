@@ -106,7 +106,7 @@ down=$(awk '$2 != 1 {print $1}' <<<"$targets" | tr '\n' ' ')
 check "every target up${down:+ (down: $down)}" '[ -z "$down" ]'
 
 echo "== 4. Alert rules and dashboard queries (scripts/check-alerts.sh)"
-rules=$(grep -cE '^\s+- uid: ' deploy/grafana/provisioning/alerting/ledger.yaml)
+rules=$(grep -cE '^[[:space:]]+- uid: ' deploy/grafana/provisioning/alerting/ledger.yaml)
 echo "   $rules rules in deploy/grafana/provisioning/alerting/ledger.yaml (what compose provisions)"
 user=$(kubectl -n "$NS" get secret grafana-admin -o jsonpath='{.data.GF_SECURITY_ADMIN_USER}' | base64 -d)
 pass=$(kubectl -n "$NS" get secret grafana-admin -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d)
