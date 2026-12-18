@@ -31,7 +31,7 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `deploy/k8s/overlays/ci/money-out/`, `overlays/ci/partners/` | The same for the money-out component and the simulators, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`). |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
@@ -293,6 +293,24 @@ Gateway `public`, ledger-api and the console through port-forwards on their
 compose ports. It also checks the `ops` Gateway: `/healthz` reaches the
 console, and the console refuses the Gateway's own host. Logs go to
 `.local/k8s-smoke/`.
+
+Then it runs the leader test, `scripts/k8s/leader-once.sh` (K3.9, TRD §16 R1;
+`LEADER=0` skips it). ledger-worker, iam-api, payout-adapter and
+money-out-middleware run their periodic jobs on `worker.Runner`: one leader
+per job, the replica holding the job's session-level Postgres advisory lock.
+For each Deployment (the money-out two only while the component is on), the
+script scales it to 2 replicas, waits `STABLE` (20 s), and reads both pods'
+logs: each job has exactly one pod whose last `app.leader` is `acquired`, and
+none changed hands during the wait. Then it kills the pod that leads the most
+jobs (`--grace-period=0 --force`, so the process releases nothing) and
+expects exactly one new `acquired` per job it led, on another pod, within
+`TAKEOVER` (10 s: `AcquireEvery` 5 s + 5 s). It reads pod logs with kubectl
+rather than Loki, since the pod isn't a Loki label and kind-e2e's core job
+has no observability stack. While it runs, Flux is suspended on `apps-core`
+and `apps-money-out` (so the scale isn't undone halfway); on exit the replica
+counts are put back and Flux resumed. A pooler in transaction mode in front
+of Postgres would break the advisory locks (two leaders): the K3.9 mutation
+shows the test catches it.
 
 `SMOKE_RUNTIME=k8s` changes what the smokes need from the stack itself
 (`scripts/lib/runtime.sh`): an env value of a service is read from its

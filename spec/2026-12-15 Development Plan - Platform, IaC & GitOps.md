@@ -381,6 +381,8 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 - [ ] **Step 2:** Mutation (Review Focus 2): a CNPG `Pooler` in transaction mode in front of ledger-worker; the test fails with two `acquired` for one job.
 - [ ] **Step 3:** Commit `test(k8s): one leader per job across replicas`.
 
+*(plan, K3.9: `scripts/k8s/leader-once.sh` reads each pod's log with kubectl, not Loki: the pod isn't a Loki label (K3.8 keeps the stream labels to level, service, namespace and container), and kind-e2e's core job has no observability stack. "After two job intervals" becomes a fixed `STABLE` wait of 20 s: the intervals run from 200 ms (MOM's router) to 24 h (the archiver), while a follower retries the lock every `AcquireEvery` (5 s), so 20 s gives it four tries to take a job twice. The leader is killed with SIGKILL (`--grace-period=0 --force`), so nothing is released by the process: Postgres frees the lock when the connection closes. The local overlays keep one replica each; the script scales to 2 for its run, with Flux suspended on `apps-core` and `apps-money-out`, and puts both back after.)*
+
 **End of K3:** regression gate, summary (including the delivery timeline from K3.5), go-ahead.
 
 ### K4: Zones

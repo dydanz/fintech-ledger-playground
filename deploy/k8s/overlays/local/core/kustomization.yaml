@@ -24,8 +24,8 @@ images:
   newTag: main
 - name: ghcr.io/dydanz/ledger-console
   newTag: main
-# A laptop: one replica each. The base's 2 (and the PDBs) are for the
-# leader-election and drain checks, which run on bigger clusters (K3.9).
+# A laptop: one replica each. The base's 2 (and the PDBs) are for bigger
+# clusters; scripts/k8s/leader-once.sh (K3.9) scales to 2 for its run.
 replicas:
 - name: iam-api
   count: 1
