@@ -87,7 +87,11 @@ if [ "${LEADER:-1}" != 0 ]; then
   rc=$?
   grep -vE '^leader-once: ' "$LOGS/leader-once.log" # short: the leaders and takeovers are the evidence
   echo "leader-once: exit $rc (log: $LOGS/leader-once.log)"
-  [ "$rc" -eq 0 ] || fail=1
+  # A pass is exit 0 AND its last verdict line: a crash can exit 0 (seen on
+  # macOS's bash 3.2, where a set -u error inside the EXIT trap lost the code).
+  if [ "$rc" -ne 0 ] || ! grep -qx 'leader-once: OK' "$LOGS/leader-once.log"; then
+    echo "FAIL leader-once didn't end with 'leader-once: OK'"; fail=1
+  fi
 fi
 if [ "$fail" -ne 0 ]; then echo "k8s-smoke: FAIL"; exit 1; fi
 echo "k8s-smoke: OK"

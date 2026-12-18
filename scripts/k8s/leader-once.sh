@@ -99,6 +99,7 @@ orig=() # "namespace/name=replicas" (macOS's bash 3.2 has no associative arrays)
 suspended=()
 # shellcheck disable=SC2329  # run by the EXIT trap
 restore() {
+  set +u # a cleanup that stops halfway leaves the cluster scaled and Flux suspended
   local s d
   for s in ${orig[@]+"${orig[@]}"}; do
     d=${s%=*}
@@ -109,7 +110,8 @@ restore() {
   done
   [ "${#orig[@]}" -gt 0 ] && echo "   replicas put back${suspended[*]:+, Flux resumed on ${suspended[*]}}"
 }
-trap restore EXIT
+# shellcheck disable=SC2154  # rc is set inside the trap string
+trap 'rc=$?; restore; exit $rc' EXIT
 
 for k in apps-core apps-money-out; do
   if kubectl -n flux-system get kustomization "$k" >/dev/null 2>&1; then
