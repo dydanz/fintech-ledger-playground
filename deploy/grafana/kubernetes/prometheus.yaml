@@ -1,0 +1,13 @@
+# Kubernetes only (platform task K3.8): Prometheus from kube-prometheus-stack
+# (platform/infrastructure/observability), for cluster and platform metrics.
+# Compose has no Prometheus: application signals are logs, in Loki.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://kps-prometheus:9090
+    isDefault: false
+    editable: false

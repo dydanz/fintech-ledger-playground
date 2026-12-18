@@ -1,6 +1,7 @@
 # Unit check of common-rules against the base manifests (plan task K1.3),
 # the money-out component and the bank simulators (K3.6), and the e2e
-# suite's second MOM (overlays/ci/money-out, K3.7).
+# suite's second MOM (overlays/ci/money-out, K3.7), and Loki, Alloy and
+# Grafana (platform/infrastructure/observability, K3.8).
 # Every app workload passes every rule; bad-example fails every rule.
 # Run: kyverno test deploy/k8s/policies/tests
 apiVersion: cli.kyverno.io/v1alpha1
@@ -27,6 +28,9 @@ resources:
 - ../../../partners-sim/bank-sim-b/deployment.yaml
 - ../../../partners-sim/bank-sim-c/deployment.yaml
 - ../../../partners-sim/bank-sim-d/deployment.yaml
+- ../../../../../platform/infrastructure/observability/loki.yaml
+- ../../../../../platform/infrastructure/observability/alloy.yaml
+- ../../../../../platform/infrastructure/observability/grafana.yaml
 - bad-deployment.yaml
 results:
 - policy: common-rules
@@ -49,6 +53,7 @@ results:
   - bank-sim-b
   - bank-sim-c
   - bank-sim-d
+  - grafana
   result: pass
 - policy: common-rules
   rule: autogen-run-as-non-root
@@ -83,6 +88,7 @@ results:
   - bank-sim-b
   - bank-sim-c
   - bank-sim-d
+  - grafana
   result: pass
 - policy: common-rules
   rule: autogen-read-only-root-filesystem
@@ -117,6 +123,7 @@ results:
   - bank-sim-b
   - bank-sim-c
   - bank-sim-d
+  - grafana
   result: pass
 - policy: common-rules
   rule: autogen-no-privilege-escalation
@@ -151,6 +158,7 @@ results:
   - bank-sim-b
   - bank-sim-c
   - bank-sim-d
+  - grafana
   result: pass
 - policy: common-rules
   rule: autogen-drop-all-capabilities
@@ -185,6 +193,7 @@ results:
   - bank-sim-b
   - bank-sim-c
   - bank-sim-d
+  - grafana
   result: pass
 - policy: common-rules
   rule: autogen-resource-limits
@@ -199,3 +208,63 @@ results:
   resources:
   - bad-example
   result: fail
+- policy: common-rules
+  rule: autogen-run-as-non-root
+  kind: StatefulSet
+  resources:
+  - loki
+  result: pass
+- policy: common-rules
+  rule: autogen-run-as-non-root
+  kind: DaemonSet
+  resources:
+  - alloy
+  result: pass
+- policy: common-rules
+  rule: autogen-read-only-root-filesystem
+  kind: StatefulSet
+  resources:
+  - loki
+  result: pass
+- policy: common-rules
+  rule: autogen-read-only-root-filesystem
+  kind: DaemonSet
+  resources:
+  - alloy
+  result: pass
+- policy: common-rules
+  rule: autogen-no-privilege-escalation
+  kind: StatefulSet
+  resources:
+  - loki
+  result: pass
+- policy: common-rules
+  rule: autogen-no-privilege-escalation
+  kind: DaemonSet
+  resources:
+  - alloy
+  result: pass
+- policy: common-rules
+  rule: autogen-drop-all-capabilities
+  kind: StatefulSet
+  resources:
+  - loki
+  result: pass
+- policy: common-rules
+  rule: autogen-drop-all-capabilities
+  kind: DaemonSet
+  resources:
+  - alloy
+  result: pass
+- policy: common-rules
+  rule: autogen-resource-limits
+  kind: StatefulSet
+  resources:
+  - loki
+  result: pass
+- policy: common-rules
+  rule: autogen-resource-limits
+  kind: DaemonSet
+  resources:
+  - alloy
+  result: pass

@@ -1,0 +1,12 @@
+# The logs, dashboards, alert rules and metrics (platform task K3.8, TRD §14).
+# baseline is enforced for kube-prometheus-stack's own pods; Loki, Alloy and
+# Grafana meet restricted (warned and audited). No node-exporter: it needs the
+# host's network and PID namespace, and kind's nodes are containers.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

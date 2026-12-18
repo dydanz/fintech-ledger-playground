@@ -502,9 +502,13 @@ services:
       - run
       - --server.http.listen-addr=0.0.0.0:12345
       - --storage.path=/var/lib/alloy/data
-      - /etc/alloy/config.alloy
+      - /etc/alloy.d
     volumes:
-      - ./deploy/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # The compose discovery plus the processing shared with Kubernetes
+      # (deploy/alloy/process.alloy): Alloy combines the folder's *.alloy files.
+      # Not /etc/alloy, which holds the image's own example config.alloy.
+      - ./deploy/alloy/compose/docker.alloy:/etc/alloy.d/docker.alloy:ro
+      - ./deploy/alloy/process.alloy:/etc/alloy.d/process.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloydata:/var/lib/alloy/data
     ports:

@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -144,6 +144,9 @@ k8s-e2e-money-out: ## money-out's e2e suite on the kind cluster (E2E_STACK=kube;
 
 k8s-secrets-check: ## Secrets through External Secrets: store Ready, every ExternalSecret synced, generated keys not in Git's history (scripts/k8s/secrets-check.sh; needs a full clone)
 	scripts/k8s/secrets-check.sh
+
+k8s-observability-check: ## Loki, Alloy, Grafana and Prometheus on the kind cluster, the alert rules checked against it (scripts/k8s/observability-check.sh; before the smokes: check-alerts needs a quiet stack)
+	scripts/k8s/observability-check.sh
 
 k8s-smoke: ## the five smokes against the kind cluster (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh

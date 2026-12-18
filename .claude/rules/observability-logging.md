@@ -87,7 +87,7 @@ log.ErrorContext(ctx, "session deleted but audit revoke failed",
   ```logql
   sum by (outcome) (rate({service="iam-api"} | json | event="auth.login" [1m]))
   ```
-- Only `level` and `service` are Loki stream labels. Don't promote `event`, `user_id` or any other high-cardinality field to a label in `deploy/alloy/config.alloy`. Query them with `| json`.
+- Only `level` and `service` are Loki stream labels. Don't promote `event`, `user_id` or any other high-cardinality field to a label in `deploy/alloy/process.alloy` (shared by compose and Kubernetes). Query them with `| json`.
 
 ## 6. Never log
 

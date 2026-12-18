@@ -1,0 +1,153 @@
+# Grafana (TRD §14): the image compose runs, provisioned from deploy/grafana
+# (its kustomization.yaml generates the ConfigMaps: the Loki datasource, the
+# dashboards and the alert rules; Kubernetes adds the Prometheus datasource).
+# Each ConfigMap is mounted where compose mounts the folder. Their names carry
+# a content hash, so a changed dashboard or rule rolls the pod, which reloads
+# them. The admin login comes from the store (ExternalSecret grafana-admin).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: grafana
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels:
+    app.kubernetes.io/name: grafana
+spec:
+  selector:
+    app.kubernetes.io/name: grafana
+  ports:
+  - name: http
+    port: 3000
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/part-of: observability
+spec:
+  replicas: 1
+  # One instance: its state (and the alert rules' evaluation) is in its own
+  # SQLite database, as on compose.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: grafana
+        app.kubernetes.io/part-of: observability
+    spec:
+      serviceAccountName: grafana
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: grafana
+        image: grafana/grafana:12.0.2@sha256:b5b59bfc7561634c2d7b136c4543d702ebcc94a3da477f21ff26f89ffd4214fa
+        env:
+        - name: GF_USERS_ALLOW_SIGN_UP
+          value: "false"
+        - name: GF_ANALYTICS_REPORTING_ENABLED
+          value: "false"
+        - name: GF_ANALYTICS_CHECK_FOR_UPDATES
+          value: "false"
+        envFrom:
+        - secretRef:
+            name: grafana-admin
+        ports:
+        - name: http
+          containerPort: 3000
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: http
+          periodSeconds: 5
+          failureThreshold: 30
+        resources:
+          requests:
+            cpu: 100m
+            memory: 192Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/grafana
+        - name: dashboards
+          mountPath: /var/lib/grafana/dashboards
+          readOnly: true
+        - name: datasources
+          mountPath: /etc/grafana/provisioning/datasources
+          readOnly: true
+        - name: dashboard-providers
+          mountPath: /etc/grafana/provisioning/dashboards
+          readOnly: true
+        - name: alerting
+          mountPath: /etc/grafana/provisioning/alerting
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: data
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+      - name: dashboards
+        configMap:
+          name: grafana-dashboards
+      - name: datasources
+        configMap:
+          name: grafana-datasources
+      - name: dashboard-providers
+        configMap:
+          name: grafana-dashboard-providers
+      - name: alerting
+        configMap:
+          name: grafana-alerting
+---
+# The admin login, as on compose (GRAFANA_ADMIN_USER and _PASSWORD in
+# .env.example): from the ClusterSecretStore app-secrets (TRD §10).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-admin
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: app-secrets
+  target:
+    name: grafana-admin
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        GF_SECURITY_ADMIN_USER: '{{ .GRAFANA_ADMIN_USER }}'
+        GF_SECURITY_ADMIN_PASSWORD: '{{ .GRAFANA_ADMIN_PASSWORD }}'
+  data:
+  - secretKey: GRAFANA_ADMIN_USER
+    remoteRef:
+      key: app-env
+      property: GRAFANA_ADMIN_USER
+  - secretKey: GRAFANA_ADMIN_PASSWORD
+    remoteRef:
+      key: app-env
+      property: GRAFANA_ADMIN_PASSWORD

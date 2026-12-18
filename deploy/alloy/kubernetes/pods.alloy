@@ -1,0 +1,47 @@
+// Discovery for Kubernetes (platform task K3.8, TRD §14): each Alloy pod of
+// the DaemonSet tails the pods labelled logging=alloy on its own node
+// (NODE_NAME, from the downward API), reading their logs through the API
+// server, so it needs no host path. The lines go through the processing
+// shared with compose (../process.alloy), unchanged.
+
+discovery.kubernetes "pods" {
+  role = "pod"
+
+  selectors {
+    role  = "pod"
+    label = "logging=alloy"
+    field = "spec.nodeName=" + sys.env("NODE_NAME")
+  }
+}
+
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+}
+
+loki.source.kubernetes "pods" {
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.relabel.pods.receiver]
+}
+
+// loki.source.kubernetes adds job (its component name) and instance
+// (namespace/pod:container) to every stream. instance changes with each pod,
+// so neither becomes a stream label: the pod is in namespace and container,
+// and the line keeps service, as on compose.
+loki.relabel "pods" {
+  forward_to = [loki.process.json.receiver]
+
+  rule {
+    action = "labeldrop"
+    regex  = "job|instance"
+  }
+}

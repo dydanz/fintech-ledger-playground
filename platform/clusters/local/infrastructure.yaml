@@ -35,3 +35,25 @@ spec:
   timeout: 5m
   prune: true
   wait: true
+---
+# Logs, dashboards, alert rules and metrics (plan task K3.8, TRD §14), after
+# infra-configs (the ClusterSecretStore holds Grafana's admin login). The apps
+# don't wait for it: they log to stdout either way, and Alloy reads what the
+# kubelet keeps.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: observability
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-configs
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./platform/infrastructure/observability
+  interval: 1h
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true

@@ -1,0 +1,16 @@
+# Observability (platform task K3.8, TRD §14), applied by the Flux
+# Kustomization observability after infra-configs (the ClusterSecretStore).
+# The configuration comes from the same files compose uses: deploy/loki,
+# deploy/alloy and deploy/grafana generate their ConfigMaps.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+- namespace.yaml
+- loki.yaml
+- alloy.yaml
+- grafana.yaml
+- prometheus.yaml
+- ../../../deploy/loki
+- ../../../deploy/alloy
+- ../../../deploy/grafana

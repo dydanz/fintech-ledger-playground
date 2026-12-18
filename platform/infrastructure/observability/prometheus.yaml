@@ -1,0 +1,145 @@
+# kube-prometheus-stack (TRD §14): cluster and platform metrics. Prometheus,
+# its operator and kube-state-metrics only:
+# - no Grafana (this folder's grafana.yaml is the one Grafana, with a
+#   Prometheus datasource) and no Alertmanager or default rules: alerting is
+#   Grafana's, on the application's logs (deploy/grafana);
+# - no node-exporter: it needs the host's network and PID namespace, and
+#   kind's nodes are containers;
+# - no etcd, controller-manager, scheduler or kube-proxy monitors: kind binds
+#   them to the node's localhost, so they would only show as down;
+# - no admission webhooks (and so no TLS for them): nothing here edits
+#   PrometheusRules, and they would add a certificate Job.
+# Flux's controllers and CloudNativePG expose their own metrics: the
+# PodMonitors below (Strimzi's need a metrics config on the Kafka cluster:
+# later, with K4's resource work).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: kube-prometheus-stack
+spec:
+  interval: 12h
+  url: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+  ref:
+    tag: "96.5.0"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-prometheus-stack
+spec:
+  interval: 1h
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: kube-prometheus-stack
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  values:
+    fullnameOverride: kps
+    cleanPrometheusOperatorObjectNames: true
+    crds:
+      enabled: true
+    defaultRules:
+      create: false
+    alertmanager:
+      enabled: false
+    grafana:
+      enabled: false
+    nodeExporter:
+      enabled: false
+    kubeEtcd:
+      enabled: false
+    kubeControllerManager:
+      enabled: false
+    kubeScheduler:
+      enabled: false
+    kubeProxy:
+      enabled: false
+    prometheusOperator:
+      admissionWebhooks:
+        enabled: false
+      tls:
+        enabled: false
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+    kube-state-metrics:
+      # The subchart names itself <release>-kube-state-metrics; the release
+      # is kube-prometheus-stack, so pin the name like the parent's.
+      fullnameOverride: kps-kube-state-metrics
+      resources:
+        requests:
+          cpu: 20m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 256Mi
+    prometheus:
+      prometheusSpec:
+        retention: 1d
+        # Every ServiceMonitor and PodMonitor in the cluster, not only the
+        # chart's own.
+        serviceMonitorSelectorNilUsesHelmValues: false
+        podMonitorSelectorNilUsesHelmValues: false
+        ruleSelectorNilUsesHelmValues: false
+        probeSelectorNilUsesHelmValues: false
+        scrapeConfigSelectorNilUsesHelmValues: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            cpu: "1"
+            memory: 1536Mi
+    extraManifests:
+    - apiVersion: monitoring.coreos.com/v1
+      kind: PodMonitor
+      metadata:
+        name: flux
+      spec:
+        namespaceSelector:
+          matchNames: [flux-system]
+        selector:
+          matchExpressions:
+          - key: app
+            operator: In
+            values: [source-controller, kustomize-controller, helm-controller, notification-controller]
+        podMetricsEndpoints:
+        - port: http-prom
+    - apiVersion: monitoring.coreos.com/v1
+      kind: PodMonitor
+      metadata:
+        name: cnpg-ledger-pg
+      spec:
+        namespaceSelector:
+          matchNames: [data]
+        selector:
+          matchLabels:
+            cnpg.io/cluster: ledger-pg
+        podMetricsEndpoints:
+        - port: metrics
+    - apiVersion: monitoring.coreos.com/v1
+      kind: PodMonitor
+      metadata:
+        name: cnpg-operator
+      spec:
+        namespaceSelector:
+          matchNames: [cnpg-system]
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: cloudnative-pg
+        podMetricsEndpoints:
+        - port: metrics

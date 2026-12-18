@@ -26,11 +26,12 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
 | `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
+| `platform/infrastructure/observability/` | Namespace `observability` (K3.8, TRD §14): Loki (StatefulSet), Alloy (DaemonSet), Grafana, with compose's images and their configuration from `deploy/loki`, `deploy/alloy` and `deploy/grafana` (each folder's `kustomization.yaml` makes the ConfigMaps); kube-prometheus-stack (Prometheus, its operator, kube-state-metrics) as a HelmRelease, with PodMonitors for Flux and CloudNativePG. The Flux Kustomization `observability`, after `infra-configs`. |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `deploy/k8s/overlays/ci/money-out/`, `overlays/ci/partners/` | The same for the money-out component and the simulators, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`). |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
@@ -79,7 +80,8 @@ same in every environment; only the store changes:
 
 `scripts/k8s/secret-classes.py` (in `make k8s-lint`) keeps the two apart:
 every `.env.example` key is in a ConfigMap or read from the store, never
-both, never neither (the Grafana keys wait for K3.8);
+both, never neither (Grafana's admin login is read from the store, its user
+name with its password, as `POSTGRES_USER` is);
 no ConfigMap entry holds a secret by name, value, token hash or URL
 password; and every key an `ExternalSecret` reads is one the local store
 seeds, or one of the four files in `money-out-keys`. `make k8s-secrets-check` (nightly) checks the store is Ready, every
@@ -239,6 +241,49 @@ reviewed and merged like code, so production never follows a moving tag.
 | money-out-middleware | `kubectl -n money-out port-forward svc/money-out-middleware 8085` (ops API, `Authorization: Bearer dev-ops-token`) | Internal, as its `127.0.0.1` binding in compose. |
 | payout-adapter | `kubectl -n money-out port-forward svc/payout-adapter 8087` | Internal. |
 | bank-middleware-c's callbacks | Gateway `partner`, `/callbacks/bank-c` only | The banks' way in (TRD §5.4). |
+| Grafana | `kubectl -n observability port-forward svc/grafana 3000` → `http://localhost:3000` (compose's login: `GRAFANA_ADMIN_USER` / `_PASSWORD`) | Ops tool: no route yet. |
+| Loki, Prometheus | `kubectl -n observability port-forward svc/loki 3100`, `svc/kps-prometheus 9090` | Internal. |
+
+### Observability (K3.8, TRD §14)
+
+The same logs, dashboards and alert rules as compose, from the same files:
+
+- **Alloy** runs on a folder of `*.alloy` files, which it combines: compose
+  mounts `deploy/alloy/compose/docker.alloy` (the Docker socket) with
+  `deploy/alloy/process.alloy`; the cluster's DaemonSet mounts
+  `deploy/alloy/kubernetes/pods.alloy` (the pods labelled `logging=alloy` on
+  its node, read through the API server, so no host path) with the same
+  `process.alloy`. That file is the JSON stage, the `level` and `service`
+  stream labels and the push to `loki:3100`, which resolves on both (the
+  compose service, or the Service in the same namespace).
+- **Loki** runs compose's image with `deploy/loki/config.yaml`.
+- **Grafana** runs compose's image; `deploy/grafana/kustomization.yaml`
+  turns the provisioning files and the dashboards into ConfigMaps, mounted
+  where compose mounts the folders, plus a Prometheus datasource
+  (`deploy/grafana/kubernetes/`). Their names carry a content hash, so a
+  changed rule or dashboard rolls Grafana. ledger-console reads Loki at
+  `loki.observability.svc.cluster.local:3100`, so its ops screens show the
+  activity signals.
+- **kube-prometheus-stack** adds the cluster's metrics (API server, kubelet,
+  kube-state-metrics, CoreDNS) and the platform's (Flux's controllers,
+  CloudNativePG); no Alertmanager, Grafana or default rules (alerting is
+  Grafana's, on the logs), no node-exporter (kind's nodes are containers).
+
+`make k8s-observability-check` (nightly, before the smokes): everything
+Ready with an Alloy pod per node, Loki's stream labels the same as compose's
+(and no high-cardinality one), lines from every running service, every
+Prometheus target up, Grafana provisioned with the same rules as compose, and
+`scripts/check-alerts.sh` against the cluster (port-forwards; `GRAFANA_URL`,
+`LOKI_URL`). With the `observability` Kustomization on the cluster,
+`make k8s-smoke` waits for it and `smoke-console` requires the activity
+signals. nightly-local's jobs `compose-events` and `event-parity` run the
+same check-alerts and smokes on a compose stack of the same images and
+compare the `(service, event, level)` sets
+(`scripts/observability-events.sh`, `observability-events-diff.py`): the
+counts may differ, the set may not, except for triples a check run on one
+stack alone causes (`ONE_SIDE` in the script: the kind smoke's `ops` Gateway
+host check logs ledger-console's `console.access` warn), which must then be
+found on that side.
 
 ### `make k8s-smoke`
 
@@ -384,3 +429,6 @@ GHCR's images every night and on PRs that change the environment, and adds
   Gateway instead of straight to `bank-middleware-c:8086`.
 - MOM's `routing.yaml` is a ConfigMap (the same file); compose mounts the
   directory.
+- Loki's streams carry `namespace` and `container` (compose: `container` and
+  `compose_service`) besides `level` and `service`; Loki keeps its data on a
+  2 GiB volume, Grafana's database is an emptyDir (compose: volumes).

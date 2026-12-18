@@ -1,0 +1,10 @@
+# Alloy's configuration for Kubernetes (platform task K3.8): the pod
+# discovery plus the processing shared with compose, as one ConfigMap that the
+# DaemonSet mounts as a folder. Used by platform/infrastructure/observability.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+- name: alloy-config
+  files:
+  - kubernetes/pods.alloy
+  - process.alloy

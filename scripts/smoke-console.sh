@@ -137,13 +137,17 @@ echo "ok   the top-up is on the Monitor, labelled normal"
 # The fraud decision reaches Loki through Alloy, usually within seconds. Right
 # after make up recreates fraud-engine, Alloy finds the new container on its
 # next Docker discovery (every minute) and ships its lines then: allow 90 s.
-# A stack without Loki (Kubernetes until K3.8) answers signals.available
-# false: the log-backed step can't be there, so it is reported as skipped,
-# never passed. Compose has Loki, so there it is always checked.
+# A stack without Loki (a cluster without its observability Kustomization)
+# answers signals.available false: the log-backed step can't be there, so it
+# is reported as skipped, never passed. Compose has Loki, and so does a
+# cluster with observability (K3.8): scripts/k8s/smoke.sh then sets
+# SIGNALS_REQUIRED=1, and false fails.
 step=
 expect 200 "$(req "$BASE/ops/transactions/$FREEZER" -H "Authorization: Bearer $TOKEN")" "the freezing top-up's timeline"
 signals=$(python3 -c 'import json, sys; print(str(json.load(open(sys.argv[1]))["signals"]["available"]).lower())' "$BODY")
-if [[ "$signals" == false ]]; then
+if [[ "$signals" == false && "${SIGNALS_REQUIRED:-0}" == 1 ]]; then
+  echo "FAIL activity signals unavailable (signals.available=false), but this stack has Loki"; cat "$BODY"; echo; exit 1
+elif [[ "$signals" == false ]]; then
   echo "ok   fraud step on the timeline NOT CHECKED: activity signals unavailable (no Loki on this stack, signals.available=false)"
 else
   for _ in $(seq 1 90); do

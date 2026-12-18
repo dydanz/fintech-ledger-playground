@@ -4,7 +4,7 @@ What Flux syncs on the local kind cluster (TRD §7.2, plan K2.3). The FluxInstan
 
 | Path | What |
 | :--- | :--- |
-| `kustomization.yaml` | what Flux applies from here: the `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (→ `apps-money-out`, after `partners`) order (K3.1, K3.4, K3.6) |
+| `kustomization.yaml` | what Flux applies from here: the `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (→ `apps-money-out`, after `partners`) order (K3.1, K3.4, K3.6), and `observability` after `infra-configs` (K3.8) |
 | `flux-system/flux-instance.yaml` | Flux itself: version (`2.10.x`, latest patch), components, and this sync. Terraform applies it once (`modules/flux-bootstrap`); Flux owns it afterwards, so **upgrading Flux is a PR changing `distribution.version`** |
 | `sources/ledger.yaml` | `GitRepository` `ledger-app` (TRD §7.4), the source of the app and platform Kustomizations from K3 |
 | `apps.yaml` | the `data` Kustomization, and the `ResourceSet` `apps` that renders `migrations` and `apps-core`, and with the runtime variable `money_out` enabled `partners` and `apps-money-out` (K3.6), with their images pinned to GHCR's `main` digests (K3.5) |

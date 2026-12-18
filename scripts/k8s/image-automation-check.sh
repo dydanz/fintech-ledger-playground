@@ -56,6 +56,20 @@ ghcr_digest() { # image tag [token]
 }
 rsip() { kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath="$2" 2>/dev/null; }
 ready() { kubectl -n flux-system get "$1" "$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null; }
+# ready_settled KIND NAME: Ready once a reconcile in progress has finished.
+# A provider reconciles every reconcileEvery (3m) and reads Ready=Unknown
+# for the second or so it takes; a check that lands then isn't a failure
+# (seen on #239: image-bank-middleware-a Unknown, its digest already main's).
+# Waits at most 30 s, then answers whatever Ready is.
+ready_settled() {
+  local s _
+  for _ in $(seq 30); do
+    s=$(ready "$1" "$2")
+    [ "$s" = Unknown ] || break
+    sleep 1
+  done
+  echo "$s"
+}
 force() { # reconcile a provider now
   local t; t=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
   kubectl -n flux-system annotate resourcesetinputprovider "$1" --overwrite \
@@ -74,7 +88,7 @@ workload_image() { # image -> the image of its workload's template (first contai
 }
 
 echo "== 1. providers follow main"
-if [ "$(ready resourceset apps)" = True ]; then
+if [ "$(ready_settled resourceset apps)" = True ]; then
   ok "ResourceSet apps Ready"
 else
   bad "ResourceSet apps not Ready: $(kubectl -n flux-system get resourceset apps -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null)"
@@ -88,10 +102,11 @@ for n in "${IMAGES[@]}"; do
   fi
   tag=$(rsip "image-$n" '{.status.exportedInputs[0].tag}')
   DIGEST[$n]=$got
-  if [ "$(ready resourcesetinputprovider "image-$n")" = True ] && [ "$tag" = main ] && [ -n "$want" ] && [ "$got" = "$want" ]; then
+  r=$(ready_settled resourcesetinputprovider "image-$n")
+  if [ "$r" = True ] && [ "$tag" = main ] && [ -n "$want" ] && [ "$got" = "$want" ]; then
     ok "image-$n: main = ${got:0:19}… (GHCR's main now)"
   else
-    bad "image-$n: ready=$(ready resourcesetinputprovider "image-$n") tag=$tag digest=$got, GHCR's main=$want"
+    bad "image-$n: ready=$r tag=$tag digest=$got, GHCR's main=$want"
   fi
 done
 
