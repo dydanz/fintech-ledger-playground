@@ -101,10 +101,10 @@ print(f"     {n} search strings from {len(data)} files")
 ' "$chunks"; then
   echo "FAIL $KEYS_NS/$KEYS_SECRET unreadable or incomplete"; exit 1
 fi
-objects=$(git cat-file --batch-all-objects --batch-check | wc -l)
-commits=$(git rev-list --all | wc -l)
+objects=$(git cat-file --batch-all-objects --batch-check | wc -l | tr -d ' ') # BSD wc pads with spaces
+commits=$(git rev-list --all | wc -l | tr -d ' ')
 found=$(git cat-file --batch-all-objects --batch | grep -a -c -F -f "$chunks")
-tree=$(git grep -c -F -f "$chunks" | wc -l)
+tree=$(git grep -c -F -f "$chunks" | wc -l | tr -d ' ')
 # Control: a token hash committed in .env.example must be found.
 grep -oE '[0-9a-f]{64}' .env.example | head -1 >"$control"
 seen=$(git cat-file --batch-all-objects --batch | grep -a -c -F -f "$control")

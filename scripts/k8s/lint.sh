@@ -15,6 +15,16 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 K8S_VERSION="${K8S_VERSION:-1.37.0}"   # kind v0.33.0's default node image
+# The Python checks read YAML. Without PyYAML (macOS's python3 has none), a
+# repo-local venv .local/venv gets the version CI's runner image has.
+PYYAML_VERSION="${PYYAML_VERSION:-6.0.1}"
+if ! python3 -c 'import yaml' 2>/dev/null; then
+  if ! .local/venv/bin/python3 -c 'import yaml' 2>/dev/null; then
+    echo "== PyYAML not found: creating .local/venv with PyYAML $PYYAML_VERSION"
+    python3 -m venv .local/venv && .local/venv/bin/pip install -q --disable-pip-version-check "PyYAML==$PYYAML_VERSION"
+  fi
+  PATH="$PWD/.local/venv/bin:$PATH"
+fi
 # Custom resources (Gateway API, later Flux, CNPG, …) validate against the
 # datree CRDs catalog; anything still without a schema fails (no -ignore-missing-schemas).
 CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'

@@ -109,7 +109,7 @@ payouts() {
     for d in $(kubectl -n "$ns" get deployments -o name); do
       check "$ns ${d#*/} Available" 'kubectl -n "$ns" wait --for=condition=Available "$d" --timeout=5m >/dev/null 2>&1'
     done
-    total=$(kubectl -n "$ns" get externalsecrets -o name | wc -l)
+    total=$(kubectl -n "$ns" get externalsecrets -o name | wc -l | tr -d ' ') # BSD wc pads with spaces
     synced=$(kubectl -n "$ns" get externalsecrets -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}' | grep -c '^SecretSynced$')
     check "$ns: $synced of $total ExternalSecrets synced" '[ "$total" -gt 0 ] && [ "$synced" = "$total" ]'
   done

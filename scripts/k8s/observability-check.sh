@@ -53,7 +53,7 @@ check "HelmRelease kube-prometheus-stack Ready" \
 for w in statefulset/loki deployment/grafana deployment/kps-operator deployment/kps-kube-state-metrics statefulset/prometheus-kps daemonset/alloy; do
   check "$w rolled out" 'kubectl -n "$NS" rollout status "$w" --timeout=300s >/dev/null'
 done
-nodes=$(kubectl get nodes --no-headers | wc -l)
+nodes=$(kubectl get nodes --no-headers | wc -l | tr -d ' ') # BSD wc pads with spaces
 alloys=$(kubectl -n "$NS" get daemonset alloy -o jsonpath='{.status.numberReady}')
 check "an Alloy pod Ready on each of the $nodes nodes ($alloys)" '[ "$alloys" = "$nodes" ]'
 
