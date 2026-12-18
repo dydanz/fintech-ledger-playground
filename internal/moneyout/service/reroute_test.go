@@ -252,7 +252,7 @@ func TestRoutesRunOutReroutes(t *testing.T) {
 	health := &liveHealth{}
 	health.set("bmw-c/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
 	health.set("bmw-d/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
-	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, breaker: breakerCfg()})
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, breaker: staysOpen()})
 	id := e.receiveAt("022", "750965.00")
 	if err := e.router.Run(e.ctx); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestRoutesRunOutReroutes(t *testing.T) {
 func TestRoutesRunOutNoneLeftFails(t *testing.T) {
 	routes := strings.Replace(withoutD(rerouteRoutes), "filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained]",
 		"filters: [bmw_enabled, rail_capability, amount_rail_limits, route_drained, breaker_open, health_gate]", 1)
-	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: &liveHealth{}, breaker: breakerCfg()})
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: &liveHealth{}, breaker: staysOpen()})
 	id := e.receiveAt("022", "750965.00")
 	if err := e.router.Run(e.ctx); err != nil {
 		t.Fatal(err)
@@ -355,7 +355,7 @@ func TestRoutesRunOutNeverRetriesTriedRoute(t *testing.T) {
 	health := &liveHealth{}
 	health.set("bmw-a/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
 	health.set("bmw-d/BIFAST", routing.RouteHealth{State: "degraded", Calls: 50})
-	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, breaker: breakerCfg()})
+	e := newDispatchEnv(t, dopts{routes: routes, mode: service.RoutingActive, health: health, breaker: staysOpen()})
 	e.banks["bmw-c"].answers = []contract.BankResult{railDown}
 	id := e.receiveAt("022", "750965.00")
 	if err := e.router.Run(e.ctx); err != nil {
