@@ -15,12 +15,13 @@
 # hold sets fluxcd.controlplane.io/reconcile=disabled on each provider (Flux
 # Operator then skips it; its status stays as it was) with its own field
 # manager, so Flux's apply of flux-system, which doesn't set the annotation,
-# leaves it alone. It then checks the hold: a reconcile request must stay
-# unhandled for 10 s, and waits for what the providers last exported to be
+# leaves it alone. It then checks the hold: a forced reconcile (forceAt) must
+# stay unhandled for 10 s (status.lastHandledForceAt is set only by a scan;
+# lastHandledReconcileAt is set even when reconciliation is disabled), and waits for what the providers last exported to be
 # rolled out: the ResourceSet apps reconciled, every Kustomization Ready on
 # its current generation, every Deployment in core, money-out and partners
 # rolled out (a merge just before the hold may still be rolling). release
-# removes the annotation and requests a reconcile. pins (the rollback pins) is
+# removes the annotation and forces a scan. pins (the rollback pins) is
 # never held. SETTLE_TIMEOUT (default 600 s) bounds the wait for the
 # Kustomizations. Refuses any context but kind-ledger.
 set -uo pipefail
@@ -32,7 +33,7 @@ ANN=fluxcd.controlplane.io/reconcile
 MANAGER=image-automation-hold
 providers() { kubectl -n flux-system get resourcesetinputproviders -o name 2>/dev/null | sed -n 's#.*/\(image-.*\)#\1#p'; }
 held() { [ "$(kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath="{.metadata.annotations.fluxcd\.controlplane\.io/reconcile}" 2>/dev/null)" = disabled ]; }
-handled() { kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath='{.status.lastHandledReconcileAt}' 2>/dev/null; }
+handled() { kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath='{.status.lastHandledForceAt}' 2>/dev/null; }
 unsettled() { # Kustomizations not Ready on their current generation
   kubectl -n flux-system get kustomizations -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null |
     awk '$2 != $3 || $4 != "True" { print $1 }'
@@ -41,7 +42,7 @@ unsettled() { # Kustomizations not Ready on their current generation
 utcnow() { python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))'; }
 request() {
   kubectl -n flux-system annotate resourcesetinputprovider "$1" --overwrite \
-    "reconcile.fluxcd.io/requestedAt=$2" >/dev/null
+    "reconcile.fluxcd.io/requestedAt=$2" "reconcile.fluxcd.io/forceAt=$2" >/dev/null
 }
 
 P=() # a read loop, not mapfile: macOS's bash 3.2 has none
@@ -64,7 +65,7 @@ case "${1:-}" in
       [ "$(handled "$p")" = "$t" ] && moved+=("$p")
     done
     if [ "${#moved[@]}" -gt 0 ]; then
-      echo "FAIL a reconcile request was handled while held: ${moved[*]}"; fail=1
+      echo "FAIL a forced reconcile was handled while held: ${moved[*]}"; fail=1
     fi
     # Settle: whatever the providers exported last is rolled out.
     SECONDS=0
@@ -78,7 +79,7 @@ case "${1:-}" in
         kubectl -n "$ns" rollout status "$d" --timeout=5m >/dev/null 2>&1 || { echo "FAIL $ns/${d#*/} not rolled out"; fail=1; }
       done
     done
-    [ "$fail" = 0 ] && echo "image-automation-hold: ${#P[@]} providers held (a reconcile request stayed unhandled for 10 s), apps settled in ${SECONDS}s"
+    [ "$fail" = 0 ] && echo "image-automation-hold: ${#P[@]} providers held (a forced reconcile stayed unhandled for 10 s), apps settled in ${SECONDS}s"
     ;;
   release)
     for p in "${P[@]}"; do
