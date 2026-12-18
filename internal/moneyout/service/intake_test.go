@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,17 +26,53 @@ import (
 type env struct {
 	t      *testing.T
 	ctx    context.Context
-	logs   *bytes.Buffer
+	logs   *syncBuffer
 	store  *repository.Store
 	intake *service.Intake
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	logs := &bytes.Buffer{}
+	logs := &syncBuffer{}
 	store := repository.NewStore(pgtest.NewFrom(t, "migrations/money_out"))
 	return &env{t: t, ctx: logger.WithContext(context.Background(), logger.New(logs, slog.LevelDebug, "money-out-middleware")),
 		logs: logs, store: store, intake: service.NewIntake(store)}
+}
+
+// syncBuffer is the log buffer the tests read while MOM's goroutines may
+// still write to it: a dispatcher or inquiry run returns after RunWait, and
+// its calls still out finish in the background and log then (O5.3). A plain
+// bytes.Buffer read meanwhile is a data race (seen on a CI runner:
+// TestBulkheadIsolatesSlowBank). slog's handler serializes its own writes;
+// this lock covers the reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// Bytes is a copy, safe to scan while writes go on.
+func (b *syncBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf.Bytes())
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *syncBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }
 
 // command builds a TransferRequested envelope with a fresh event id.

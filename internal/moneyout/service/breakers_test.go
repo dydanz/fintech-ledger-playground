@@ -20,6 +20,17 @@ func breakerCfg() *breaker.Config {
 		ProbeTimeout: 5 * time.Second}
 }
 
+// staysOpen is breakerCfg with a cool-down longer than any test: for tests
+// that need A's breaker still OPEN after openA. With 300 ms, a slow run (the
+// whole integration suite at once, on a CI runner beside a kind cluster)
+// half-opened it first and A got the probe: TestBreakerOpensAndNewTransfersRouteAround
+// on compose, TestBreakerRefusalGivesPlaceBack on a runner.
+func staysOpen() *breaker.Config {
+	cfg := breakerCfg()
+	cfg.Cooldown = time.Minute
+	return cfg
+}
+
 func (e *denv) breakerState(bmw string) breaker.State {
 	e.t.Helper()
 	rows, err := e.breakers.List(e.ctx)
@@ -63,13 +74,9 @@ func (e *denv) openA() {
 
 // P§5 #15 (MOM's part): A fails repeatedly → its breaker opens → a new
 // transfer goes straight to the next candidate, A is never called for it.
-// The breaker must still be open then: with breakerCfg's 300 ms cooldown, a
-// slow run (the whole integration suite at once) half-opened it before the
-// fourth transfer and A got the probe, so this test waits a minute.
+// The breaker must still be open then (staysOpen).
 func TestBreakerOpensAndNewTransfersRouteAround(t *testing.T) {
-	cfg := breakerCfg()
-	cfg.Cooldown = time.Minute
-	e := newDispatchEnv(t, dopts{breaker: cfg})
+	e := newDispatchEnv(t, dopts{breaker: staysOpen()})
 	e.banks["bmw-a"].answers = []contract.BankResult{railDown}
 	for i := 0; i < 3; i++ { // each fails once on A, then succeeds on C
 		id := e.receiveAt("022", "750965.00")
@@ -187,7 +194,7 @@ func TestOneProbeAtATime(t *testing.T) {
 
 // The breaker is shared: another MOM instance's Breakers sees it open.
 func TestBreakerSharedAcrossInstances(t *testing.T) {
-	e := newDispatchEnv(t, dopts{breaker: breakerCfg()})
+	e := newDispatchEnv(t, dopts{breaker: staysOpen()})
 	e.openA()
 	other := service.NewBreakers(e.store, *breakerCfg())
 	if err := other.Refresh(e.ctx); err != nil {
@@ -200,7 +207,7 @@ func TestBreakerSharedAcrossInstances(t *testing.T) {
 
 // Routing records the open breaker as the reason a candidate was dropped.
 func TestRoutingSkipsOpenBreaker(t *testing.T) {
-	e := newDispatchEnv(t, dopts{breaker: breakerCfg()})
+	e := newDispatchEnv(t, dopts{breaker: staysOpen()})
 	e.openA()
 	if err := e.breakers.Refresh(e.ctx); err != nil {
 		t.Fatal(err)
