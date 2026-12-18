@@ -37,12 +37,15 @@ unsettled() { # Kustomizations not Ready on their current generation
   kubectl -n flux-system get kustomizations -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null |
     awk '$2 != $3 || $4 != "True" { print $1 }'
 }
+# RFC 3339 with microseconds (macOS's date has no %N).
+utcnow() { python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))'; }
 request() {
   kubectl -n flux-system annotate resourcesetinputprovider "$1" --overwrite \
     "reconcile.fluxcd.io/requestedAt=$2" >/dev/null
 }
 
-mapfile -t P < <(providers)
+P=() # a read loop, not mapfile: macOS's bash 3.2 has none
+while IFS= read -r p; do P+=("$p"); done < <(providers)
 [ "${#P[@]}" -gt 0 ] || { echo "FAIL no image providers in flux-system (image automation disabled?)"; exit 1; }
 fail=0
 
@@ -52,7 +55,7 @@ case "${1:-}" in
       kubectl -n flux-system annotate resourcesetinputprovider "$p" --overwrite --field-manager="$MANAGER" "$ANN=disabled" >/dev/null ||
         { echo "FAIL $p: annotation not set"; fail=1; }
     done
-    t=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+    t=$(utcnow)
     for p in "${P[@]}"; do request "$p" "$t"; done
     sleep 10
     moved=()
@@ -82,7 +85,7 @@ case "${1:-}" in
       kubectl -n flux-system annotate resourcesetinputprovider "$p" --field-manager="$MANAGER" "$ANN-" >/dev/null 2>&1 || true
       held "$p" && { echo "FAIL $p: still held"; fail=1; }
     done
-    t=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+    t=$(utcnow)
     for p in "${P[@]}"; do request "$p" "$t"; done
     [ "$fail" = 0 ] && echo "image-automation-hold: ${#P[@]} providers released"
     ;;
