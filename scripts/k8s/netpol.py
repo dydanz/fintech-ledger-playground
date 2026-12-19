@@ -263,6 +263,8 @@ def check(name, dirs, expected, each, denials, verbose):
             policies += strimzi_policies(o, o["metadata"]["namespace"])
     pods = workload_pods(objs) + operator_pods(objs)
     pods += [Pod(z, "probe", {"app.kubernetes.io/name": "probe"}, [8080]) for z in sorted(ZONES)]
+    # scripts/lib/runtime.sh rt_run: iam-api's one-off commands.
+    pods.append(Pod("core", "iam-api-cli", {"app.kubernetes.io/name": "iam-api-cli"}, []))
     if "money-out" in {p.ns for p in pods}:
         pods.append(Pod("money-out", "money-out-check-load", {"app.kubernetes.io/name": "money-out-check-load"}, []))
     pod_net = ipaddress.ip_network("10.244.0.0/16")

@@ -114,8 +114,10 @@ spec:
     ports:
     - {port: 8081, protocol: TCP}
 ---
-# Postgres: the services with a database, and the migration Jobs (deploy/k8s/
-# migrations runs them in this namespace).
+# Postgres: the services with a database, the migration Jobs (deploy/k8s/
+# migrations runs them in this namespace), and iam-api's one-off commands
+# (pods labelled iam-api-cli: scripts/lib/runtime.sh rt_run, e.g.
+# bootstrap-superadmin; Redis too).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -125,7 +127,7 @@ spec:
     matchExpressions:
     - key: app.kubernetes.io/name
       operator: In
-      values: [iam-api, ledger-api, ledger-worker, migrate-core, migrate-money-out]
+      values: [iam-api, iam-api-cli, ledger-api, ledger-worker, migrate-core, migrate-money-out]
   policyTypes: [Egress]
   egress:
   - to:
@@ -145,7 +147,7 @@ spec:
     matchExpressions:
     - key: app.kubernetes.io/name
       operator: In
-      values: [iam-api, ledger-api, fraud-engine, ledger-console]
+      values: [iam-api, iam-api-cli, ledger-api, fraud-engine, ledger-console]
   policyTypes: [Egress]
   egress:
   - to:

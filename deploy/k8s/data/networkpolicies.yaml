@@ -98,7 +98,7 @@ spec:
         matchExpressions:
         - key: app.kubernetes.io/name
           operator: In
-          values: [iam-api, ledger-api, ledger-worker, migrate-core, migrate-money-out]
+          values: [iam-api, iam-api-cli, ledger-api, ledger-worker, migrate-core, migrate-money-out]
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: money-out}
       podSelector:
@@ -139,7 +139,7 @@ spec:
         matchExpressions:
         - key: app.kubernetes.io/name
           operator: In
-          values: [iam-api, ledger-api, fraud-engine, ledger-console]
+          values: [iam-api, iam-api-cli, ledger-api, fraud-engine, ledger-console]
     ports:
     - {port: 6379, protocol: TCP}
 ---

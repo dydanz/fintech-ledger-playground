@@ -25,9 +25,9 @@ allow:
 # core
 - {from: core/ledger-console, to: core/iam-api, ports: 8080}
 - {from: [core/fraud-engine, core/ledger-console], to: core/ledger-api, ports: 8081}
-- {from: [core/iam-api, core/ledger-api, core/ledger-worker, core/migrate-core, core/migrate-money-out],
+- {from: [core/iam-api, core/iam-api-cli, core/ledger-api, core/ledger-worker, core/migrate-core, core/migrate-money-out],
    to: data/ledger-pg, ports: 5432}
-- {from: [core/iam-api, core/ledger-api, core/fraud-engine, core/ledger-console], to: data/redis, ports: 6379}
+- {from: [core/iam-api, core/iam-api-cli, core/ledger-api, core/fraud-engine, core/ledger-console], to: data/redis, ports: 6379}
 - {from: [core/ledger-worker, core/fraud-engine], to: data/ledger-kafka, ports: 9092}
 - {from: core/ledger-worker, to: data/archive-store, ports: 7070}
 - {from: core/ledger-console, to: observability/loki, ports: 3100}
