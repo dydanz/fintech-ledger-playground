@@ -5,6 +5,7 @@
 # Kafka's listeners are allowed by the NetworkPolicies Strimzi generates from
 # kafka.yaml (each listener's networkPolicyPeers; the replication and control
 # ports from the brokers, the entity operator and the cluster operator only).
+# MUTANT (K4.3, do not merge): data's default-deny replaced by allow-all.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,6 +13,10 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
+  ingress:
+  - {}
+  egress:
+  - {}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
