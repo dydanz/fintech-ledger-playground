@@ -17,7 +17,9 @@
 #      NOT CHECKED.
 # Run after scripts/k8s/flux-order.sh, against .local/kubeconfig (make
 # k8s-up with image automation enabled: not APPS_OVERLAY=ci, not
-# LOAD_IMAGES=1). Refuses any context but kind-ledger. Logs in
+# LOAD_IMAGES=1). Providers held by scripts/k8s/image-automation-hold.sh
+# (nightly-local holds them for the other checks) are released for this run
+# and held again on exit. Refuses any context but kind-ledger. Logs in
 # .local/image-automation/.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -87,6 +89,14 @@ workload_image() { # image -> the image of its workload's template (first contai
     python3 -c 'import json,sys; s=json.load(sys.stdin)["spec"]["template"]["spec"]; print([c["image"] for c in s.get("initContainers",[])+s["containers"] if c["image"].startswith("ghcr.io/dydanz/"+sys.argv[1]+":") or c["image"].startswith("ghcr.io/dydanz/"+sys.argv[1]+"@")][0])' "$n"
 }
 
+was_held=0
+if [ "$(scripts/k8s/image-automation-hold.sh status | awk '{print $2}')" != 0 ]; then
+  was_held=1
+  scripts/k8s/image-automation-hold.sh release | sed 's/^/   /'
+fi
+rehold() { [ "$was_held" = 1 ] && scripts/k8s/image-automation-hold.sh hold | sed 's/^/   /'; }
+trap rehold EXIT
+
 echo "== 1. providers follow main"
 if [ "$(ready_settled resourceset apps)" = True ]; then
   ok "ResourceSet apps Ready"
@@ -152,7 +162,7 @@ if [ "$PIN" = 1 ]; then
       kubectl -n flux-system patch resourcesetinputprovider pins --type json -p '[{"op":"replace","path":"/spec/defaultValues","value":{"about":"rollback pins, see the comment above"}}]' >/dev/null 2>&1 || true
       flux resume kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
     }
-    trap restore EXIT
+    trap 'restore; rehold' EXIT
     flux suspend kustomization flux-system >/dev/null
     t0=$(now); SECONDS=0
     kubectl -n flux-system patch resourcesetinputprovider pins --type json -p "[{\"op\":\"add\",\"path\":\"/spec/defaultValues/iam-api\",\"value\":\"$prev\"}]" >/dev/null
@@ -173,7 +183,7 @@ if [ "$PIN" = 1 ]; then
     else
       bad "iam-api didn't come back to main@digest within 5 min (runs $(workload_image iam-api))"
     fi
-    trap - EXIT
+    trap rehold EXIT
     restore
     flux reconcile kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
     if kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system kustomization/apps-core --timeout=5m >/dev/null 2>&1; then
@@ -201,6 +211,11 @@ else
     sleep 5
   done
   if [[ "$state" == success* ]]; then ok "commit ${sha:0:12} has local/apps-core = $state"; else bad "commit ${sha:0:12}: local/apps-core is '$state'"; fi
+fi
+
+trap - EXIT
+if [ "$was_held" = 1 ]; then
+  if out=$(scripts/k8s/image-automation-hold.sh hold); then ok "${out#image-automation-hold: }, as before this check"; else echo "$out"; bad "providers not held again"; fi
 fi
 
 if [ "$fail" -ne 0 ]; then echo "image-automation-check: FAIL"; exit 1; fi
