@@ -39,7 +39,7 @@ destroy() {
   destroyed=1
   echo "== terraform destroy"
   SECONDS=0
-  terraform -chdir="$fx" destroy -auto-approve -no-color >"$work/destroy.log" 2>&1 || { tail -20 "$work/destroy.log"; fail=1; }
+  scripts/tf/apply.sh "$fx" -destroy >"$work/destroy.log" 2>&1 || { tail -20 "$work/destroy.log"; fail=1; }
   echo "destroy: ${SECONDS}s"
 }
 # A check that aborts the script (set -e) must not leave the cluster behind:
