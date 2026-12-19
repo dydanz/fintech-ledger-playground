@@ -42,9 +42,3 @@ spec:
   values:
     # The Kafka cluster lives in namespace data (K3.2), not here.
     watchAnyNamespace: true
-    # The pods it creates (broker, entity operator) meet Pod Security
-    # restricted, which namespace data enforces (K4.1). The default provider
-    # is baseline: no seccomp profile and capabilities not dropped.
-    extraEnvs:
-    - name: STRIMZI_POD_SECURITY_PROVIDER_CLASS
-      value: restricted
