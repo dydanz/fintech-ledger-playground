@@ -1,0 +1,15 @@
+# MUTANT (plan K4.4 Step 2, Review Focus 5). Do not merge: the money-out
+# tenant's deployer bound to cluster-admin. make k8s-tenant-confined must
+# fail (it can write into core), and so must make k8s-lint.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: deployer-cluster-admin-mutant
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: deployer
+  namespace: money-out

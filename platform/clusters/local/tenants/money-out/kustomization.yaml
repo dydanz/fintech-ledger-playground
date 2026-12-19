@@ -4,6 +4,7 @@ namespace: money-out
 resources:
 - namespace.yaml
 - ../base
+- escalate.yaml
 patches:
 - target:
     kind: Role
