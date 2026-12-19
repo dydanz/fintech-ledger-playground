@@ -1,0 +1,18 @@
+# The app zone's nodes (TRD §5.2, §11.2; platform task K4.1): every
+# Deployment, StatefulSet and Job of the kustomization that includes this
+# component runs on the nodes labelled zone=app. The dmz and data nodes are
+# tainted, so nothing lands there by accident; the selector says where these
+# workloads belong when a cluster's nodes aren't tainted (GKE and EKS node
+# pools carry the same label). DaemonSets (Alloy) run on every node and are
+# left out. The data zone's workloads select zone=data and tolerate its taint
+# in deploy/k8s/data itself.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- target:
+    kind: Deployment|StatefulSet|Job
+  patch: |-
+    - op: add
+      path: /spec/template/spec/nodeSelector
+      value:
+        zone: app

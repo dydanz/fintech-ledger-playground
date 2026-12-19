@@ -1,0 +1,29 @@
+# Pod Security restricted (TRD §12.5), checked offline (plan task K4.1). The
+# API server enforces it on the zone namespaces through their
+# pod-security.kubernetes.io/enforce label; this is the same profile run by
+# `kyverno apply` over the rendered overlays in make k8s-lint, so a pod
+# template that the namespace would refuse fails before a cluster sees it.
+# Not installed in any cluster.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: pod-security-restricted
+  annotations:
+    policies.kyverno.io/title: Pod Security restricted
+    policies.kyverno.io/description: >-
+      The Kubernetes Pod Security Standard "restricted" (latest), for pods
+      in the zone namespaces.
+spec:
+  background: true
+  rules:
+  - name: restricted
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+          namespaces: [edge, core, money-out, data, observability, partners]
+    validate:
+      failureAction: Enforce
+      podSecurity:
+        level: restricted
+        version: latest

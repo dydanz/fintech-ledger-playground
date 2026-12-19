@@ -64,7 +64,11 @@ spec:
       enabled: false
     kubeProxy:
       enabled: false
+    # The app zone's node (K4.1), like this folder's kustomization gives
+    # Loki and Grafana; the chart's pods meet Pod Security restricted.
     prometheusOperator:
+      nodeSelector:
+        zone: app
       admissionWebhooks:
         enabled: false
       tls:
@@ -80,6 +84,8 @@ spec:
       # The subchart names itself <release>-kube-state-metrics; the release
       # is kube-prometheus-stack, so pin the name like the parent's.
       fullnameOverride: kps-kube-state-metrics
+      nodeSelector:
+        zone: app
       resources:
         requests:
           cpu: 20m
@@ -90,6 +96,8 @@ spec:
     prometheus:
       prometheusSpec:
         retention: 1d
+        nodeSelector:
+          zone: app
         # Every ServiceMonitor and PodMonitor in the cluster, not only the
         # chart's own.
         serviceMonitorSelectorNilUsesHelmValues: false

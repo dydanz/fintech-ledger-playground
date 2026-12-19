@@ -9,3 +9,5 @@ resources:
 - bank-sim-b
 - bank-sim-c
 - bank-sim-d
+components:
+- ../components/zone-app

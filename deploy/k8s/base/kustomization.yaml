@@ -10,3 +10,5 @@ resources:
 - fraud-engine
 - ledger-console
 - routes
+components:
+- ../components/zone-app

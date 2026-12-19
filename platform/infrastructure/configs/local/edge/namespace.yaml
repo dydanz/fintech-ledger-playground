@@ -1,4 +1,9 @@
+# The DMZ zone (TRD §11.2): the Gateways. Pod Security restricted (§12.5, K4.1).
 apiVersion: v1
 kind: Namespace
 metadata:
   name: edge
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

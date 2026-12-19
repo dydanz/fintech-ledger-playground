@@ -7,7 +7,11 @@
 #   4. scripts/k8s/secret-classes.py (secrets only from External Secrets,
 #      configuration only in ConfigMaps, K3.3);
 #   5. scripts/k8s/render-apps.py (the ResourceSet apps, K3.5 and K3.6);
-#   6. the partner Gateway's address in bank-middleware-c's callback URL (K3.6).
+#   6. the partner Gateway's address in bank-middleware-c's callback URL (K3.6);
+#   7. scripts/k8s/zones.py (zone namespaces restricted, every workload on its
+#      zone's nodes, K4.1), and Pod Security restricted on every rendered pod
+#      template in a zone namespace (kyverno apply of
+#      deploy/k8s/policies/pod-security-restricted.yaml).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # platform/mise.toml pins them (`mise -C platform bin-paths`), and
 # .github/workflows/k8s-manifests.yml installs the same versions.
@@ -73,6 +77,24 @@ if [ "$got" = "http://$want/callbacks/bank-c" ]; then
 else
   echo "FAIL BANK_C_CALLBACK_BASE_URL is $got, want http://$want/callbacks/bank-c (cluster $cluster)"; fail=1
 fi
+
+echo "== zones (K4.1)"
+python3 scripts/k8s/zones.py || fail=1
+
+echo "== Pod Security restricted (K4.1)"
+# Each overlay and platform folder rendered to a file under .local (one apply
+# each: kyverno's fake client refuses the same object twice), then the
+# restricted profile over it; it matches the zone namespaces only.
+mkdir -p .local/k8s-lint
+for o in "${overlays[@]}"; do
+  f=".local/k8s-lint/$(printf '%s' "$o" | tr '/' '_').yaml"
+  kustomize build "$o" > "$f"
+  if out=$(kyverno apply deploy/k8s/policies/pod-security-restricted.yaml --resource "$f" --remove-color 2>&1); then
+    echo "ok   $o: $(printf '%s\n' "$out" | grep -E '^pass: ' | sed 's/ *$//')"
+  else
+    printf '%s\n' "$out" | grep -vE 'deprecated|^$'; echo "FAIL $o: Pod Security restricted"; fail=1
+  fi
+done
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"

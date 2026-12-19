@@ -126,6 +126,9 @@ jobs:
     - name: Hold image automation for the run (the images it started with)
       run: scripts/k8s/image-automation-hold.sh hold
 
+    - name: Zones (Pod Security restricted, every pod on its zone's node)
+      run: make k8s-zones-check
+
     - name: Secrets through External Secrets; generated keys not in Git
       run: make k8s-secrets-check
 
@@ -218,12 +221,15 @@ jobs:
         cp .local/*.log .local/nightly/ 2>/dev/null || true
         cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
-        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets money-out partners observability; do
+        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out partners observability; do
           echo "::group::$ns: pods and events"
           kubectl -n "$ns" get pods -o wide || true
           kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -40 || true
           echo "::endgroup::"
         done
+        echo "::group::data stores (operators' resources)"
+        cat .local/nightly/k8s-dump/data-resources.txt 2>/dev/null || true
+        echo "::endgroup::"
         echo "::group::bootstrap Job pods' logs"
         kubectl -n flux-operator-bootstrap logs -l job-name=flux-operator-bootstrap --all-containers --prefix --tail=60 || true
         echo "::endgroup::"

@@ -17,6 +17,9 @@ resources:
 - ../../local/money-out
 - ../../../../e2e/money-out
 - money-out-middleware-2.yaml
+# MOM-2 joins the app zone like the component's workloads (K4.1).
+components:
+- ../../../components/zone-app
 images:
 - name: ghcr.io/dydanz/money-out-middleware
   newTag: ci

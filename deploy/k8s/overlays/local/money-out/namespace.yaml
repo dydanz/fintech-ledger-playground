@@ -1,4 +1,10 @@
+# The app zone's money-out namespace (TRD §11.2). Pod Security restricted
+# (§12.5, K4.1).
 apiVersion: v1
 kind: Namespace
 metadata:
   name: money-out
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
