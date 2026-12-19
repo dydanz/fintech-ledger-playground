@@ -172,6 +172,10 @@ jobs:
     - name: Zones (Pod Security restricted, every pod on its zone's node)
       run: make k8s-zones-check
 
+    - name: NetworkPolicy probe (throwaway, K4.2)
+      continue-on-error: true
+      run: scripts/k8s/netpol-probe.sh
+
     - name: make k8s-smoke
       run: make k8s-smoke
 
