@@ -10,6 +10,9 @@
 # other namespaces, so those references name theirs. A Kustomization can only
 # substitute from a ConfigMap in its own namespace, so the runtime variables
 # it needs are passed inline, filled in when flux-system applies this file.
+# The label notifications.ledger/commit-status selects them for the
+# rollout-status Alert (image-automation/notifications.yaml), so a test's
+# Kustomization in a zone namespace posts no commit status.
 #
 # data: Postgres on CNPG, Kafka and its topics on Strimzi, Redis, versitygw
 # (K3.2). Its stateful objects carry prune: disabled (TRD §7.6), so a commit
@@ -47,6 +50,8 @@ kind: Kustomization
 metadata:
   name: data
   namespace: data
+  labels:
+    notifications.ledger/commit-status: enabled
 spec:
   serviceAccountName: deployer
   dependsOn:
@@ -120,6 +125,8 @@ spec:
     metadata:
       name: migrations
       namespace: core
+      labels:
+        notifications.ledger/commit-status: enabled
     spec:
       serviceAccountName: deployer
       dependsOn:
@@ -145,6 +152,8 @@ spec:
     metadata:
       name: apps-core
       namespace: core
+      labels:
+        notifications.ledger/commit-status: enabled
     spec:
       serviceAccountName: deployer
       dependsOn:
@@ -176,6 +185,8 @@ spec:
     metadata:
       name: partners
       namespace: partners
+      labels:
+        notifications.ledger/commit-status: enabled
     spec:
       serviceAccountName: deployer
       dependsOn:
@@ -201,6 +212,8 @@ spec:
     metadata:
       name: apps-money-out
       namespace: money-out
+      labels:
+        notifications.ledger/commit-status: enabled
     spec:
       serviceAccountName: deployer
       dependsOn:
