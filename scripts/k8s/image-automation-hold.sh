@@ -35,7 +35,7 @@ providers() { kubectl -n flux-system get resourcesetinputproviders -o name 2>/de
 held() { [ "$(kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath="{.metadata.annotations.fluxcd\.controlplane\.io/reconcile}" 2>/dev/null)" = disabled ]; }
 handled() { kubectl -n flux-system get resourcesetinputprovider "$1" -o jsonpath='{.status.lastHandledForceAt}' 2>/dev/null; }
 unsettled() { # Kustomizations not Ready on their current generation
-  kubectl -n flux-system get kustomizations -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null |
+  kubectl get kustomizations -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null |
     awk '$2 != $3 || $4 != "True" { print $1 }'
 }
 # RFC 3339 with microseconds (macOS's date has no %N).

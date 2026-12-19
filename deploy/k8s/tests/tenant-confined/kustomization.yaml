@@ -1,0 +1,11 @@
+# Test fixture for scripts/k8s/tenant-confined.sh (plan K4.4, TRD §7.4): what
+# a zone's commit would be if it wrote outside its zone. The script points a
+# Flux Kustomization of the money-out tenant (namespace money-out, running as
+# its ServiceAccount deployer) here twice: once with both ConfigMaps in
+# money-out (the control: applied), once with the second in core (refused as
+# forbidden, and the first isn't created either). Flux fills in the
+# variables (postBuild.substitute).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- configmaps.yaml

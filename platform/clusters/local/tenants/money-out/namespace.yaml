@@ -1,9 +1,9 @@
-# The bank simulators, in the cluster until K5.3 moves them to the Docker
-# partners network. Pod Security restricted like the zones (K4.1).
+# The app zone's money-out namespace (TRD §11.2); Kustomization
+# apps-money-out. Pod Security restricted (§12.5, K4.1).
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: partners
+  name: money-out
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted

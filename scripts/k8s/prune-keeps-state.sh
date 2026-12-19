@@ -44,16 +44,16 @@ group_offsets() {
   broker /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups 2>/dev/null |
     awk '$2 ~ /^(ledger|money-out)\./ {print $1, $2, $3, $4}' | sort || true
 }
-inventory() { kubectl -n flux-system get kustomization data -o jsonpath='{range .status.inventory.entries[*]}{.id}{"\n"}{end}'; }
+inventory() { kubectl -n data get kustomization data -o jsonpath='{range .status.inventory.entries[*]}{.id}{"\n"}{end}'; }
 snapshot() {
   { echo "transactions: $(tx_count)"; uids; end_offsets; group_offsets; } >"$1"
 }
 
 restore() {
   echo "== restore: data back to its own path, flux-system resumed"
-  kubectl -n flux-system patch kustomization data --type merge -p '{"spec":{"path":"./deploy/k8s/overlays/local/data"}}' >/dev/null || true
+  kubectl -n data patch kustomization data --type merge -p '{"spec":{"path":"./deploy/k8s/overlays/local/data"}}' >/dev/null || true
   flux resume kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
-  flux reconcile kustomization data --timeout=10m || bad "data not Ready after the restore"
+  flux reconcile kustomization data -n data --timeout=10m || bad "data not Ready after the restore"
 }
 
 dir=.local/prune-keeps-state
@@ -70,8 +70,8 @@ grep -Eq '^ledger\.events\.v1:[0-9]+:[1-9]' "$dir/before.txt" || { echo "FAIL le
 echo "== data without the Cluster, the Database and the topics ($FIXTURE)"
 trap restore EXIT
 flux suspend kustomization flux-system
-kubectl -n flux-system patch kustomization data --type merge -p "{\"spec\":{\"path\":\"$FIXTURE\"}}"
-flux reconcile kustomization data --timeout=10m
+kubectl -n data patch kustomization data --type merge -p "{\"spec\":{\"path\":\"$FIXTURE\"}}"
+flux reconcile kustomization data -n data --timeout=10m
 inventory >"$dir/inventory.txt"
 if grep -Eq '_(Cluster|Database|KafkaTopic)$' "$dir/inventory.txt"; then
   bad "Flux still lists them; the test didn't remove them from Git's view"

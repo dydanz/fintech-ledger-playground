@@ -1,12 +1,14 @@
 # What Flux applies from platform/clusters/local (the FluxInstance's sync
 # path): Flux itself, the ledger-app source, and the reconciliation order
 # (TRD §7.3) as Flux Kustomizations, the app ones rendered by a ResourceSet
-# whose images follow GHCR (image-automation/, K3.5).
+# whose images follow GHCR (image-automation/, K3.5). The app ones run as
+# their zone's tenant (tenants/, K4.4).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - flux-system/flux-instance.yaml
   - sources/ledger.yaml
   - infrastructure.yaml
+  - tenants
   - apps.yaml
   - image-automation

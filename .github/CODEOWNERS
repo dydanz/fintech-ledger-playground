@@ -1,3 +1,37 @@
-# Platform code (TRD §4.2, §13.8): infrastructure changes need the platform
-# owner's review once branch protection requires code-owner reviews.
+# Code owners (TRD §4.2, §13.8; plan K4.4). One owner today; each line is a
+# separate team's once more people join, and the reviews become required with
+# branch protection's "Require review from Code Owners". The last matching
+# line wins, so the zone lines below override the broad ones above them.
+
+# Platform code: clusters (Flux, the tenants that confine each zone),
+# Terraform, the platform's controllers and configs, the policies, the
+# platform's own scripts and workflows.
 /platform/ @dydanz
+/deploy/k8s/policies/ @dydanz
+/deploy/k8s/components/zone-app/ @dydanz
+/deploy/k8s/components/kind-node-network/ @dydanz
+/deploy/k8s/tests/ @dydanz
+/scripts/k8s/ @dydanz
+/scripts/tf/ @dydanz
+/.github/ @dydanz
+
+# Zone tenants: the manifests each zone's Flux Kustomization deploys, as its
+# namespace's deployer (platform/clusters/local/tenants), and their config.
+# data zone (namespace data)
+/deploy/k8s/data/ @dydanz
+/deploy/k8s/overlays/*/data/ @dydanz
+# app zone, core (namespace core: services and schema migrations)
+/deploy/k8s/base/ @dydanz
+/deploy/k8s/migrations/ @dydanz
+/deploy/k8s/overlays/*/core/ @dydanz
+/deploy/k8s/overlays/*/migrations/ @dydanz
+# app zone, money-out (namespace money-out)
+/deploy/k8s/components/money-out/ @dydanz
+/deploy/k8s/overlays/*/money-out/ @dydanz
+/config/money-out/ @dydanz
+# bank simulators (namespace partners, until K5.3)
+/deploy/k8s/partners-sim/ @dydanz
+/deploy/k8s/overlays/*/partners/ @dydanz
+
+# The tenants themselves stay the platform's, whatever a zone line says.
+/platform/clusters/*/tenants/ @dydanz

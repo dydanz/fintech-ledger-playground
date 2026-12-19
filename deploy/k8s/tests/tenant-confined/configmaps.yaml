@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-confined-${run:=control}-home
+  namespace: ${home_ns:=money-out}
+  labels:
+    app.kubernetes.io/name: tenant-confined
+data:
+  written-by: the money-out tenant, in its own namespace
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-confined-${run:=control}-target
+  namespace: ${target_ns:=money-out}
+  labels:
+    app.kubernetes.io/name: tenant-confined
+data:
+  written-by: the money-out tenant, in the target namespace

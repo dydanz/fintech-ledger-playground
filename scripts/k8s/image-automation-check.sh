@@ -47,6 +47,9 @@ ks_of() {
     *) echo apps-core ;;
   esac
 }
+# A Kustomization's namespace (K4.4: the zone tenant's), and an image's
+# workloads', which is the same.
+ns_of_ks() { case "$1" in partners) echo partners ;; apps-money-out) echo money-out ;; *) echo core ;; esac; }
 ns_of() { case "$(ks_of "$1")" in partners) echo partners ;; apps-money-out) echo money-out ;; *) echo core ;; esac; }
 
 ACCEPT='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
@@ -78,7 +81,7 @@ force() { # reconcile a provider now
     "reconcile.fluxcd.io/requestedAt=$t" "reconcile.fluxcd.io/forceAt=$t" >/dev/null
 }
 ks_image() { # kustomization image -> "tag@digest" or "tag" from spec.images
-  kubectl -n flux-system get kustomization "$1" -o json |
+  kubectl -n "$(ns_of_ks "$1")" get kustomization "$1" -o json |
     python3 -c 'import json,sys; n=sys.argv[1]; i=[x for x in json.load(sys.stdin)["spec"].get("images",[]) if x["name"]=="ghcr.io/dydanz/"+n]; print((i[0].get("newTag","")+("@"+i[0]["digest"] if i[0].get("digest") else "")) if i else "")' "$2"
 }
 workload_image() { # image -> the image of its workload's template (first container using it)
@@ -142,7 +145,7 @@ for n in "${IMAGES[@]}"; do
     kubectl -n "$(ns_of "$n")" rollout status "deployment/$d" --timeout=3m >/dev/null 2>&1 || bad "deployment $(ns_of "$n")/$d not rolled out"
   done
 done
-kubectl -n flux-system get kustomization -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' >"$dir/kustomization-images.txt" 2>&1 || true
+kubectl get kustomization -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{.spec.images}{"\n"}{end}' >"$dir/kustomization-images.txt" 2>&1 || true
 
 if [ "$PIN" = 1 ]; then
   echo "== 3. rollback pin, then forward to main"
@@ -186,7 +189,8 @@ if [ "$PIN" = 1 ]; then
     trap rehold EXIT
     restore
     flux reconcile kustomization flux-system --timeout=5m >/dev/null 2>&1 || true
-    if kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system kustomization/apps-core --timeout=5m >/dev/null 2>&1; then
+    if kubectl -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=5m >/dev/null 2>&1 &&
+       kubectl -n core wait --for=condition=Ready kustomization/apps-core --timeout=5m >/dev/null 2>&1; then
       ok "flux-system resumed and Ready (pins.yaml applied again), apps-core Ready"
     else
       bad "flux-system or apps-core not Ready after the pin test: $(kubectl -n flux-system get kustomization flux-system -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
@@ -195,7 +199,7 @@ if [ "$PIN" = 1 ]; then
 fi
 
 echo "== 4. rollout status on GitHub"
-rev=$(kubectl -n flux-system get kustomization apps-core -o jsonpath='{.status.lastAppliedRevision}')
+rev=$(kubectl -n core get kustomization apps-core -o jsonpath='{.status.lastAppliedRevision}')
 sha=${rev##*sha1:}
 if [ -z "${GITHUB_TOKEN:-}" ]; then
   echo "NOT CHECKED commit status local/apps-core on ${sha:0:12}: no GITHUB_TOKEN here"

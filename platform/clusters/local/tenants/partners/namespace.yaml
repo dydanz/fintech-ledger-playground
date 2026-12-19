@@ -1,9 +1,10 @@
-# The app zone's core namespace (TRD §11.2), owned by the migrations step
-# (K3.4). Pod Security restricted (§12.5, K4.1).
+# The bank simulators, in the cluster until K5.3 moves them to the Docker
+# partners network; Kustomization partners. Pod Security restricted like the
+# zones (K4.1).
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: core
+  name: partners
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted

@@ -3,8 +3,10 @@
 # the kind cluster.
 #   1. every in-cluster target is up (a ready endpoint behind its Service),
 #      so a refused or timed-out connection means the policy, not a stopped
-#      store; targets in a namespace that isn't deployed are left out and
-#      named (partners and money-out are off in kind-e2e core);
+#      store; rows and targets of a zone that isn't deployed are left out
+#      and named (partners and money-out are off in kind-e2e core). A zone is
+#      deployed when its Flux Kustomization is in its namespace (K4.4: the
+#      namespaces themselves are always there); edge is the platform's;
 #   2. the control Job connects: the same probe from namespace default (no
 #      NetworkPolicy) reaches kube-dns and the internet;
 #   3. one Job per row of §11.6 (deploy/k8s/tests/negative), each passing
@@ -49,6 +51,12 @@ while i < len(text):
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))' > "$DIR/jobs.json" || { echo "FAIL render $JOBS"; exit 1; }
 
 echo "== 1. the targets are up"
+deployed() { # zone namespace: its Flux Kustomization is there (K4.4)
+  case "$1" in
+    edge|default) kubectl get namespace "$1" >/dev/null 2>&1 ;;
+    *) [ -n "$(kubectl -n "$1" get kustomizations.kustomize.toolkit.fluxcd.io -o name 2>/dev/null)" ] ;;
+  esac
+}
 # Each Job's TARGETS, kept when the target is an address or its Service has
 # a ready endpoint, dropped (and named) when its namespace isn't there.
 python3 - "$DIR/jobs.json" > "$DIR/targets.txt" <<'PY'
@@ -64,9 +72,9 @@ PY
 keep=""
 seen=" "
 while read -r job jobns t; do
-  # A row from a namespace that isn't deployed (money-out with MONEY_OUT=0).
-  if ! kubectl get namespace "$jobns" >/dev/null 2>&1; then
-    echo "skip $job: namespace $jobns not deployed"; continue
+  # A row from a zone that isn't deployed (money-out with MONEY_OUT=0).
+  if ! deployed "$jobns"; then
+    echo "skip $job: zone $jobns not deployed (no Flux Kustomization in it)"; continue
   fi
   host=${t%:*}
   case "$host" in

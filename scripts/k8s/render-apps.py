@@ -13,7 +13,9 @@ and checks the image automation (plan K3.5), in make k8s-lint:
      overlays' own tags (images loaded into kind) stand;
   5. money_out (K3.6): enabled renders partners and apps-money-out after
      apps-core; disabled renders neither, so Flux prunes them;
-  6. every rendering validates with kubeconform -strict.
+  6. every rendering validates with kubeconform -strict;
+  7. zone tenants (K4.4, scripts/k8s/tenants.py): each zone's Kustomization
+     runs as its namespace's deployer, which can only write there.
 
 The providers are replaced by Static ones with made-up digests (flux-operator
 build rset --inputs-from-provider). Flux's own variables are substituted the
@@ -27,6 +29,8 @@ import sys
 import tempfile
 
 import yaml
+
+import tenants  # scripts/k8s/tenants.py (K4.4)
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CLUSTER = os.path.join(ROOT, "platform/clusters/local")
@@ -228,6 +232,17 @@ def main():
             ok("money_out disabled: only migrations and apps-core, so Flux prunes partners and apps-money-out")
         else:
             bad(f"money_out disabled: renders {sorted(out)}")
+        # 7. zone tenants: the static Kustomizations and the ResourceSet's
+        # (money_out enabled, local and ci overlays alike)
+        static = []
+        for f in ("infrastructure.yaml", "apps.yaml"):
+            with open(os.path.join(CLUSTER, f)) as fh:
+                static += [d for d in yaml.safe_load_all(fh) if d and d.get("kind") == "Kustomization"]
+        rendered = build(enabled, providers({}), tmp, "tenants")
+        try:
+            tenants.check(static + list(rendered.values()), ok, bad)
+        except RuntimeError as e:
+            bad(str(e))
     if fail:
         print("render-apps: FAIL")
         sys.exit(1)

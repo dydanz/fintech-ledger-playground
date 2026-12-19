@@ -3,6 +3,14 @@
 # services, then (runtime variable money_out enabled) the money-out component.
 # Same source and rules as infrastructure.yaml.
 #
+# Zone tenants (K4.4, TRD §7.4): each of these Kustomizations lives in its
+# zone's namespace (data; core for migrations and apps-core; partners;
+# money-out) and runs as that namespace's ServiceAccount deployer, whose Role
+# covers that namespace only (tenants/). Their source and dependencies are in
+# other namespaces, so those references name theirs. A Kustomization can only
+# substitute from a ConfigMap in its own namespace, so the runtime variables
+# it needs are passed inline, filled in when flux-system applies this file.
+#
 # data: Postgres on CNPG, Kafka and its topics on Strimzi, Redis, versitygw
 # (K3.2). Its stateful objects carry prune: disabled (TRD §7.6), so a commit
 # that drops one leaves it running (scripts/k8s/prune-keeps-state.sh).
@@ -38,13 +46,16 @@ apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
   name: data
-  namespace: flux-system
+  namespace: data
 spec:
+  serviceAccountName: deployer
   dependsOn:
   - name: infra-configs
+    namespace: flux-system
   sourceRef:
     kind: GitRepository
     name: ledger-app
+    namespace: flux-system
   path: ./deploy/k8s/overlays/local/data
   interval: 10m
   retryInterval: 1m
@@ -53,9 +64,8 @@ spec:
   wait: true
   # kind_node_cidr for the host ports' NetworkPolicies (K4.2).
   postBuild:
-    substituteFrom:
-    - kind: ConfigMap
-      name: flux-runtime-info
+    substitute:
+      kind_node_cidr: "${kind_node_cidr:=127.0.0.1/32}"
   # wait alone doesn't wait for the operators' resources: kstatus counts a
   # custom resource without Reconciling/Stalled conditions as Current, so a
   # Kafka whose broker pods were never created (Strimzi gives up after its
@@ -109,13 +119,16 @@ spec:
     kind: Kustomization
     metadata:
       name: migrations
-      namespace: flux-system
+      namespace: core
     spec:
+      serviceAccountName: deployer
       dependsOn:
       - name: data
+        namespace: data
       sourceRef:
         kind: GitRepository
         name: ledger-app
+        namespace: flux-system
       path: ./deploy/k8s/overlays/${apps_overlay:=local}/migrations
       interval: 10m
       retryInterval: 1m
@@ -131,13 +144,16 @@ spec:
     kind: Kustomization
     metadata:
       name: apps-core
-      namespace: flux-system
+      namespace: core
     spec:
+      serviceAccountName: deployer
       dependsOn:
       - name: migrations
+        namespace: core
       sourceRef:
         kind: GitRepository
         name: ledger-app
+        namespace: flux-system
       path: ./deploy/k8s/overlays/${apps_overlay:=local}/core
       interval: 10m
       retryInterval: 1m
@@ -147,9 +163,8 @@ spec:
       # kind_node_cidr for the Gateways' NetworkPolicies (K4.2,
       # deploy/k8s/components/kind-node-network).
       postBuild:
-        substituteFrom:
-        - kind: ConfigMap
-          name: flux-runtime-info
+        substitute:
+          kind_node_cidr: "${kind_node_cidr:=127.0.0.1/32}"
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "iam-api" "ledger-api" "ledger-worker" "fraud-engine" "ledger-console") >>
@@ -160,13 +175,16 @@ spec:
     kind: Kustomization
     metadata:
       name: partners
-      namespace: flux-system
+      namespace: partners
     spec:
+      serviceAccountName: deployer
       dependsOn:
       - name: infra-configs
+        namespace: flux-system
       sourceRef:
         kind: GitRepository
         name: ledger-app
+        namespace: flux-system
       path: ./deploy/k8s/overlays/${apps_overlay:=local}/partners
       interval: 10m
       retryInterval: 1m
@@ -182,14 +200,18 @@ spec:
     kind: Kustomization
     metadata:
       name: apps-money-out
-      namespace: flux-system
+      namespace: money-out
     spec:
+      serviceAccountName: deployer
       dependsOn:
       - name: apps-core
+        namespace: core
       - name: partners
+        namespace: partners
       sourceRef:
         kind: GitRepository
         name: ledger-app
+        namespace: flux-system
       path: ./deploy/k8s/overlays/${apps_overlay:=local}/money-out
       interval: 10m
       retryInterval: 1m
@@ -199,9 +221,8 @@ spec:
       # kind_node_cidr for the Gateways' NetworkPolicies (K4.2,
       # deploy/k8s/components/kind-node-network).
       postBuild:
-        substituteFrom:
-        - kind: ConfigMap
-          name: flux-runtime-info
+        substitute:
+          kind_node_cidr: "${kind_node_cidr:=127.0.0.1/32}"
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "money-out-middleware" "payout-adapter" "bank-middleware-a" "bank-middleware-b" "bank-middleware-c" "bank-middleware-d") >>

@@ -1,0 +1,10 @@
+# One zone's deployer: the ServiceAccount its Flux Kustomizations run as, a
+# Role with what every zone deploys, and the RoleBinding. Each zone folder
+# sets the namespace and adds its own kinds to the Role. No RBAC objects,
+# Secrets (External Secrets writes them), ResourceQuotas or LimitRanges: a
+# zone can't grant itself more, read other services' credentials, or lift
+# the platform's limits.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- deployer.yaml

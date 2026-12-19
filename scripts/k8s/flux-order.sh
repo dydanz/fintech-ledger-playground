@@ -25,6 +25,9 @@
 # shellcheck disable=SC2016  # check() evals its condition later
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# ks_ns: each Kustomization's namespace (K4.4)
+# shellcheck source=scripts/lib/flux-ns.sh
+. scripts/lib/flux-ns.sh
 WAIT="${WAIT:-20m}"
 ctx=$(kubectl config current-context 2>/dev/null || true)
 [[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger"; exit 1; }
@@ -32,13 +35,13 @@ fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 ready_at() { # first successful reconcile of Kustomization $1 (see 2.)
   {
-    kubectl -n flux-system get kustomization "$1" \
+    kubectl -n "$(ks_ns "$1")" get kustomization "$1" \
       -o jsonpath='{range .status.history[?(@.lastReconciledStatus=="ReconciliationSucceeded")]}{.firstReconciled}{"\n"}{end}' 2>/dev/null
-    kubectl -n flux-system get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
+    kubectl -n "$(ks_ns "$1")" get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$1,reason=ReconciliationSucceeded" \
       -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{"\n"}{end}' 2>/dev/null
   } | grep . | cut -c1-19 | sort | head -1
 }
-ready() { kubectl -n flux-system get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
+ready() { kubectl -n "$(ks_ns "$1")" get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'; }
 created() { kubectl get "$@" -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null | cut -c1-19; }
 
 money_out=$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null)
@@ -47,22 +50,24 @@ last=apps-core
 echo "== waiting for $last (up to $WAIT; money_out ${money_out:-unset, so enabled})"
 SECONDS=0
 # The ResourceSet creates the Kustomization a moment after Flux starts.
-until kubectl -n flux-system get kustomization "$last" >/dev/null 2>&1 || [ "$SECONDS" -gt 300 ]; do sleep 5; done
-kubectl -n flux-system wait --for=condition=Ready "kustomization/$last" --timeout="$WAIT" || true
+until kubectl -n "$(ks_ns "$last")" get kustomization "$last" >/dev/null 2>&1 || [ "$SECONDS" -gt 300 ]; do sleep 5; done
+kubectl -n "$(ks_ns "$last")" wait --for=condition=Ready "kustomization/$last" --timeout="$WAIT" || true
 echo "waited ${SECONDS}s"
-flux get kustomizations
+flux get kustomizations -A
 
 chain=(infra-controllers infra-configs data migrations apps-core)
 [ "$last" = apps-money-out ] && chain+=(partners apps-money-out)
 for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
 
-# step, the step before it, the step's first object
+# step, the step before it, the step's first object. The zone namespaces are
+# the platform's (tenants, K4.4), there from the start: a zone's first object
+# is one it deploys.
 rows=("infra-configs infra-controllers namespace edge"
-      "data infra-configs namespace data"
-      "migrations data namespace core"
+      "data infra-configs -n data statefulset redis"
+      "migrations data -n core serviceaccount migrations"
       "apps-core migrations -n core deployment iam-api")
 [ "$last" = apps-money-out ] && rows+=(
-      "partners infra-configs namespace partners"
+      "partners infra-configs -n partners deployment bank-sim-a"
       "apps-money-out apps-core -n money-out deployment payout-adapter"
       "apps-money-out partners -n money-out deployment payout-adapter")
 printf '%-18s %-22s %-22s\n' STEP "BEFORE FIRST READY" "FIRST OBJECT CREATED"
@@ -96,11 +101,7 @@ for j in migrate-core migrate-money-out; do
 done
 
 if [ "$fail" -ne 0 ]; then
-  # What a step that never started left out: its namespace isn't there.
-  for ns in edge data core partners money-out; do
-    if kubectl get namespace "$ns" >/dev/null 2>&1; then echo "namespace $ns: exists"; else echo "namespace $ns: absent"; fi
-  done
-  kubectl -n flux-system get kustomizations -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,REASON:.status.conditions[?(@.type=="Ready")].reason,MESSAGE:.status.conditions[?(@.type=="Ready")].message'
+  kubectl get kustomizations -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,REASON:.status.conditions[?(@.type=="Ready")].reason,MESSAGE:.status.conditions[?(@.type=="Ready")].message'
   echo "flux-order: FAIL"; exit 1
 fi
 echo "flux-order: OK"

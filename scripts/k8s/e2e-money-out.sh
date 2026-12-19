@@ -15,6 +15,9 @@
 # .local/k8s-e2e-money-out/. Refuses any context but kind-ledger.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# ks_ns: each Kustomization's namespace (K4.4)
+# shellcheck source=scripts/lib/flux-ns.sh
+. scripts/lib/flux-ns.sh
 dir=.local/k8s-e2e-money-out
 mkdir -p "$dir"
 ctx=$(kubectl config current-context 2>/dev/null || true)
@@ -27,15 +30,16 @@ info=$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.dat
 
 echo "== waiting for partners and apps-money-out"
 SECONDS=0
-until kubectl -n flux-system get kustomization apps-money-out >/dev/null 2>&1 || [ "$SECONDS" -gt 600 ]; do sleep 5; done
-kubectl -n flux-system wait --for=condition=Ready kustomization/partners kustomization/apps-money-out --timeout=20m || exit 1
+until kubectl -n money-out get kustomization apps-money-out >/dev/null 2>&1 || [ "$SECONDS" -gt 600 ]; do sleep 5; done
+kubectl -n partners wait --for=condition=Ready kustomization/partners --timeout=20m || exit 1
+kubectl -n money-out wait --for=condition=Ready kustomization/apps-money-out --timeout=20m || exit 1
 kubectl -n money-out wait --for=condition=Available deployment --all --timeout=5m || exit 1
 kubectl -n partners wait --for=condition=Available deployment --all --timeout=5m || exit 1
 echo "ready after ${SECONDS}s"
 
 suspend() { # true|false on both Kustomizations
   for k in partners apps-money-out; do
-    kubectl -n flux-system patch kustomization "$k" --type=merge -p "{\"spec\":{\"suspend\":$1}}" >/dev/null
+    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p "{\"spec\":{\"suspend\":$1}}" >/dev/null
   done
 }
 # shellcheck disable=SC2329  # run by the EXIT trap
@@ -46,7 +50,7 @@ restore() {
     echo "   Kafka's reconciliation resumed (the suite had stopped it)"
   fi
   suspend false
-  flux reconcile kustomization apps-money-out --timeout=5m >/dev/null 2>&1 || true
+  flux reconcile kustomization apps-money-out -n money-out --timeout=5m >/dev/null 2>&1 || true
 }
 suspend true
 trap restore EXIT

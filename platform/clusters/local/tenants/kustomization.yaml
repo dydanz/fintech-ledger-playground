@@ -1,0 +1,19 @@
+# Zone tenants (TRD §7.4, plan K4.4): each app zone's namespace, and in it a
+# ServiceAccount `deployer` bound to a Role in that namespace only. The zone's
+# Flux Kustomizations (apps.yaml) live in the zone's namespace and run as
+# that account, so a bad commit to one zone's manifests can create nothing in
+# another zone, nor anything cluster-wide; scripts/k8s/tenant-confined.sh
+# checks it on a cluster, scripts/k8s/render-apps.py in make k8s-lint.
+#
+# The platform keeps the namespaces: a zone's deployer can't create, label or
+# delete one, nor change Pod Security (K4.1). edge (the Gateways) and
+# observability stay platform Kustomizations under Flux's own account.
+# partners and money-out exist with the runtime variable money_out disabled
+# too; only their Kustomizations, and what those deploy, go away.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- data
+- core
+- partners
+- money-out

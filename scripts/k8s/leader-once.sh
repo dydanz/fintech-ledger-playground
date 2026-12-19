@@ -26,6 +26,9 @@
 # kind-ledger.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# ks_ns: each Kustomization's namespace (K4.4)
+# shellcheck source=scripts/lib/flux-ns.sh
+. scripts/lib/flux-ns.sh
 
 SERVICES="${SERVICES:-core/ledger-worker core/iam-api money-out/payout-adapter money-out/money-out-middleware}"
 STABLE="${STABLE:-20}"
@@ -106,7 +109,7 @@ restore() {
     kubectl -n "${d%/*}" scale deployment "${d#*/}" --replicas="${s##*=}" >/dev/null 2>&1
   done
   for k in ${suspended[@]+"${suspended[@]}"}; do
-    kubectl -n flux-system patch kustomization "$k" --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
+    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
   done
   [ "${#orig[@]}" -gt 0 ] && echo "   replicas put back${suspended[*]:+, Flux resumed on ${suspended[*]}}"
 }
@@ -114,8 +117,8 @@ restore() {
 trap 'rc=$?; restore; exit $rc' EXIT
 
 for k in apps-core apps-money-out; do
-  if kubectl -n flux-system get kustomization "$k" >/dev/null 2>&1; then
-    kubectl -n flux-system patch kustomization "$k" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null && suspended+=("$k")
+  if kubectl -n "$(ks_ns "$k")" get kustomization "$k" >/dev/null 2>&1; then
+    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null && suspended+=("$k")
   fi
 done
 [ "${#suspended[@]}" -gt 0 ] && echo "   Flux suspended on ${suspended[*]} for the run"
