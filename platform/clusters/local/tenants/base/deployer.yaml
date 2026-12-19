@@ -30,6 +30,14 @@ rules:
 - apiGroups: [external-secrets.io]
   resources: [externalsecrets]
   verbs: [get, list, watch, create, update, patch, delete]
+# Read only: Flux's health checks (kstatus) read a Deployment's ReplicaSets
+# and a workload's Pods, as the account the Kustomization runs as.
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch]
+- apiGroups: [apps]
+  resources: [replicasets]
+  verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

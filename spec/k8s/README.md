@@ -198,7 +198,8 @@ namespace only (`platform/clusters/local/tenants`):
 | `money-out` | `apps-money-out` | `httproutes` |
 
 The common kinds are ConfigMaps, Services, ServiceAccounts, Deployments,
-StatefulSets, PodDisruptionBudgets, NetworkPolicies and ExternalSecrets. No
+StatefulSets, PodDisruptionBudgets, NetworkPolicies and ExternalSecrets, and
+reading Pods and ReplicaSets (Flux's health checks run as the deployer). No
 Role grants RBAC objects, Secrets (External Secrets writes those), namespaces,
 quotas or limits. So a bad commit to one zone's manifests can create nothing
 in another zone or cluster-wide: Flux reports it as forbidden and applies
