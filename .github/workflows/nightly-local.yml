@@ -261,9 +261,19 @@ jobs:
     - name: make k8s-down (and nothing left)
       if: always()
       run: |
+        mkdir -p .local
         SECONDS=0
-        make k8s-down
+        make k8s-down 2>&1 | tee .local/k8s-down.log
+        rc=${PIPESTATUS[0]}
         echo "k8s-down: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+        # scripts/tf/apply.sh keeps attribute values out of the output: the
+        # kind cluster's admin key was in this log once. -l names files only.
+        if leaked=$(grep -l 'PRIVATE KEY' .local/k8s-up*.log .local/k8s-down.log 2>/dev/null); then
+          echo "FAIL a private key in the terraform output of: $leaked"
+          exit 1
+        fi
+        echo "ok   no private key in the k8s-up and k8s-down output"
+        exit "$rc"
 
     - name: Upload diagnostics
       if: failure()
