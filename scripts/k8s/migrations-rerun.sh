@@ -92,10 +92,24 @@ for c in migrate migrate-payout; do
   if kubectl -n core logs job/migrate-core -c "$c" 2>/dev/null | grep -q 'no change'; then ok "migrate-core/$c: no change (schema already current)"; else bad "migrate-core/$c didn't report 'no change'"; fi
 done
 if kubectl -n core logs job/migrate-money-out 2>/dev/null | grep -q 'no change'; then ok "migrate-money-out: no change"; else bad "migrate-money-out didn't report 'no change'"; fi
-if [ "$(kubectl -n core get kustomization apps-core -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; then
+# apps-core keeps serving: Ready now, or, if a reconcile of it is under way
+# (it waits for migrations at its new generation), Ready again within
+# APPS_WAIT. Its condition right after the rerun is printed either way, so a
+# reconcile seen here can be traced (K4.4 dry run #254: not Ready once, cause
+# not yet known).
+ks_state() { kubectl -n core get kustomization apps-core -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason} gen {.metadata.generation} observed {.status.observedGeneration} handled {.status.lastHandledReconcileAt}: {.status.conditions[?(@.type=="Ready")].message}'; }
+state=$(ks_state)
+echo "   apps-core right after the rerun: $state"
+if [ "${state%% *}" = True ]; then
   ok "apps-core still Ready"
 else
-  bad "apps-core not Ready"
+  SECONDS=0
+  if kubectl -n core wait --for=condition=Ready kustomization/apps-core --timeout="${APPS_WAIT:-5m}" >/dev/null 2>&1; then
+    ok "apps-core Ready again after ${SECONDS}s (was: ${state%%:*})"
+  else
+    bad "apps-core not Ready within ${APPS_WAIT:-5m}: $(ks_state)"
+  fi
+  kubectl -n core get events --field-selector involvedObject.kind=Kustomization --sort-by=.lastTimestamp 2>/dev/null | tail -8 || true
 fi
 flux events --for Kustomization/migrations -n core 2>/dev/null | tail -5 || true
 
