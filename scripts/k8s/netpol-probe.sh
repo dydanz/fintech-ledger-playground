@@ -21,6 +21,7 @@ for c in $(docker ps --format '{{.Names}}' | grep kindccm || true); do echo "$c 
 kubectl get svc kubernetes -o wide; kubectl get endpointslices -l kubernetes.io/service-name=kubernetes -o wide
 kubectl -n kube-system get pods -o wide | head -20
 kubectl get gatewayclass
+kubectl -n kube-system get ds -o custom-columns=NAME:.metadata.name,IMAGES:.spec.template.spec.containers[*].image
 
 kubectl create namespace $NS
 cat <<Y | k apply -f -
@@ -78,17 +79,37 @@ cpip=$(kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{
 echo "gateway=$gw server=$sip appnode=$appnode controlplane=$cpip"
 for i in $(seq 1 30); do curl -s -m 3 "http://$gw/hostname" >/dev/null && break; sleep 2; done
 
+datanode=$(kubectl get nodes -l zone=data -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+podcidr=$(kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}')
+echo "datanode=$datanode podCIDRs=$podcidr"
+fresh() { # new server pod: the Gateway's Envoy must open a new upstream connection
+  k rollout restart deploy/server >/dev/null; k rollout status deploy/server --timeout=3m >/dev/null
+  sip=$(k get pod -l app=server --field-selector=status.phase=Running -o jsonpath='{.items[0].status.podIP}')
+  sleep 8
+}
 phase() {
   echo "== $1"
-  sleep 8
+  fresh
+  echo "server pod $sip"
   try "client->server svc" k exec client -- /agnhost connect --timeout=4s server:8080
-  try "client->dns lookup" k exec client -- nslookup kubernetes.default
   try "client->api 10.96.0.1:443" k exec client -- /agnhost connect --timeout=4s 10.96.0.1:443
-  try "client->api $cpip:6443" k exec client -- /agnhost connect --timeout=4s "$cpip:6443"
-  try "host->gateway /clientip" curl -s -m 5 "http://$gw/clientip"
-  try "host->nodeport $appnode:30380 /clientip" curl -s -m 5 "http://$appnode:30380/clientip"
-  try "host->pod $sip:8080 /clientip" curl -s -m 5 "http://$sip:8080/clientip"
-  echo "server ready: $(k get pod -l app=server -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}') restarts $(k get pod -l app=server -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')"
+  for n in 1 2; do try "host->gateway /clientip #$n" curl -s -m 5 "http://$gw/clientip"; done
+  try "host->nodeport app node $appnode:30380 /clientip" curl -s -m 5 "http://$appnode:30380/clientip"
+  try "host->nodeport data node $datanode:30380 /clientip" curl -s -m 5 "http://$datanode:30380/clientip"
+  echo "server ready: $(k get pod -l app=server --field-selector=status.phase=Running -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
+}
+from() { # name cidr: the only ingress rule from outside the namespace
+  k delete networkpolicy -l probe=from --ignore-not-found >/dev/null
+  [ -z "$2" ] && return
+  k apply -f - <<Y
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: from-$1, labels: {probe: from}}
+spec:
+  podSelector: {matchLabels: {app: server}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{ipBlock: {cidr: $2}}], ports: [{port: 8080}]}]
+Y
 }
 phase "no policy"
 k apply -f - <<Y
@@ -96,10 +117,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny}
 spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
-Y
-phase "default-deny"
-sleep 20; echo "server ready after 28s more: $(k get pod -l app=server -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
-k apply -f - <<Y
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: dns-and-same-ns}
@@ -112,37 +130,22 @@ spec:
   - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
     ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
 Y
-phase "+ dns and same namespace"
+phase "default-deny + dns + same namespace"
 k apply -f - <<Y
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: api-6443}
+metadata: {name: api-port-only}
 spec:
   podSelector: {matchLabels: {app: client}}
   policyTypes: [Egress]
-  egress: [{to: [{ipBlock: {cidr: $cpip/32}}], ports: [{port: 6443}]}]
+  egress: [{ports: [{port: 6443, protocol: TCP}]}]
 Y
-phase "+ egress to the control plane node :6443 (client)"
-gwip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(docker ps --format '{{.Names}}' | grep kindccm | head -1)" | awk '{print $1}')
-k apply -f - <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: from-gateway-container}
-spec:
-  podSelector: {matchLabels: {app: server}}
-  policyTypes: [Ingress]
-  ingress: [{from: [{ipBlock: {cidr: $gwip/32}}], ports: [{port: 8080}]}]
-Y
-phase "+ ingress from one cpk container ($gwip) to server"
-k apply -f - <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: from-nodes}
-spec:
-  podSelector: {matchLabels: {app: server}}
-  policyTypes: [Ingress]
-  ingress: [{from: [{ipBlock: {cidr: $appnode/32}}], ports: [{port: 8080}]}]
-Y
-phase "+ ingress from the app node ($appnode) to server"
+from cp "$cpip/32";        phase "+ egress to any :6443 (client); ingress from the control plane node $cpip/32"
+from app "$appnode/32";    phase "ingress from the app node $appnode/32 only"
+from data "$datanode/32";  phase "ingress from the data node $datanode/32 only"
+from pods "10.244.0.0/16"; phase "ingress from the pod CIDR 10.244.0.0/16 only"
+from gw "$gw/32";          phase "ingress from the probe Gateway's address $gw/32 only"
+from nodes "$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.')"; phase "ingress from the kind network only"
+from none "";              phase "no ingress from outside the namespace"
 kubectl delete namespace $NS --wait=false
 echo "netpol-probe: done"
