@@ -1,0 +1,233 @@
+# Zone core (TRD §11.2, §11.3; plan task K4.2): everything not listed is
+# denied, in both directions. Each flow names its pods on both ends; the
+# other zone's policies allow the same flow from their side.
+#
+# The Gateways (TRD §5.4) reach iam-api and ledger-console from namespace
+# edge. On kind they run as cloud-provider-kind's containers outside the
+# cluster and arrive from a node's address: the component kind-node-network
+# adds the kind network to the rules labelled zone.ledger/node-network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+---
+# Gateway public -> iam-api.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: iam-api-from-gateway
+  labels:
+    zone.ledger/node-network: gateway
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: iam-api}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: edge}
+    ports:
+    - {port: 8080, protocol: TCP}
+---
+# Gateway ops -> ledger-console.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ledger-console-from-gateway
+  labels:
+    zone.ledger/node-network: gateway
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ledger-console}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: edge}
+    ports:
+    - {port: 8090, protocol: TCP}
+---
+# ledger-console -> iam-api; money-out-check's load pod (scripts/k8s/
+# money-out-check.sh, a payments client) logs in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: iam-api-ingress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: iam-api}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-console}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: money-out}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: money-out-check-load}
+    ports:
+    - {port: 8080, protocol: TCP}
+---
+# fraud-engine (freezes), ledger-console; payout-adapter and
+# money-out-middleware (and the e2e suite's second instance), and
+# money-out-check's load pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ledger-api-ingress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ledger-api}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - {key: app.kubernetes.io/name, operator: In, values: [fraud-engine, ledger-console]}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: money-out}
+      podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [payout-adapter, money-out-middleware, money-out-middleware-2, money-out-check-load]
+    ports:
+    - {port: 8081, protocol: TCP}
+---
+# Postgres: the services with a database, and the migration Jobs (deploy/k8s/
+# migrations runs them in this namespace).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-postgres
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [iam-api, ledger-api, ledger-worker, migrate-core, migrate-money-out]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {cnpg.io/cluster: ledger-pg}
+    ports:
+    - {port: 5432, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-redis
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [iam-api, ledger-api, fraud-engine, ledger-console]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: redis}
+    ports:
+    - {port: 6379, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-kafka
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: app.kubernetes.io/name, operator: In, values: [ledger-worker, fraud-engine]}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {strimzi.io/cluster: ledger, strimzi.io/kind: Kafka}
+    ports:
+    - {port: 9092, protocol: TCP}
+---
+# ledger-worker -> versitygw (the archiver's bucket).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ledger-worker-to-archive-store
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ledger-worker}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: archive-store}
+    ports:
+    - {port: 7070, protocol: TCP}
+---
+# fraud-engine and ledger-console -> ledger-api; ledger-console -> iam-api
+# and Loki (the ops screens' signals).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-ledger-api
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: app.kubernetes.io/name, operator: In, values: [fraud-engine, ledger-console]}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-api}
+    ports:
+    - {port: 8081, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ledger-console-egress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ledger-console}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: iam-api}
+    ports:
+    - {port: 8080, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: observability}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: loki}
+    ports:
+    - {port: 3100, protocol: TCP}

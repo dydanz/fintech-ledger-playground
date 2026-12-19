@@ -20,6 +20,7 @@ resources:
 - namespace.yaml
 components:
 - ../../../components/money-out
+- ../../../components/kind-node-network
 images:
 - name: ghcr.io/dydanz/money-out-middleware
   newTag: main

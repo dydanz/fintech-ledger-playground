@@ -83,6 +83,9 @@ check "local-registry-hosting ConfigMap" 'k -n kube-public get configmap local-r
 
 echo "== cloud-provider-kind"
 check "GatewayClass cloud-provider-kind Accepted" 'k wait --for=condition=Accepted gatewayclass/cloud-provider-kind --timeout=60s >/dev/null'
+cidr=$(terraform -chdir="$fx" output -raw node_cidr)
+net=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}')
+check "node_cidr is the kind network's IPv4 range: $cidr (network: $net)" '[[ "$cidr" == *.*/* ]] && [[ " $net " == *" $cidr "* ]]'
 docker inspect -f '{{.Name}} {{index .Config.Image}} {{json .Config.Cmd}}' ledger-cloud-provider-kind
 
 echo "== plan again"

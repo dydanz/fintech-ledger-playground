@@ -51,6 +51,11 @@ spec:
   timeout: 15m
   prune: true
   wait: true
+  # kind_node_cidr for the host ports' NetworkPolicies (K4.2).
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info
   # wait alone doesn't wait for the operators' resources: kstatus counts a
   # custom resource without Reconciling/Stalled conditions as Current, so a
   # Kafka whose broker pods were never created (Strimzi gives up after its
@@ -139,6 +144,12 @@ spec:
       timeout: 10m
       prune: true
       wait: true
+      # kind_node_cidr for the Gateways' NetworkPolicies (K4.2,
+      # deploy/k8s/components/kind-node-network).
+      postBuild:
+        substituteFrom:
+        - kind: ConfigMap
+          name: flux-runtime-info
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "iam-api" "ledger-api" "ledger-worker" "fraud-engine" "ledger-console") >>
@@ -185,6 +196,12 @@ spec:
       timeout: 10m
       prune: true
       wait: true
+      # kind_node_cidr for the Gateways' NetworkPolicies (K4.2,
+      # deploy/k8s/components/kind-node-network).
+      postBuild:
+        substituteFrom:
+        - kind: ConfigMap
+          name: flux-runtime-info
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "money-out-middleware" "payout-adapter" "bank-middleware-a" "bank-middleware-b" "bank-middleware-c" "bank-middleware-d") >>

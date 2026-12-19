@@ -12,6 +12,7 @@ resources:
 - namespace.yaml
 - ../../../data
 - host-ports.yaml
+- host-ports-networkpolicy.yaml
 patches:
 - target:
     kind: Kafka
@@ -32,3 +33,9 @@ patches:
             nodePort: 30094
             advertisedHost: 127.0.0.1
             advertisedPort: 19094
+        # From the host (make k8s-test-integration, the e2e suite on kind):
+        # a NodePort arrives from a node or the kind network's gateway
+        # (K4.2). kind_node_cidr: flux-runtime-info, from Terraform.
+        networkPolicyPeers:
+        - ipBlock:
+            cidr: ${kind_node_cidr:=127.0.0.1/32}

@@ -19,5 +19,6 @@ resources:
 - bank-middleware-c
 - bank-middleware-d
 - routes
+- networkpolicies.yaml
 components:
 - ../zone-app

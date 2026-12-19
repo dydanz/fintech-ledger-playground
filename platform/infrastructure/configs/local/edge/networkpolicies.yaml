@@ -1,0 +1,29 @@
+# Zone edge (TRD §11.2; plan task K4.2). On kind no pod runs here:
+# cloud-provider-kind runs the Gateways as containers outside the cluster,
+# and the zones they reach allow them by the kind network
+# (deploy/k8s/components/kind-node-network). So the zone is closed both ways
+# but for DNS; a cloud environment's Gateway pods get their flows with it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}

@@ -1,0 +1,20 @@
+# Kind only (K4.2, from the probe on PR #248): cloud-provider-kind runs the
+# Gateways as Envoy containers outside the cluster, and their traffic reaches
+# a pod from the control-plane node's address, not from namespace edge. Each
+# NetworkPolicy labelled zone.ledger/node-network=gateway gets the kind
+# network's range as a second peer of its first rule. Node addresses change
+# from one cluster to the next, so the range comes from Terraform
+# (flux-runtime-info kind_node_cidr; Flux substitutes it). Never in a cloud
+# overlay: there the Gateways are pods in edge.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- target:
+    kind: NetworkPolicy
+    labelSelector: zone.ledger/node-network=gateway
+  patch: |-
+    - op: add
+      path: /spec/ingress/0/from/-
+      value:
+        ipBlock:
+          cidr: ${kind_node_cidr:=127.0.0.1/32}

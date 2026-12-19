@@ -1,0 +1,156 @@
+# Zone data (TRD §11.2, §11.3; plan task K4.2): no way out but DNS, the
+# operators' API server and the namespace itself; in only from the pods that
+# use each store. Everything not listed is denied, in both directions.
+#
+# Kafka's listeners are allowed by the NetworkPolicies Strimzi generates from
+# kafka.yaml (each listener's networkPolicyPeers; the replication and control
+# ports from the brokers, the entity operator and the cluster operator only).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+---
+# The stores among themselves: Kafka's brokers and entity operator, CNPG's
+# instances.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: same-namespace
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {}
+  egress:
+  - to:
+    - podSelector: {}
+---
+# The operators' agents in this namespace talk to the API server: CNPG's
+# instance manager, Strimzi's topic operator. The Service 10.96.0.1:443 is
+# matched after its DNAT, on the API server's port (kind: 6443).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-api-server
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: cnpg.io/cluster, operator: Exists}
+  policyTypes: [Egress]
+  egress:
+  - ports:
+    - {port: 6443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: entity-operator-to-api-server
+spec:
+  podSelector:
+    matchLabels: {strimzi.io/cluster: ledger, strimzi.io/kind: Kafka, strimzi.io/name: ledger-entity-operator}
+  policyTypes: [Egress]
+  egress:
+  - ports:
+    - {port: 6443, protocol: TCP}
+---
+# Postgres: the services with a database and the migration Jobs (core), the
+# money-out services; CNPG's operator (the instance status port);
+# Prometheus (the instance's metrics, PodMonitor cnpg-ledger-pg).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ingress
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: ledger-pg}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [iam-api, ledger-api, ledger-worker, migrate-core, migrate-money-out]
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: money-out}
+      podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [payout-adapter, money-out-middleware, money-out-middleware-2]
+    ports:
+    - {port: 5432, protocol: TCP}
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: cnpg-system}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: cloudnative-pg}
+    ports:
+    - {port: 8000, protocol: TCP}
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: observability}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: prometheus}
+    ports:
+    - {port: 9187, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-ingress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: redis}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [iam-api, ledger-api, fraud-engine, ledger-console]
+    ports:
+    - {port: 6379, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: archive-store-ingress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: archive-store}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-worker}
+    ports:
+    - {port: 7070, protocol: TCP}

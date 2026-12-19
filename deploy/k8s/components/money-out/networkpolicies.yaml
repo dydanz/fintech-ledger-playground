@@ -1,0 +1,207 @@
+# Zone money-out (TRD §11.2, §11.3, §11.4; plan task K4.2): everything not
+# listed is denied, in both directions. The zone that talks to the banks
+# does so only to namespace partners (the in-cluster bank simulators) until
+# the egress gateway (K5.3). money-out-middleware-2 is the e2e suite's second
+# instance (overlays/ci/money-out); money-out-check-load is
+# scripts/k8s/money-out-check.sh's load pod, a payments client.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+---
+# money-out-middleware -> the bank middlewares.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bank-middlewares-from-mom
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d]
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - {key: app.kubernetes.io/name, operator: In, values: [money-out-middleware, money-out-middleware-2]}
+    ports:
+    - {port: 8086, protocol: TCP}
+---
+# Gateway partner -> bank-middleware-c (the route allows /callbacks/bank-c
+# only). On kind the component kind-node-network adds the kind network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bank-middleware-c-from-gateway
+  labels:
+    zone.ledger/node-network: gateway
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: bank-middleware-c}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: edge}
+    ports:
+    - {port: 8086, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payout-adapter-ingress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: payout-adapter}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: money-out-check-load}
+    ports:
+    - {port: 8087, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-ledger-api
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [payout-adapter, money-out-middleware, money-out-middleware-2, money-out-check-load]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-api}
+    ports:
+    - {port: 8081, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-postgres
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [payout-adapter, money-out-middleware, money-out-middleware-2]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {cnpg.io/cluster: ledger-pg}
+    ports:
+    - {port: 5432, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-kafka
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [payout-adapter, money-out-middleware, money-out-middleware-2, bank-middleware-c, bank-middleware-d]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {strimzi.io/cluster: ledger, strimzi.io/kind: Kafka}
+    ports:
+    - {port: 9092, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mom-to-bank-middlewares
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: app.kubernetes.io/name, operator: In, values: [money-out-middleware, money-out-middleware-2]}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d]
+    ports:
+    - {port: 8086, protocol: TCP}
+---
+# The only way out (TRD §11.4): the bank middlewares -> the banks, which are
+# namespace partners until K5 moves them to the partner network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bank-middlewares-to-banks
+spec:
+  podSelector:
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: partners}
+    ports:
+    - {port: 8090, protocol: TCP}
+---
+# money-out-check's load pod: logs in, opens and credits accounts, posts
+# payouts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: load-client-egress
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: money-out-check-load}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: iam-api}
+    ports:
+    - {port: 8080, protocol: TCP}
+  - to:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: payout-adapter}
+    ports:
+    - {port: 8087, protocol: TCP}
