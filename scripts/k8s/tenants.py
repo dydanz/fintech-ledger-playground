@@ -9,8 +9,9 @@ platform/clusters/local: the static ones and the ResourceSet's renderings.
      nothing in platform/ binds a deployer with a ClusterRoleBinding, or binds
      one zone's deployer in another namespace;
   2. a Kustomization of an app overlay (./deploy/k8s/overlays/...) lives in
-     its zone's namespace, runs as deployer, and names the namespace of its
-     source and of each dependency; the platform's (./platform/...) live in
+     its zone's namespace, runs as deployer, names the namespace of its
+     source and of each dependency, and carries the label the commit-status
+     Alert selects zone Kustomizations by; the platform's (./platform/...) live in
      flux-system and run as Flux itself;
   3. what each zone Kustomization deploys (its overlay, local and ci) is all
      in its namespace, nothing cluster-wide, and only kinds its Role allows.
@@ -131,6 +132,8 @@ def check(kustomizations, ok, bad):
             for d in spec.get("dependsOn", []):
                 if not d.get("namespace"):
                     fail(f"Kustomization {ns}/{name}: dependsOn {d['name']} names no namespace (it would look in {ns})")
+            if (k["metadata"].get("labels") or {}).get("notifications.ledger/commit-status") != "enabled":
+                fail(f"Kustomization {ns}/{name}: label notifications.ledger/commit-status: enabled missing (the rollout-status Alert selects zone Kustomizations by it)")
             if spec.get("postBuild", {}).get("substituteFrom"):
                 fail(f"Kustomization {ns}/{name}: substituteFrom reads {ns}'s ConfigMaps; pass the variables inline")
             zones.setdefault(ns, []).append((name, path))
