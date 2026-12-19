@@ -9,6 +9,9 @@
 # A refused or timed-out connection counts only when the target is up: the
 # script checks each Service has a ready endpoint first, and agnhost reports
 # a name that doesn't resolve as DNS, never as blocked.
+#
+# agnhost 2.52 (Kubernetes' own e2e image) is pinned by the digest a runner
+# pulled (negative.sh prints each probe's image ID).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -37,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
@@ -99,7 +102,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
@@ -161,7 +164,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
@@ -223,7 +226,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
@@ -291,7 +294,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
