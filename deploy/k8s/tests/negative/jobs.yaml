@@ -9,6 +9,9 @@
 # A refused or timed-out connection counts only when the target is up: the
 # script checks each Service has a ready endpoint first, and agnhost reports
 # a name that doesn't resolve as DNS, never as blocked.
+#
+# agnhost 2.52 (Kubernetes' own e2e image) is pinned by the digest a runner
+# pulled (negative.sh prints each probe's image ID).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -37,12 +40,24 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -99,12 +114,24 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -161,12 +188,24 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -223,12 +262,24 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -291,12 +342,24 @@ spec:
           type: RuntimeDefault
       containers:
       - name: probe
-        image: registry.k8s.io/e2e-test-images/agnhost:2.52
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
         command:
         - /bin/sh
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
