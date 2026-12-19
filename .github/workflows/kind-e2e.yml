@@ -183,6 +183,7 @@ jobs:
         tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
         cat "$RUNNER_TEMP/k8s-dump/flux.txt"
+        cat "$RUNNER_TEMP/k8s-dump/data-resources.txt"
 
     - name: Upload diagnostics
       if: failure()
