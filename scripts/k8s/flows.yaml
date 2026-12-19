@@ -52,7 +52,7 @@ allow:
 # data: among themselves; the operators' agents to the API server; the
 # operators and Prometheus in; the host's NodePorts (local).
 - {from: "data/*", to: "data/*", ports: "*"}
-- {from: [data/ledger-pg, data/ledger-entity-operator], to: api-server, ports: 6443}
+- {from: [data/ledger-pg, data/ledger-kafka, data/ledger-entity-operator], to: api-server, ports: 6443}
 - {from: cnpg-system/cloudnative-pg, to: data/ledger-pg, ports: 8000}
 - {from: observability/prometheus, to: data/ledger-pg, ports: 9187}
 - {from: strimzi-system/strimzi-cluster-operator, to: data/ledger-kafka, ports: [9091, 8443]}

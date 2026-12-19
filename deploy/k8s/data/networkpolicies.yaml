@@ -62,13 +62,18 @@ spec:
   - ports:
     - {port: 6443, protocol: TCP}
 ---
+# Strimzi's entity operator (topics and users) watches its resources; the
+# brokers' init container (kafka-init) reads its node's addresses for the
+# NodePort listener of overlays/local/data.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: entity-operator-to-api-server
+  name: strimzi-to-api-server
 spec:
   podSelector:
-    matchLabels: {strimzi.io/cluster: ledger, strimzi.io/kind: Kafka, strimzi.io/name: ledger-entity-operator}
+    matchLabels: {strimzi.io/cluster: ledger, strimzi.io/kind: Kafka}
+    matchExpressions:
+    - {key: strimzi.io/name, operator: In, values: [ledger-kafka, ledger-entity-operator]}
   policyTypes: [Egress]
   egress:
   - ports:
