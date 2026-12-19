@@ -46,6 +46,18 @@ spec:
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -108,6 +120,18 @@ spec:
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -170,6 +194,18 @@ spec:
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -232,6 +268,18 @@ spec:
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
@@ -300,6 +348,18 @@ spec:
         - -c
         - |
           # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
           fail=0
           for t in $TARGETS; do
             if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
