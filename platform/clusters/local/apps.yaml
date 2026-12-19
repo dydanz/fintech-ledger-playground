@@ -51,6 +51,22 @@ spec:
   timeout: 15m
   prune: true
   wait: true
+  # wait alone doesn't wait for the operators' resources: kstatus counts a
+  # custom resource without Reconciling/Stalled conditions as Current, so a
+  # Kafka whose broker pods were never created (Strimzi gives up after its
+  # 5 min operation timeout and records the failure) and KafkaTopics nobody
+  # reconciled passed as healthy (K4.1 mutant #247). Health is the operators'
+  # own Ready condition. A field that isn't there yet counts as in progress.
+  healthCheckExprs:
+  - apiVersion: kafka.strimzi.io/v1
+    kind: Kafka
+    current: status.observedGeneration == metadata.generation && status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+  - apiVersion: kafka.strimzi.io/v1
+    kind: KafkaTopic
+    current: status.observedGeneration == metadata.generation && status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+  - apiVersion: postgresql.cnpg.io/v1
+    kind: Cluster
+    current: status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
 ---
 apiVersion: fluxcd.controlplane.io/v1
 kind: ResourceSet
