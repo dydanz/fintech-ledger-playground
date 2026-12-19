@@ -58,12 +58,16 @@ for job in doc.get("items", [doc]):
     for e in job["spec"]["template"]["spec"]["containers"][0]["env"]:
         if e["name"] == "TARGETS":
             for t in e["value"].split():
-                print(job["metadata"]["name"], t)
+                print(job["metadata"]["name"], job["metadata"]["namespace"], t)
 PY
 [ -s "$DIR/targets.txt" ] || { echo "FAIL no targets read from $JOBS"; exit 1; }
 keep=""
 seen=" "
-while read -r job t; do
+while read -r job jobns t; do
+  # A row from a namespace that isn't deployed (money-out with MONEY_OUT=0).
+  if ! kubectl get namespace "$jobns" >/dev/null 2>&1; then
+    echo "skip $job: namespace $jobns not deployed"; continue
+  fi
   host=${t%:*}
   case "$host" in
     *.svc.cluster.local)
@@ -122,6 +126,7 @@ run_jobs() { # job names...: apply, wait, print each Job's output; 0 when all co
     done
     echo "   $ns/$j: $(kubectl -n "$ns" get job "$j" -o jsonpath='{.metadata.annotations.negative\.ledger/row}')"
     kubectl -n "$ns" logs "job/$j" 2>&1 | tee "$DIR/$j.log" | sed 's/^/     /'
+    echo "     image $(kubectl -n "$ns" get pods -l "job-name=$j" -o jsonpath='{.items[0].status.containerStatuses[0].imageID}' 2>/dev/null)"
     if [ "$(kubectl -n "$ns" get job "$j" -o jsonpath='{.status.succeeded}')" = 1 ]; then
       echo "ok   $j"
     else
