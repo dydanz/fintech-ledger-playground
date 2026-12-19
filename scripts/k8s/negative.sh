@@ -36,7 +36,17 @@ trap cleanup EXIT
 cleanup
 kubectl wait --for=delete pod -A -l app.kubernetes.io/part-of=negative-tests --timeout=60s >/dev/null 2>&1
 
-kustomize build "$JOBS" | kubectl create --dry-run=client -o json -f - > "$DIR/jobs.json" || { echo "FAIL render $JOBS"; exit 1; }
+# kubectl prints one JSON object per Job (not a List): gathered into a List.
+kustomize build "$JOBS" | kubectl create --dry-run=client -o json -f - | python3 -c '
+import json, sys
+text, dec, items, i = sys.stdin.read(), json.JSONDecoder(), [], 0
+while i < len(text):
+    if text[i].isspace():
+        i += 1
+        continue
+    obj, i = dec.raw_decode(text, i)
+    items += obj["items"] if obj.get("kind") == "List" else [obj]
+print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))' > "$DIR/jobs.json" || { echo "FAIL render $JOBS"; exit 1; }
 
 echo "== 1. the targets are up"
 # Each Job's TARGETS, kept when the target is an address or its Service has
@@ -50,6 +60,7 @@ for job in doc.get("items", [doc]):
             for t in e["value"].split():
                 print(job["metadata"]["name"], t)
 PY
+[ -s "$DIR/targets.txt" ] || { echo "FAIL no targets read from $JOBS"; exit 1; }
 keep=""
 seen=" "
 while read -r job t; do
@@ -96,6 +107,7 @@ for job in doc.get("items", [doc]):
     items.append(job)
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
 PY
+[ -s "$DIR/run.json" ] || { echo "FAIL the Jobs to run couldn't be written"; exit 1; }
 [ "$fail" -eq 0 ] || { echo "negative: FAIL (a target isn't up: nothing to prove)"; exit 1; }
 
 run_jobs() { # job names...: apply, wait, print each Job's output; 0 when all completed
