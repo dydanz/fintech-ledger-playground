@@ -1,4 +1,10 @@
+# The bank simulators, in the cluster until K5.3 moves them to the Docker
+# partners network. Pod Security restricted like the zones (K4.1).
 apiVersion: v1
 kind: Namespace
 metadata:
   name: partners
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

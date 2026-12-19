@@ -169,6 +169,9 @@ jobs:
         scripts/k8s/flux-order.sh
         echo "deploy: ${SECONDS}s"
 
+    - name: Zones (Pod Security restricted, every pod on its zone's node)
+      run: make k8s-zones-check
+
     - name: make k8s-smoke
       run: make k8s-smoke
 

@@ -126,6 +126,9 @@ jobs:
     - name: Hold image automation for the run (the images it started with)
       run: scripts/k8s/image-automation-hold.sh hold
 
+    - name: Zones (Pod Security restricted, every pod on its zone's node)
+      run: make k8s-zones-check
+
     - name: Secrets through External Secrets; generated keys not in Git
       run: make k8s-secrets-check
 

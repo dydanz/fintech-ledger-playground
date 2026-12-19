@@ -19,3 +19,5 @@ resources:
 - bank-middleware-c
 - bank-middleware-d
 - routes
+components:
+- ../zone-app

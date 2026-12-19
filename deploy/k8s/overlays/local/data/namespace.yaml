@@ -1,8 +1,15 @@
 # prune: disabled (TRD §7.6): deleting the namespace would delete the
 # database and the broker in it, whatever their own annotations say.
+# Pod Security restricted (TRD §12.5, K4.1): CloudNativePG's pods meet it,
+# and Strimzi's once its operator uses the restricted provider
+# (platform/infrastructure/controllers/strimzi.yaml).
 apiVersion: v1
 kind: Namespace
 metadata:
   name: data
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

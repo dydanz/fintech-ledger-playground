@@ -1,0 +1,33 @@
+# Unit check of pod-security-restricted (plan task K4.1): a restricted pod
+# template passes; a privileged one and one without a seccomp profile or
+# dropped capabilities fail; a namespace outside the zones is skipped.
+# Run: kyverno test deploy/k8s/policies/tests
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: pod-security-restricted
+policies:
+- ../../pod-security-restricted.yaml
+resources:
+- resources.yaml
+results:
+- policy: pod-security-restricted
+  rule: autogen-restricted
+  kind: Deployment
+  resources: [good-example]
+  result: pass
+- policy: pod-security-restricted
+  rule: autogen-restricted
+  kind: Deployment
+  resources: [privileged-example]
+  result: fail
+- policy: pod-security-restricted
+  rule: autogen-restricted
+  kind: StatefulSet
+  resources: [baseline-example]
+  result: fail
+- policy: pod-security-restricted
+  rule: autogen-restricted
+  kind: Deployment
+  resources: [outside-zones]
+  result: skip

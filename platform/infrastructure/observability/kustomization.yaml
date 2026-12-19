@@ -14,3 +14,5 @@ resources:
 - ../../../deploy/loki
 - ../../../deploy/alloy
 - ../../../deploy/grafana
+components:
+- ../../../deploy/k8s/components/zone-app

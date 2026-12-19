@@ -1,0 +1,74 @@
+# A pod template that meets restricted, and two that don't: a privileged
+# container, and one that leaves out the seccomp profile and capabilities.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: good-example
+  namespace: core
+spec:
+  selector: {matchLabels: {app: good-example}}
+  template:
+    metadata: {labels: {app: good-example}}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: app
+        image: ghcr.io/dydanz/iam-api:main
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: privileged-example
+  namespace: core
+spec:
+  selector: {matchLabels: {app: privileged-example}}
+  template:
+    metadata: {labels: {app: privileged-example}}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: app
+        image: ghcr.io/dydanz/iam-api:main
+        securityContext:
+          privileged: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: baseline-example
+  namespace: data
+spec:
+  serviceName: baseline-example
+  selector: {matchLabels: {app: baseline-example}}
+  template:
+    metadata: {labels: {app: baseline-example}}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: ghcr.io/dydanz/iam-api:main
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: outside-zones
+  namespace: kube-system
+spec:
+  selector: {matchLabels: {app: outside-zones}}
+  template:
+    metadata: {labels: {app: outside-zones}}
+    spec:
+      containers:
+      - name: app
+        image: busybox
+        securityContext: {privileged: true}
