@@ -73,7 +73,7 @@ ready_settled() {
   echo "$s"
 }
 force() { # reconcile a provider now
-  local t; t=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  local t; t=$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))')
   kubectl -n flux-system annotate resourcesetinputprovider "$1" --overwrite \
     "reconcile.fluxcd.io/requestedAt=$t" "reconcile.fluxcd.io/forceAt=$t" >/dev/null
 }
@@ -103,7 +103,10 @@ if [ "$(ready_settled resourceset apps)" = True ]; then
 else
   bad "ResourceSet apps not Ready: $(kubectl -n flux-system get resourceset apps -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null)"
 fi
-declare -A DIGEST
+# The digest per image: digest_NAME variables (macOS's bash 3.2 has no
+# associative arrays).
+set_digest() { printf -v "digest_${1//-/_}" '%s' "$2"; }
+digest() { local v="digest_${1//-/_}"; echo "${!v:-}"; }
 for n in "${IMAGES[@]}"; do
   want=$(ghcr_digest "$n" main)
   got=$(rsip "image-$n" '{.status.exportedInputs[0].digest}')
@@ -111,7 +114,7 @@ for n in "${IMAGES[@]}"; do
     force "image-$n"; sleep 10; got=$(rsip "image-$n" '{.status.exportedInputs[0].digest}')
   fi
   tag=$(rsip "image-$n" '{.status.exportedInputs[0].tag}')
-  DIGEST[$n]=$got
+  set_digest "$n" "$got"
   r=$(ready_settled resourcesetinputprovider "image-$n")
   if [ "$r" = True ] && [ "$tag" = main ] && [ -n "$want" ] && [ "$got" = "$want" ]; then
     ok "image-$n: main = ${got:0:19}… (GHCR's main now)"
@@ -123,10 +126,10 @@ done
 echo "== 2. Kustomizations and workloads on main@digest"
 for n in "${IMAGES[@]}"; do
   k=$(ks_of "$n"); ref=$(ks_image "$k" "$n"); img=$(workload_image "$n")
-  if [ "$ref" = "main@${DIGEST[$n]}" ] && [ "$img" = "ghcr.io/dydanz/$n:main@${DIGEST[$n]}" ]; then
-    ok "$k pins $n; its workload runs $n:main@${DIGEST[$n]:0:19}…"
+  if [ "$ref" = "main@$(digest "$n")" ] && [ "$img" = "ghcr.io/dydanz/$n:main@$(digest "$n")" ]; then
+    ok "$k pins $n; its workload runs $n:main@$(digest "$n" | cut -c1-19)…"
   else
-    bad "$n: $k has '$ref', workload runs '$img', want main@${DIGEST[$n]}"
+    bad "$n: $k has '$ref', workload runs '$img', want main@$(digest "$n")"
   fi
 done
 for n in "${IMAGES[@]}"; do
@@ -147,7 +150,7 @@ if [ "$PIN" = 1 ]; then
   prev=""
   for t in $(curl -fsS -H "Authorization: Bearer $tok" "https://ghcr.io/v2/dydanz/iam-api/tags/list?n=10000" |
       python3 -c 'import json,re,sys; t=[x for x in json.load(sys.stdin).get("tags",[]) if re.fullmatch(r"main-[0-9a-f]{7}-[0-9]+",x)]; print("\n".join(sorted(t,key=lambda x:int(x.rsplit("-",1)[1]),reverse=True)[:20]))'); do
-    if [ "$(ghcr_digest iam-api "$t" "$tok")" != "${DIGEST[iam-api]}" ]; then prev=$t; break; fi
+    if [ "$(ghcr_digest iam-api "$t" "$tok")" != "$(digest iam-api)" ]; then prev=$t; break; fi
   done
   if [ -z "$prev" ]; then
     bad "no earlier iam-api main-SHA-TIME tag with another digest on GHCR"
@@ -174,9 +177,9 @@ if [ "$PIN" = 1 ]; then
     SECONDS=0
     kubectl -n flux-system patch resourcesetinputprovider pins --type json -p '[{"op":"replace","path":"/spec/defaultValues","value":{"about":"rollback pins, see the comment above"}}]' >/dev/null
     echo "   $(now) pins: none"
-    until [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@${DIGEST[iam-api]}" ] || [ "$SECONDS" -gt 300 ]; do sleep 3; done
-    if [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@${DIGEST[iam-api]}" ] && kubectl -n core rollout status deployment/iam-api --timeout=5m >/dev/null; then
-      ok "forward again: iam-api on main@${DIGEST[iam-api]:0:19}… (rolled out $(now); $SECONDS s after the unpin)"
+    until [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@$(digest iam-api)" ] || [ "$SECONDS" -gt 300 ]; do sleep 3; done
+    if [ "$(workload_image iam-api)" = "ghcr.io/dydanz/iam-api:main@$(digest iam-api)" ] && kubectl -n core rollout status deployment/iam-api --timeout=5m >/dev/null; then
+      ok "forward again: iam-api on main@$(digest iam-api | cut -c1-19)… (rolled out $(now); $SECONDS s after the unpin)"
     else
       bad "iam-api didn't come back to main@digest within 5 min (runs $(workload_image iam-api))"
     fi

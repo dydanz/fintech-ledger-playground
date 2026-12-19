@@ -21,7 +21,8 @@ terraform fmt -check -recursive -diff "$root"
 echo "ok   formatted"
 
 echo "== terraform validate"
-mapfile -t dirs < <(find "$root/modules" "$root/envs" "$root/tests/integration" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
+dirs=() # a read loop, not mapfile: the Mac's bash 3.2 has none
+while IFS= read -r d; do dirs+=("$d"); done < <(find "$root/modules" "$root/envs" "$root/tests/integration" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
 for d in "${dirs[@]}"; do
   terraform -chdir="$d" init -backend=false -no-color >/dev/null
   terraform -chdir="$d" validate -no-color | sed -e '/^$/d' -e "s#^#$d: #"

@@ -37,7 +37,8 @@ ctx=$(kubectl config current-context 2>/dev/null || true)
 [[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger"; exit 1; }
 command -v jq >/dev/null || { echo "FAIL jq not found"; exit 1; }
 
-now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
+# RFC 3339 with microseconds. Not date +%N: macOS's date has no %N.
+now() { python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))'; }
 
 # pods NAMESPACE NAME: the Deployment's pods that are not being deleted.
 pods() {
@@ -94,20 +95,23 @@ print(json.dumps({
 PY
 }
 
-declare -A orig
+orig=() # "namespace/name=replicas" (macOS's bash 3.2 has no associative arrays)
 suspended=()
 # shellcheck disable=SC2329  # run by the EXIT trap
 restore() {
-  local s
-  for s in "${!orig[@]}"; do
-    kubectl -n "${s%/*}" scale deployment "${s#*/}" --replicas="${orig[$s]}" >/dev/null 2>&1
+  set +u # a cleanup that stops halfway leaves the cluster scaled and Flux suspended
+  local s d
+  for s in ${orig[@]+"${orig[@]}"}; do
+    d=${s%=*}
+    kubectl -n "${d%/*}" scale deployment "${d#*/}" --replicas="${s##*=}" >/dev/null 2>&1
   done
-  for k in "${suspended[@]}"; do
+  for k in ${suspended[@]+"${suspended[@]}"}; do
     kubectl -n flux-system patch kustomization "$k" --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
   done
   [ "${#orig[@]}" -gt 0 ] && echo "   replicas put back${suspended[*]:+, Flux resumed on ${suspended[*]}}"
 }
-trap restore EXIT
+# shellcheck disable=SC2154  # rc is set inside the trap string
+trap 'rc=$?; restore; exit $rc' EXIT
 
 for k in apps-core apps-money-out; do
   if kubectl -n flux-system get kustomization "$k" >/dev/null 2>&1; then
@@ -130,7 +134,7 @@ for s in $SERVICES; do
     echo "   not deployed (money-out off?): skipped"
     continue
   fi
-  orig[$s]=$(kubectl -n "$ns" get deployment "$name" -o jsonpath='{.spec.replicas}')
+  orig+=("$s=$(kubectl -n "$ns" get deployment "$name" -o jsonpath='{.spec.replicas}')")
   kubectl -n "$ns" scale deployment "$name" --replicas=2 >/dev/null
   if ! kubectl -n "$ns" rollout status deployment "$name" --timeout=5m >/dev/null; then
     echo "FAIL $name: 2 replicas not ready within 5m"; fail=1; continue

@@ -41,7 +41,7 @@ restore() {
   echo "== restore: unfrozen, rendered again by the ResourceSet apps"
   kubectl -n flux-system patch kustomization migrations --type json -p '[{"op":"remove","path":"/spec/images"}]' >/dev/null 2>&1 || true
   kubectl -n flux-system annotate kustomization migrations fluxcd.controlplane.io/reconcile- >/dev/null 2>&1 || true
-  kubectl -n flux-system annotate resourceset apps --overwrite "reconcile.fluxcd.io/requestedAt=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >/dev/null 2>&1 || true
+  kubectl -n flux-system annotate resourceset apps --overwrite "reconcile.fluxcd.io/requestedAt=$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))')" >/dev/null 2>&1 || true
   kubectl -n flux-system wait --for=condition=Ready resourceset/apps --timeout=5m >/dev/null 2>&1 || bad "ResourceSet apps not Ready after the restore"
   for _ in $(seq 1 60); do [ "$(images)" = "$before_images" ] && break; sleep 2; done
   [ "$(images)" = "$before_images" ] || bad "migrations images after the restore: $(images), want $before_images"

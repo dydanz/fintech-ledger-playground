@@ -61,7 +61,7 @@ psql_db() { # database, then psql args: the CNPG primary as the local superuser
 }
 reconcile_flux() { # pick up flux-runtime-info now rather than at the next interval
   flux reconcile kustomization flux-system --with-source --timeout=5m >/dev/null 2>&1 || true
-  kubectl -n flux-system annotate resourceset apps --overwrite "reconcile.fluxcd.io/requestedAt=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >/dev/null 2>&1 || true
+  kubectl -n flux-system annotate resourceset apps --overwrite "reconcile.fluxcd.io/requestedAt=$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))')" >/dev/null 2>&1 || true
 }
 k6_pod() { # namespace name configmap script [KEY=VALUE...]: run k6 in a pod, print its output, return its exit code
   local ns=$1 name=$2 cm=$3 script=$4; shift 4
@@ -109,7 +109,7 @@ payouts() {
     for d in $(kubectl -n "$ns" get deployments -o name); do
       check "$ns ${d#*/} Available" 'kubectl -n "$ns" wait --for=condition=Available "$d" --timeout=5m >/dev/null 2>&1'
     done
-    total=$(kubectl -n "$ns" get externalsecrets -o name | wc -l)
+    total=$(kubectl -n "$ns" get externalsecrets -o name | wc -l | tr -d ' ') # BSD wc pads with spaces
     synced=$(kubectl -n "$ns" get externalsecrets -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}' | grep -c '^SecretSynced$')
     check "$ns: $synced of $total ExternalSecrets synced" '[ "$total" -gt 0 ] && [ "$synced" = "$total" ]'
   done

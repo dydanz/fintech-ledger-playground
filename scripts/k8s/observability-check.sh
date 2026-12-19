@@ -53,7 +53,7 @@ check "HelmRelease kube-prometheus-stack Ready" \
 for w in statefulset/loki deployment/grafana deployment/kps-operator deployment/kps-kube-state-metrics statefulset/prometheus-kps daemonset/alloy; do
   check "$w rolled out" 'kubectl -n "$NS" rollout status "$w" --timeout=300s >/dev/null'
 done
-nodes=$(kubectl get nodes --no-headers | wc -l)
+nodes=$(kubectl get nodes --no-headers | wc -l | tr -d ' ') # BSD wc pads with spaces
 alloys=$(kubectl -n "$NS" get daemonset alloy -o jsonpath='{.status.numberReady}')
 check "an Alloy pod Ready on each of the $nodes nodes ($alloys)" '[ "$alloys" = "$nodes" ]'
 
@@ -106,7 +106,7 @@ down=$(awk '$2 != 1 {print $1}' <<<"$targets" | tr '\n' ' ')
 check "every target up${down:+ (down: $down)}" '[ -z "$down" ]'
 
 echo "== 4. Alert rules and dashboard queries (scripts/check-alerts.sh)"
-rules=$(grep -cE '^\s+- uid: ' deploy/grafana/provisioning/alerting/ledger.yaml)
+rules=$(grep -cE '^[[:space:]]+- uid: ' deploy/grafana/provisioning/alerting/ledger.yaml)
 echo "   $rules rules in deploy/grafana/provisioning/alerting/ledger.yaml (what compose provisions)"
 user=$(kubectl -n "$NS" get secret grafana-admin -o jsonpath='{.data.GF_SECURITY_ADMIN_USER}' | base64 -d)
 pass=$(kubectl -n "$NS" get secret grafana-admin -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d)
