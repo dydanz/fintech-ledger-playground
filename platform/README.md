@@ -102,4 +102,4 @@ Terraform state is never committed (`.gitignore`): `envs/local` keeps a local fi
 
 ## Ownership
 
-`/platform/` has a CODEOWNERS entry (`.github/CODEOWNERS`), which takes effect once branch protection requires code-owner reviews.
+`/platform/` and each zone's directories have CODEOWNERS entries (`.github/CODEOWNERS`, K4.4), which take effect once branch protection requires code-owner reviews. The zone tenants that confine each zone's Flux Kustomization to its namespace are platform code: `clusters/local/tenants` (spec/k8s/README.md, Zone tenants).

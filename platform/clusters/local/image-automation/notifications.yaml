@@ -27,6 +27,29 @@ spec:
   providerRef:
     name: github-status
   eventSeverity: info
+  # Flux's own Kustomizations, and the zone tenants' in their namespaces
+  # (K4.4, ../tenants), those only by label: a test's Kustomization there
+  # (scripts/k8s/tenant-confined.sh fails one on purpose) posts nothing.
   eventSources:
   - kind: Kustomization
     name: '*'
+  - kind: Kustomization
+    name: '*'
+    namespace: data
+    matchLabels:
+      notifications.ledger/commit-status: enabled
+  - kind: Kustomization
+    name: '*'
+    namespace: core
+    matchLabels:
+      notifications.ledger/commit-status: enabled
+  - kind: Kustomization
+    name: '*'
+    namespace: partners
+    matchLabels:
+      notifications.ledger/commit-status: enabled
+  - kind: Kustomization
+    name: '*'
+    namespace: money-out
+    matchLabels:
+      notifications.ledger/commit-status: enabled

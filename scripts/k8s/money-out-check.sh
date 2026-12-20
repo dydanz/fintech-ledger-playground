@@ -24,7 +24,9 @@
 #        SUCCEEDED, none in NEEDS_MANUAL_REVIEW. Prints the outcome by state,
 #        bank middleware and rail.
 #   off, after make k8s-up MONEY_OUT=0: Flux removes partners and
-#     apps-money-out, their workloads and namespaces; the money_out database
+#     apps-money-out and their workloads; the namespaces stay, with only
+#     their tenant's ServiceAccount deployer (platform/clusters/local/tenants,
+#     K4.4); the money_out database
 #     keeps every transfer of the payouts run, the CNPG Database and the five
 #     money-out KafkaTopics stay, apps-core stays Ready.
 #   on, after make k8s-up again: the component is back, Ready, and MOM serves
@@ -35,6 +37,9 @@
 # shellcheck disable=SC2016,SC2034  # check() evals its condition, and the variables in it, later
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# ks_ns: each Kustomization's namespace (K4.4)
+# shellcheck source=scripts/lib/flux-ns.sh
+. scripts/lib/flux-ns.sh
 MODE=${1:-payouts}
 CLUSTER=ledger
 RATE=${RATE:-1}
@@ -51,8 +56,18 @@ fail=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-ready() { kubectl -n flux-system get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null; }
+ready() { kubectl -n "$(ks_ns "$1")" get kustomization "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null; }
 gone() { ! kubectl get "$@" >/dev/null 2>&1; }
+# What the component leaves in its namespaces once off: anything but the
+# tenant (ServiceAccounts deployer and default, the Role and RoleBinding
+# deployer, kube-root-ca.crt).
+leftovers() {
+  { kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts \
+      -n money-out -o name 2>/dev/null
+    kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,serviceaccounts \
+      -n partners -o name 2>/dev/null
+  } | grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)'
+}
 runtime_money_out() { kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null; }
 psql_db() { # database, then psql args: the CNPG primary as the local superuser
   local db=$1 pod; shift
@@ -104,7 +119,7 @@ payouts() {
   echo "== 1. the component is up"
   check "money_out is enabled in flux-runtime-info" '[ "$(runtime_money_out)" != disabled ]'
   for k in partners apps-money-out; do
-    kubectl -n flux-system wait --for=condition=Ready "kustomization/$k" --timeout=10m >/dev/null 2>&1
+    kubectl -n "$(ks_ns "$k")" wait --for=condition=Ready "kustomization/$k" --timeout=10m >/dev/null 2>&1
     check "Kustomization $k Ready" '[ "$(ready "$k")" = True ]'
   done
   for ns in partners money-out; do
@@ -245,10 +260,12 @@ off() {
   check "money_out is disabled in flux-runtime-info" '[ "$(runtime_money_out)" = disabled ]'
   reconcile_flux
   SECONDS=0
-  until { gone -n flux-system kustomization partners && gone -n flux-system kustomization apps-money-out &&
-          gone namespace money-out && gone namespace partners; } || [ "$SECONDS" -gt 600 ]; do sleep 5; done
-  check "Kustomizations partners and apps-money-out deleted (${SECONDS}s)" 'gone -n flux-system kustomization partners && gone -n flux-system kustomization apps-money-out'
-  check "namespaces money-out and partners gone, with their workloads" 'gone namespace money-out && gone namespace partners'
+  until { gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out &&
+          [ -z "$(leftovers)" ]; } || [ "$SECONDS" -gt 600 ]; do sleep 5; done
+  check "Kustomizations partners and apps-money-out deleted (${SECONDS}s)" 'gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out'
+  check "nothing of the component left in money-out and partners${leftover:+: $leftover}" 'leftover=$(leftovers); [ -z "$leftover" ]'
+  check "the tenants stay: namespaces money-out and partners with their deployer" \
+    'kubectl -n money-out get serviceaccount deployer >/dev/null 2>&1 && kubectl -n partners get serviceaccount deployer >/dev/null 2>&1'
   check "apps-core still Ready" '[ "$(ready apps-core)" = True ]'
   check "CNPG Database money-out still there" 'kubectl -n data get database.postgresql.cnpg.io money-out >/dev/null 2>&1'
   before=$(cat "$dir/money-out-transfers.txt" 2>/dev/null)
@@ -263,8 +280,9 @@ on() {
   check "money_out is enabled in flux-runtime-info" '[ "$(runtime_money_out)" != disabled ]'
   reconcile_flux
   SECONDS=0
-  until kubectl -n flux-system get kustomization apps-money-out >/dev/null 2>&1 || [ "$SECONDS" -gt 300 ]; do sleep 5; done
-  kubectl -n flux-system wait --for=condition=Ready kustomization/partners kustomization/apps-money-out --timeout=10m >/dev/null 2>&1
+  until kubectl -n money-out get kustomization apps-money-out >/dev/null 2>&1 || [ "$SECONDS" -gt 300 ]; do sleep 5; done
+  kubectl -n partners wait --for=condition=Ready kustomization/partners --timeout=10m >/dev/null 2>&1
+  kubectl -n money-out wait --for=condition=Ready kustomization/apps-money-out --timeout=10m >/dev/null 2>&1
   check "partners and apps-money-out Ready again (${SECONDS}s)" '[ "$(ready partners)" = True ] && [ "$(ready apps-money-out)" = True ]'
   kubectl -n money-out wait --for=condition=Available deployment --all --timeout=5m >/dev/null 2>&1
   kubectl -n money-out port-forward svc/money-out-middleware 18085:8085 > "$dir/port-forward.log" 2>&1 &

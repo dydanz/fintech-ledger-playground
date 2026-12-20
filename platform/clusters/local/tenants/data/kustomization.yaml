@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: data
+resources:
+- namespace.yaml
+- ../base
+patches:
+- target:
+    kind: Role
+    name: deployer
+  patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [postgresql.cnpg.io]
+        resources: [clusters, databases]
+        verbs: [get, list, watch, create, update, patch, delete]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [kafka.strimzi.io]
+        resources: [kafkas, kafkanodepools, kafkatopics]
+        verbs: [get, list, watch, create, update, patch, delete]

@@ -2,11 +2,12 @@
 """Zones in the rendered manifests (TRD §5.2, §11.2, §12.5; plan task K4.1).
 
 Over every overlay of deploy/k8s/overlays/*/* and the platform folders that
-hold zone namespaces (platform/infrastructure/observability, configs/local):
+hold zone namespaces (platform/infrastructure/observability, configs/local,
+and from K4.4 platform/clusters/local/tenants, which owns the app zones'):
 
 1. Each zone namespace (edge, core, money-out, data, observability, and
    partners while the bank simulators are in the cluster) is declared by
-   the local overlays, and every declaration enforces, warns and audits Pod
+   the platform folders, and every declaration enforces, warns and audits Pod
    Security restricted.
 2. Every pod template (Deployment, StatefulSet, Job) in an app-zone
    namespace (core, money-out, observability, partners) selects the nodes
@@ -37,7 +38,8 @@ APP = {"core", "money-out", "observability", "partners"}
 DATA = {"data"}
 ZONES = {"edge"} | APP | DATA
 PSA = {f"pod-security.kubernetes.io/{m}": "restricted" for m in ("enforce", "warn", "audit")}
-PLATFORM = ["platform/infrastructure/observability", "platform/infrastructure/configs/local"]
+PLATFORM = ["platform/infrastructure/observability", "platform/infrastructure/configs/local",
+            "platform/clusters/local/tenants"]
 KPS = {  # value path in the kube-prometheus-stack HelmRelease -> what it places
     ("prometheusOperator", "nodeSelector"): "the operator",
     ("prometheus", "prometheusSpec", "nodeSelector"): "Prometheus",
@@ -119,8 +121,10 @@ def main(argv):
             name, ns = meta.get("name"), meta.get("namespace")
             where = f"{d}: {kind} {ns}/{name}"
             if kind == "Namespace" and name in ZONES:
-                if "/local/" in d or d.startswith("platform/"):
+                if d.startswith("platform/"):
                     declared.add(name)
+                else:
+                    fail(f"{d}: declares Namespace {name}: zone namespaces are the platform's (platform/clusters/local/tenants, K4.4)")
                 labels = meta.get("labels") or {}
                 bad = {k: labels.get(k) for k, v in PSA.items() if labels.get(k) != v}
                 if bad:
@@ -145,7 +149,7 @@ def main(argv):
                         fail(f"{where}: values {'.'.join(path)} doesn't put {what} on zone=app")
     if not argv:
         for z in sorted(ZONES - declared):
-            fail(f"zone namespace {z} isn't declared by any local overlay or platform folder")
+            fail(f"zone namespace {z} isn't declared by any platform folder")
     if failures:
         print(f"zones: FAIL ({len(failures)})")
         return 1

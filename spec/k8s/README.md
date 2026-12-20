@@ -184,6 +184,45 @@ again to repair drift) makes:
 Without `LOAD_IMAGES`, the nodes pull GHCR's `main` images (public once the
 packages are made public after K1.2).
 
+### Zone tenants (K4.4, TRD §7.4)
+
+Each zone's Flux Kustomizations live in the zone's namespace and run as its
+ServiceAccount `deployer` (`spec.serviceAccountName`), bound to a Role in that
+namespace only (`platform/clusters/local/tenants`):
+
+| Namespace | Kustomizations | The Role adds to the common kinds |
+| :--- | :--- | :--- |
+| `data` | `data` | CNPG `clusters`, `databases`; Strimzi `kafkas`, `kafkanodepools`, `kafkatopics` |
+| `core` | `migrations`, `apps-core` | `jobs`, `httproutes` |
+| `partners` | `partners` | – |
+| `money-out` | `apps-money-out` | `httproutes` |
+
+The common kinds are ConfigMaps, Services, ServiceAccounts, Deployments,
+StatefulSets, PodDisruptionBudgets, NetworkPolicies and ExternalSecrets, and
+reading Pods and ReplicaSets (Flux's health checks run as the deployer). No
+Role grants RBAC objects, Secrets (External Secrets writes those), namespaces,
+quotas or limits. So a bad commit to one zone's manifests can create nothing
+in another zone or cluster-wide: Flux reports it as forbidden and applies
+nothing of it. The namespaces, with their Pod Security labels, are the
+platform's: `partners` and `money-out` stay, empty, when money-out is off.
+The platform's Kustomizations (`infra-*`, `observability`, `flux-system`)
+stay in `flux-system` under Flux's own account, and the Gateways in `edge`
+are the platform's (`infra-configs`).
+
+- `make k8s-lint` (`scripts/k8s/tenants.py`, from `render-apps.py`) checks the
+  tenants, who runs each Kustomization, and that every object a zone's
+  overlay renders is in its namespace and allowed by its Role.
+- `make k8s-tenant-confined` (`scripts/k8s/tenant-confined.sh`, in
+  nightly-local and kind-e2e `core`) checks it on the cluster:
+  `kubectl auth can-i` for each deployer, then a Kustomization of the
+  money-out tenant whose second ConfigMap is in `core` must fail as forbidden
+  with nothing created, while its control, all in `money-out`, applies.
+- Inspect: `flux get kustomizations -A`; the scripts find each Kustomization's
+  namespace with `scripts/lib/flux-ns.sh`.
+
+`.github/CODEOWNERS` lists each zone's directories (one owner today; one team
+per line once more people join).
+
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 
 Nothing is written to Git when an image changes. A merge to `main` runs
@@ -348,8 +387,8 @@ The component is on by default: Flux's `partners` (the bank simulators)
 starts after `infra-configs`, and `apps-money-out` (`overlays/local/money-out`)
 after `apps-core` and `partners`. `make k8s-up MONEY_OUT=0` writes
 `money_out: disabled` to `flux-runtime-info`; the `ResourceSet` `apps` then
-renders neither Kustomization, and Flux deletes their workloads and the two
-namespaces. What the component uses but doesn't own stays: the `money_out`
+renders neither Kustomization, and Flux deletes their workloads; the two
+namespaces stay, empty but for their tenant (K4.4, Zone tenants). What the component uses but doesn't own stays: the `money_out`
 database (a CNPG `Database` in `data`), the five money-out topics, and the
 schemas (`migrations`). `make k8s-up` turns it back on; MOM finds its
 transfers as they were. With `APPS_OVERLAY=ci` it is the e2e suite's

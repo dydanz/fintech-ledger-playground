@@ -1,7 +1,8 @@
 # The schema migrations on the local kind cluster, applied by Flux's
 # `migrations` Kustomization between `data` and `apps-core`
-# (platform/clusters/local/apps.yaml). It also makes the namespace core,
-# where the Jobs run next to the services they migrate for.
+# (platform/clusters/local/apps.yaml), in the namespace core, where the Jobs
+# run next to the services they migrate for (the namespace is the platform's:
+# platform/clusters/local/tenants, K4.4).
 #
 # Images: GHCR's moving `main` tag, as overlays/local/core; K3.5 pins
 # digests, and a new digest reruns the Jobs (deploy/k8s/migrations/jobs.yaml).
@@ -9,7 +10,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: core
 resources:
-- namespace.yaml
 - ../../../migrations
 images:
 - name: ghcr.io/dydanz/ledger-migrations

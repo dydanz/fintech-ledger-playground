@@ -39,15 +39,15 @@ show() {
 
 restore() {
   echo "== restore: unfrozen, rendered again by the ResourceSet apps"
-  kubectl -n flux-system patch kustomization migrations --type json -p '[{"op":"remove","path":"/spec/images"}]' >/dev/null 2>&1 || true
-  kubectl -n flux-system annotate kustomization migrations fluxcd.controlplane.io/reconcile- >/dev/null 2>&1 || true
+  kubectl -n core patch kustomization migrations --type json -p '[{"op":"remove","path":"/spec/images"}]' >/dev/null 2>&1 || true
+  kubectl -n core annotate kustomization migrations fluxcd.controlplane.io/reconcile- >/dev/null 2>&1 || true
   kubectl -n flux-system annotate resourceset apps --overwrite "reconcile.fluxcd.io/requestedAt=$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))')" >/dev/null 2>&1 || true
   kubectl -n flux-system wait --for=condition=Ready resourceset/apps --timeout=5m >/dev/null 2>&1 || bad "ResourceSet apps not Ready after the restore"
   for _ in $(seq 1 60); do [ "$(images)" = "$before_images" ] && break; sleep 2; done
   [ "$(images)" = "$before_images" ] || bad "migrations images after the restore: $(images), want $before_images"
-  flux reconcile kustomization migrations --timeout=10m >/dev/null || bad "migrations not Ready after the restore"
+  flux reconcile kustomization migrations -n core --timeout=10m >/dev/null || bad "migrations not Ready after the restore"
 }
-images() { kubectl -n flux-system get kustomization migrations -o jsonpath='{.spec.images}'; }
+images() { kubectl -n core get kustomization migrations -o jsonpath='{.spec.images}'; }
 
 dir=.local/migrations-rerun
 mkdir -p "$dir"
@@ -68,11 +68,11 @@ else
 fi
 echo "== migrations frozen and moved to $new_ref (was: ${before_images:-the overlay tag})"
 trap restore EXIT
-kubectl -n flux-system annotate kustomization migrations --overwrite fluxcd.controlplane.io/reconcile=disabled >/dev/null
+kubectl -n core annotate kustomization migrations --overwrite fluxcd.controlplane.io/reconcile=disabled >/dev/null
 changed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-kubectl -n flux-system patch kustomization migrations --type merge -p "$patch"
+kubectl -n core patch kustomization migrations --type merge -p "$patch"
 SECONDS=0
-if flux reconcile kustomization migrations --timeout=10m; then
+if flux reconcile kustomization migrations -n core --timeout=10m; then
   ok "migrations Ready again after ${SECONDS}s"
 else
   bad "migrations not Ready after the image changed"
@@ -92,12 +92,23 @@ for c in migrate migrate-payout; do
   if kubectl -n core logs job/migrate-core -c "$c" 2>/dev/null | grep -q 'no change'; then ok "migrate-core/$c: no change (schema already current)"; else bad "migrate-core/$c didn't report 'no change'"; fi
 done
 if kubectl -n core logs job/migrate-money-out 2>/dev/null | grep -q 'no change'; then ok "migrate-money-out: no change"; else bad "migrate-money-out didn't report 'no change'"; fi
-if [ "$(kubectl -n flux-system get kustomization apps-core -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; then
+# apps-core stays Ready: nothing in the rerun gives it a new generation, so it
+# doesn't reconcile while migrations is rerunning. (K4.4 dry run #254 caught
+# one that did: leader-once had left spec.suspend: false, set by kubectl, which
+# the ResourceSet apps took away at its next apply, inside this window, and
+# apps-core was DependencyNotReady until its 10 s retry. leader-once now
+# removes the field.) Its condition is printed, and the events on a failure.
+ks_state() { kubectl -n core get kustomization apps-core -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason} gen {.metadata.generation} observed {.status.observedGeneration} handled {.status.lastHandledReconcileAt}: {.status.conditions[?(@.type=="Ready")].message}'; }
+state=$(ks_state)
+echo "   apps-core right after the rerun: $state"
+if [ "${state%% *}" = True ]; then
   ok "apps-core still Ready"
 else
-  bad "apps-core not Ready"
+  bad "apps-core not Ready: ${state%%:*}"
+  kubectl -n core get events --field-selector involvedObject.kind=Kustomization --sort-by=.lastTimestamp 2>/dev/null | tail -8 || true
+  kubectl -n flux-system get events --field-selector involvedObject.name=apps --sort-by=.lastTimestamp 2>/dev/null | tail -4 || true
 fi
-flux events --for Kustomization/migrations -n flux-system 2>/dev/null | tail -5 || true
+flux events --for Kustomization/migrations -n core 2>/dev/null | tail -5 || true
 
 trap - EXIT
 restore

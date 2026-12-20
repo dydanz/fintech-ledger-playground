@@ -189,6 +189,9 @@ jobs:
     - name: Negative tests (TRD §11.6, each row refused; the Gateway rows)
       run: make k8s-negative
 
+    - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
+      run: make k8s-tenant-confined
+
     - name: Money-out switched off keeps its data, then on again (make k8s-up MONEY_OUT=0, then make k8s-up)
       run: |
         SECONDS=0
@@ -219,11 +222,12 @@ jobs:
       run: |
         mkdir -p .local/nightly
         scripts/k8s/dump.sh .local/nightly/k8s-dump || true
-        kubectl -n flux-system get fluxinstance,gitrepositories,kustomizations -o yaml > .local/nightly/flux.yaml 2>&1 || true
+        kubectl -n flux-system get fluxinstance,gitrepositories -o yaml > .local/nightly/flux.yaml 2>&1 || true
+        kubectl get kustomizations -A -o yaml > .local/nightly/kustomizations.yaml 2>&1 || true
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out partners observability; do
           echo "::group::$ns: pods and events"
@@ -240,7 +244,7 @@ jobs:
         echo "::group::image automation"
         kubectl -n flux-system get resourcesets,resourcesetinputproviders -o wide || true
         kubectl -n flux-system get resourcesetinputproviders -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.exportedInputs}{"\n"}{end}' || true
-        kubectl -n flux-system get kustomization -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.images}{"\n"}{end}' || true
+        kubectl get kustomization -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{.spec.images}{"\n"}{end}' || true
         echo "::endgroup::"
         echo "::group::money-out"
         kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data}{"\n"}' || true
