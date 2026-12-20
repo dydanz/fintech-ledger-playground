@@ -19,6 +19,9 @@ spec:
       - resources:
           kinds: [Pod]
           namespaces: [core, money-out, partners]
+          # Not DELETE: a deletion has no object to judge, and the CEL
+          # expression would deny it (the ReplicaSet couldn't remove pods).
+          operations: [CREATE, UPDATE]
     validate:
       failureAction: Enforce
       cel:

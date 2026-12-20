@@ -17,7 +17,8 @@
 #      by disallow-latest; pause:3.10 is admitted (another registry: no
 #      signature asked);
 #   3. resources: a pod without limits, and a Deployment without them (what
-#      Flux would apply), are refused by require-requests-limits;
+#      Flux would apply), are refused by require-requests-limits; deleting a
+#      running pod is not refused;
 #   4. outside the app namespaces (data) the unsigned image and :latest are
 #      not Kyverno's business: admitted;
 #   5. a new namespace gets the NetworkPolicy generated-default-deny (every
@@ -131,6 +132,12 @@ if try deployment-nolimits.log "$deployment"; then
 else
   check "core, a Deployment without limits (as Flux would apply it): refused by require-requests-limits" 'grep -q require-requests-limits "$DIR/deployment-nolimits.log"' || sed 's/^/     /' "$DIR/deployment-nolimits.log"
 fi
+
+# Deleting stays allowed: a validate rule matched on DELETE judges no object
+# and would deny it, and then a ReplicaSet can't remove its pods (K4.5 dry
+# run: leader-once's killed leader stayed).
+victim=$(kubectl -n core get pods -l app.kubernetes.io/name=iam-api -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+check "core, deleting pod $victim is admitted (dry run)" 'kubectl -n core delete pod "$victim" --dry-run=server > "$DIR/delete.log" 2>&1' || sed 's/^/     /' "$DIR/delete.log"
 
 echo "== 4. a new namespace starts closed (generate-default-deny)"
 ns=admission-check-$$
