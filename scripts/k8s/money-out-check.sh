@@ -20,8 +20,11 @@
 #        thresholds (every payout 201), and each payout must end final: REFUSED
 #        with account_frozen, after a fraud.decision freeze in fraud-engine's
 #        log, or, read back with GET /transfers/{id} through a port-forward to
-#        MOM, SUCCEEDED or FAILED with the core's acknowledgement; at least one
-#        SUCCEEDED, none in NEEDS_MANUAL_REVIEW. Prints the outcome by state,
+#        MOM, SUCCEEDED or FAILED with the core's acknowledgement, or
+#        deferred: ROUTED, waiting for a rail window that opens before its
+#        sla_deadline (O5.5: a high_value payout between 06:00 and 06:30 WIB
+#        on a weekday waits for RTGS); at least one SUCCEEDED, none in
+#        NEEDS_MANUAL_REVIEW. Prints the outcome by state,
 #        bank middleware and rail.
 #   off, after make k8s-up MONEY_OUT=0: Flux removes partners and
 #     apps-money-out and their workloads; the namespaces stay, with only
@@ -205,8 +208,13 @@ for line in open(sys.argv[1]):
         continue
     d = json.loads(line)
     t = d.get("transfer", {})
-    if "refused" not in d and (t.get("state") not in ("SUCCEEDED", "FAILED") or t.get("core_ack") != "done"):
-        n += 1
+    if "refused" in d or (t.get("state") in ("SUCCEEDED", "FAILED") and t.get("core_ack") == "done"):
+        continue
+    r = t.get("routing") or {}
+    c = r.get("cutoff") or {}
+    if t.get("state") == "ROUTED" and not r.get("candidates") and c.get("wait") and c.get("opens_at"):
+        continue  # deferred until a rail window opens (O5.5), checked below
+    n += 1
 print(n)
 PY
 )
@@ -227,10 +235,17 @@ for line in open(sys.argv[1]):
         continue
     t, a = d.get("transfer", {}), d.get("attempts", [])
     last = a[-1] if a else {}
-    key = (t.get("state", "not found"), t.get("core_ack", ""), t.get("service_class", ""),
-           last.get("bank_middleware", "-"), last.get("rail", "-"), last.get("reason", "") or "-")
+    state, reason = t.get("state", "not found"), last.get("reason", "") or "-"
+    r = t.get("routing") or {}
+    c = r.get("cutoff") or {}
+    if state == "ROUTED" and not r.get("candidates") and c.get("wait") and c.get("opens_at"):
+        # O5.5: no route is open now, one opens in time for its deadline.
+        state = "DEFERRED"
+        reason = f"window opens {c['opens_at']}, sla_deadline {t.get('sla_deadline', '-')}"
+    key = (state, t.get("core_ack", ""), t.get("service_class", ""),
+           last.get("bank_middleware", "-"), last.get("rail", "-"), reason)
     by[key] += 1
-    states[t.get("state", "not found")] += 1
+    states[state] += 1
 print("STATES " + " ".join(f"{k}={v}" for k, v in sorted(states.items())))
 print(f"{'COUNT':>5}  {'STATE':<20} {'CORE_ACK':<8} {'CLASS':<11} {'BANK MIDDLEWARE':<18} {'RAIL':<9} LAST ATTEMPT REASON")
 for k, v in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])):
@@ -238,7 +253,26 @@ for k, v in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])):
 PY
   sed 's/^/   /' "$dir/outcome.txt"
   states=$(head -1 "$dir/outcome.txt")
-  check "every payout final (SUCCEEDED or FAILED) and acknowledged by the core within ${WAIT_FINAL}s (${SECONDS}s)" '[ "$open" = 0 ]'
+  check "every payout final (SUCCEEDED or FAILED) and acknowledged by the core, or deferred, within ${WAIT_FINAL}s (${SECONDS}s)" '[ "$open" = 0 ]'
+  late=$(python3 - "$dir/transfers.jsonl" <<'PY'
+from datetime import datetime
+import json, re, sys
+def at(v):  # Go's RFC 3339: nanoseconds, Z or an offset
+    return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", v).replace("Z", "+00:00"))
+n = 0
+for line in open(sys.argv[1]):
+    if not line.strip():
+        continue
+    t = json.loads(line).get("transfer", {})
+    c = (t.get("routing") or {}).get("cutoff") or {}
+    if t.get("state") == "ROUTED" and c.get("wait") and c.get("opens_at"):
+        if not t.get("sla_deadline") or at(c["opens_at"]) >= at(t["sla_deadline"]):
+            n += 1
+print(n)
+PY
+)
+  deferred=$(grep -o 'DEFERRED=[0-9]*' <<<"$states" | cut -d= -f2)
+  check "every deferred payout (${deferred:-0}) waits for a window that opens before its sla_deadline" '[ "$late" = 0 ]'
   check "at least one SUCCEEDED" '[[ "$states" == *SUCCEEDED=* ]]'
   check "none NEEDS_MANUAL_REVIEW" '[[ "$states" != *NEEDS_MANUAL_REVIEW* ]]'
   refused=$(awk '$2 == "REFUSED"' "$dir/payouts.txt" | grep -c .)
@@ -289,15 +323,19 @@ on() {
   pf=$!
   trap 'kill $pf 2>/dev/null' EXIT
   for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:18085/healthz 2>/dev/null && break; sleep 1; done
-  same=0 total=0
+  same=0 moved=0 total=0
   while read -r id; do
     total=$((total + 1))
     got=$(curl -fsS -H "Authorization: Bearer $OPS_TOKEN" "http://127.0.0.1:18085/transfers/$id" 2>/dev/null |
       python3 -c 'import json,sys; t=json.load(sys.stdin)["transfer"]; print(t["state"])' 2>/dev/null)
     want=$(grep "\"$id\"" "$dir/transfers.jsonl" | python3 -c 'import json,sys; print(json.loads(sys.stdin.readline())["transfer"]["state"])' 2>/dev/null)
-    [ -n "$got" ] && [ "$got" = "$want" ] && same=$((same + 1))
+    if [ -n "$got" ] && [ "$got" = "$want" ]; then
+      same=$((same + 1))
+    elif [ "$want" = ROUTED ] && [[ "$got" =~ ^(ROUTED|DISPATCHING|ACCEPTED|PROCESSING|UNKNOWN|ATTEMPT_FAILED|SUCCEEDED|FAILED)$ ]]; then
+      moved=$((moved + 1)) # deferred in payouts (O5.5): its window may have opened since
+    fi
   done < "$dir/transfer-ids.txt"
-  check "MOM serves the payouts run's $total transfers as before: $same the same" '[ "$total" -gt 0 ] && [ "$same" = "$total" ]'
+  check "MOM serves the payouts run's $total transfers as before: $same the same, $moved deferred ones moved on" '[ "$total" -gt 0 ] && [ $((same + moved)) = "$total" ]'
   kill "$pf" 2>/dev/null; trap - EXIT
 }
 
