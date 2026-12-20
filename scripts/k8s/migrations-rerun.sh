@@ -92,24 +92,21 @@ for c in migrate migrate-payout; do
   if kubectl -n core logs job/migrate-core -c "$c" 2>/dev/null | grep -q 'no change'; then ok "migrate-core/$c: no change (schema already current)"; else bad "migrate-core/$c didn't report 'no change'"; fi
 done
 if kubectl -n core logs job/migrate-money-out 2>/dev/null | grep -q 'no change'; then ok "migrate-money-out: no change"; else bad "migrate-money-out didn't report 'no change'"; fi
-# apps-core keeps serving: Ready now, or, if a reconcile of it is under way
-# (it waits for migrations at its new generation), Ready again within
-# APPS_WAIT. Its condition right after the rerun is printed either way, so a
-# reconcile seen here can be traced (K4.4 dry run #254: not Ready once, cause
-# not yet known).
+# apps-core stays Ready: nothing in the rerun gives it a new generation, so it
+# doesn't reconcile while migrations is rerunning. (K4.4 dry run #254 caught
+# one that did: leader-once had left spec.suspend: false, set by kubectl, which
+# the ResourceSet apps took away at its next apply, inside this window, and
+# apps-core was DependencyNotReady until its 10 s retry. leader-once now
+# removes the field.) Its condition is printed, and the events on a failure.
 ks_state() { kubectl -n core get kustomization apps-core -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason} gen {.metadata.generation} observed {.status.observedGeneration} handled {.status.lastHandledReconcileAt}: {.status.conditions[?(@.type=="Ready")].message}'; }
 state=$(ks_state)
 echo "   apps-core right after the rerun: $state"
 if [ "${state%% *}" = True ]; then
   ok "apps-core still Ready"
 else
-  SECONDS=0
-  if kubectl -n core wait --for=condition=Ready kustomization/apps-core --timeout="${APPS_WAIT:-5m}" >/dev/null 2>&1; then
-    ok "apps-core Ready again after ${SECONDS}s (was: ${state%%:*})"
-  else
-    bad "apps-core not Ready within ${APPS_WAIT:-5m}: $(ks_state)"
-  fi
+  bad "apps-core not Ready: ${state%%:*}"
   kubectl -n core get events --field-selector involvedObject.kind=Kustomization --sort-by=.lastTimestamp 2>/dev/null | tail -8 || true
+  kubectl -n flux-system get events --field-selector involvedObject.name=apps --sort-by=.lastTimestamp 2>/dev/null | tail -4 || true
 fi
 flux events --for Kustomization/migrations -n core 2>/dev/null | tail -5 || true
 

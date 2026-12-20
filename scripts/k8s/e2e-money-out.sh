@@ -37,9 +37,19 @@ kubectl -n money-out wait --for=condition=Available deployment --all --timeout=5
 kubectl -n partners wait --for=condition=Available deployment --all --timeout=5m || exit 1
 echo "ready after ${SECONDS}s"
 
+# Both are rendered by the ResourceSet apps, which takes back fields kubectl
+# set at its next apply: so they are frozen for it first (it skips objects
+# annotated reconcile: disabled), and resumed by removing spec.suspend, which
+# it doesn't render, not by setting it to false (see leader-once.sh).
 suspend() { # true|false on both Kustomizations
   for k in partners apps-money-out; do
-    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p "{\"spec\":{\"suspend\":$1}}" >/dev/null
+    if [ "$1" = true ]; then
+      kubectl -n "$(ks_ns "$k")" annotate kustomization "$k" --overwrite fluxcd.controlplane.io/reconcile=disabled >/dev/null
+      kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null
+    else
+      kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=json -p '[{"op":"remove","path":"/spec/suspend"}]' >/dev/null
+      kubectl -n "$(ks_ns "$k")" annotate kustomization "$k" fluxcd.controlplane.io/reconcile- >/dev/null
+    fi
   done
 }
 # shellcheck disable=SC2329  # run by the EXIT trap

@@ -108,8 +108,15 @@ restore() {
     d=${s%=*}
     kubectl -n "${d%/*}" scale deployment "${d#*/}" --replicas="${s##*=}" >/dev/null 2>&1
   done
+  # Resume by removing the field, not by setting it to false: the ResourceSet
+  # apps doesn't render spec.suspend and takes back fields that kubectl set,
+  # so a `suspend: false` left here would be removed at its next apply, a new
+  # generation of the Kustomization at a time nobody chose (K4.4 dry run #254:
+  # it landed while migrations-rerun had migrations not Ready, and apps-core
+  # was DependencyNotReady for 10 s). Then the ResourceSet may apply it again.
   for k in ${suspended[@]+"${suspended[@]}"}; do
-    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p '{"spec":{"suspend":false}}' >/dev/null
+    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=json -p '[{"op":"remove","path":"/spec/suspend"}]' >/dev/null
+    kubectl -n "$(ks_ns "$k")" annotate kustomization "$k" fluxcd.controlplane.io/reconcile- >/dev/null
   done
   [ "${#orig[@]}" -gt 0 ] && echo "   replicas put back${suspended[*]:+, Flux resumed on ${suspended[*]}}"
 }
@@ -118,7 +125,11 @@ trap 'rc=$?; restore; exit $rc' EXIT
 
 for k in apps-core apps-money-out; do
   if kubectl -n "$(ks_ns "$k")" get kustomization "$k" >/dev/null 2>&1; then
-    kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null && suspended+=("$k")
+    # Frozen for the ResourceSet apps first (it skips objects annotated
+    # reconcile: disabled), or its next apply would take spec.suspend away
+    # and Flux would scale the Deployments back in the middle of the run.
+    kubectl -n "$(ks_ns "$k")" annotate kustomization "$k" --overwrite fluxcd.controlplane.io/reconcile=disabled >/dev/null &&
+      kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null && suspended+=("$k")
   fi
 done
 [ "${#suspended[@]}" -gt 0 ] && echo "   Flux suspended on ${suspended[*]} for the run"
