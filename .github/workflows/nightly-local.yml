@@ -185,6 +185,10 @@ jobs:
         scripts/k8s/money-out-check.sh payouts
         echo "money-out payouts: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+    # After money-out is up: the Gateway partner rows need bank-middleware-c.
+    - name: Negative tests (TRD §11.6, each row refused; the Gateway rows)
+      run: make k8s-negative
+
     - name: Money-out switched off keeps its data, then on again (make k8s-up MONEY_OUT=0, then make k8s-up)
       run: |
         SECONDS=0
@@ -219,7 +223,7 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out partners observability; do
           echo "::group::$ns: pods and events"

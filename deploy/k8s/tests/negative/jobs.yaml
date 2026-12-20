@@ -1,0 +1,387 @@
+# Negative tests (TRD §11.6, plan task K4.3): one Job per row, each passing
+# only when every connection is refused or times out (agnhost connect,
+# 5 s), plus a control Job that must connect: the same probe from namespace
+# default, which has no NetworkPolicy. Applied by scripts/k8s/negative.sh
+# (make k8s-negative), which first drops the targets whose namespace isn't
+# deployed (partners and money-out are off in kind-e2e core) and checks the
+# Gateway rows from the host. Not part of any Flux Kustomization.
+#
+# A refused or timed-out connection counts only when the target is up: the
+# script checks each Service has a ready endpoint first, and agnhost reports
+# a name that doesn't resolve as DNS, never as blocked.
+#
+# agnhost 2.52 (Kubernetes' own e2e image) is pinned by the digest a runner
+# pulled (negative.sh prints each probe's image ID).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: negative-edge-to-data
+  namespace: edge
+  labels:
+    app.kubernetes.io/part-of: negative-tests
+  annotations:
+    negative.ledger/row: A pod in edge -> Postgres, Redis, Kafka
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: negative-test
+        app.kubernetes.io/part-of: negative-tests
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: probe
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
+          fail=0
+          for t in $TARGETS; do
+            if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
+            case "$EXPECT:$got" in
+              blocked:*TIMEOUT*|blocked:*REFUSED*|connected:connected) echo "ok   $t: $(echo $got)";;
+              *) echo "FAIL $t: $(echo $got), want $EXPECT"; fail=1;;
+            esac
+          done
+          exit $fail
+        env:
+        - name: EXPECT
+          value: blocked
+        - name: TARGETS
+          value: ledger-pg-rw.data.svc.cluster.local:5432 redis.data.svc.cluster.local:6379 ledger-kafka-bootstrap.data.svc.cluster.local:9092
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+      nodeSelector:
+        zone: app
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: negative-money-out-to-internet
+  namespace: money-out
+  labels:
+    app.kubernetes.io/part-of: negative-tests
+  annotations:
+    negative.ledger/row: A pod in money-out -> the internet
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: negative-test
+        app.kubernetes.io/part-of: negative-tests
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: probe
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
+          fail=0
+          for t in $TARGETS; do
+            if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
+            case "$EXPECT:$got" in
+              blocked:*TIMEOUT*|blocked:*REFUSED*|connected:connected) echo "ok   $t: $(echo $got)";;
+              *) echo "FAIL $t: $(echo $got), want $EXPECT"; fail=1;;
+            esac
+          done
+          exit $fail
+        env:
+        - name: EXPECT
+          value: blocked
+        - name: TARGETS
+          value: 1.1.1.1:443
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+      nodeSelector:
+        zone: app
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: negative-core-to-bank-sim
+  namespace: core
+  labels:
+    app.kubernetes.io/part-of: negative-tests
+  annotations:
+    negative.ledger/row: A pod in core -> bank-sim-a
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: negative-test
+        app.kubernetes.io/part-of: negative-tests
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: probe
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
+          fail=0
+          for t in $TARGETS; do
+            if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
+            case "$EXPECT:$got" in
+              blocked:*TIMEOUT*|blocked:*REFUSED*|connected:connected) echo "ok   $t: $(echo $got)";;
+              *) echo "FAIL $t: $(echo $got), want $EXPECT"; fail=1;;
+            esac
+          done
+          exit $fail
+        env:
+        - name: EXPECT
+          value: blocked
+        - name: TARGETS
+          value: bank-sim-a.partners.svc.cluster.local:8090
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+      nodeSelector:
+        zone: app
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: negative-data-to-outside
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: negative-tests
+  annotations:
+    negative.ledger/row: A pod in data -> anything outside data but DNS
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: negative-test
+        app.kubernetes.io/part-of: negative-tests
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: probe
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
+          fail=0
+          for t in $TARGETS; do
+            if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
+            case "$EXPECT:$got" in
+              blocked:*TIMEOUT*|blocked:*REFUSED*|connected:connected) echo "ok   $t: $(echo $got)";;
+              *) echo "FAIL $t: $(echo $got), want $EXPECT"; fail=1;;
+            esac
+          done
+          exit $fail
+        env:
+        - name: EXPECT
+          value: blocked
+        - name: TARGETS
+          value: iam-api.core.svc.cluster.local:8080 ledger-api.core.svc.cluster.local:8081 payout-adapter.money-out.svc.cluster.local:8087 loki.observability.svc.cluster.local:3100 bank-sim-a.partners.svc.cluster.local:8090
+            1.1.1.1:443
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
+      nodeSelector:
+        zone: data
+      tolerations:
+      - key: zone
+        operator: Equal
+        value: data
+        effect: NoSchedule
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: negative-control
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: negative-tests
+  annotations:
+    negative.ledger/row: 'Control: the same probe from a namespace without policies sees open paths'
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: negative-test
+        app.kubernetes.io/part-of: negative-tests
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: probe
+        image: registry.k8s.io/e2e-test-images/agnhost:2.52@sha256:b173c7d0ffe3d805d49f4dfe48375169b7b8d2e1feb81783efd61eb9d08042e6
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # TARGETS: host:port ...; EXPECT: blocked (a row of TRD 11.6) or connected (the control).
+          # kindnet's policy agent leaves a pod it doesn't know yet unpoliced, so a
+          # new pod's first connections can pass (K4.3 dry run). Wait until its own
+          # egress refuses the internet, then test.
+          if [ "$EXPECT" = blocked ]; then
+            i=0
+            while /agnhost connect 1.1.1.1:443 --timeout=2s >/dev/null 2>&1; do
+              i=$((i + 1))
+              [ "$i" -ge 30 ] && { echo "FAIL this pod reached 1.1.1.1:443 for 60 s: its zone lets it out, or its NetworkPolicies are not in force"; exit 1; }
+              sleep 2
+            done
+            echo "policies in force (1.1.1.1:443 refused after $i early connections)"
+          fi
+          fail=0
+          for t in $TARGETS; do
+            if out=$(/agnhost connect "$t" --timeout=5s 2>&1); then got=connected; else got="$out"; fi
+            case "$EXPECT:$got" in
+              blocked:*TIMEOUT*|blocked:*REFUSED*|connected:connected) echo "ok   $t: $(echo $got)";;
+              *) echo "FAIL $t: $(echo $got), want $EXPECT"; fail=1;;
+            esac
+          done
+          exit $fail
+        env:
+        - name: EXPECT
+          value: connected
+        - name: TARGETS
+          value: kube-dns.kube-system.svc.cluster.local:53 1.1.1.1:443
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
