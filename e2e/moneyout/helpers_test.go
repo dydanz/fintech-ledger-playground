@@ -381,6 +381,16 @@ func breaker(t *testing.T, bmw, rail string) map[string]any {
 	return nil
 }
 
+// breakerReachesRouting is how long after a breaker change is stored every
+// MOM instance routes by it. It takes two loops in a row: the breaker view
+// refreshes each second (breakers.RunRefresh), and the route-health
+// snapshot, which reads that view, refreshes every MOM_HEALTH_INTERVAL (1s
+// in the e2e stacks); the engine v2's health_gate keeps a route down until
+// its instance's snapshot says otherwise. 1.5s covered only the first: the
+// kind nightly of 2026-12-20 had one MOM still holding A/BIFAST down 1.5s
+// after A was forced closed, and its transfer went to C.
+const breakerReachesRouting = 2500 * time.Millisecond
+
 func waitBreaker(t *testing.T, state string) map[string]any {
 	t.Helper()
 	var b map[string]any
