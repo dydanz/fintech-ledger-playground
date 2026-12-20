@@ -1,0 +1,53 @@
+# Unit test of K4.5's validate and generate policies (plan task K4.5 Step 1):
+# each rule passes a good resource and fails a bad one; a pod outside the app
+# namespaces is skipped. (The CLI reports nothing for a generate rule's
+# excluded namespace; make k8s-admission checks the rule on a cluster.) verify-ledger-images reads GHCR: its test is
+# ../kyverno-images. Run: kyverno test deploy/k8s/policies/tests
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kyverno-rules
+policies:
+- ../../kyverno/require-requests-limits.yaml
+- ../../kyverno/disallow-latest.yaml
+- ../../kyverno/generate-default-deny.yaml
+resources:
+- resources.yaml
+- namespaces.yaml
+results:
+- policy: require-requests-limits
+  rule: requests-and-limits
+  kind: Pod
+  resources: [good, latest, untagged]
+  result: pass
+- policy: require-requests-limits
+  rule: requests-and-limits
+  kind: Pod
+  resources: [no-limits, init-no-requests]
+  result: fail
+- policy: require-requests-limits
+  rule: requests-and-limits
+  kind: Pod
+  resources: [outside]
+  result: skip
+- policy: disallow-latest
+  rule: pinned-image
+  kind: Pod
+  resources: [good, no-limits, init-no-requests]
+  result: pass
+- policy: disallow-latest
+  rule: pinned-image
+  kind: Pod
+  resources: [latest, untagged]
+  result: fail
+- policy: disallow-latest
+  rule: pinned-image
+  kind: Pod
+  resources: [outside]
+  result: skip
+- policy: generate-default-deny
+  rule: default-deny
+  kind: Namespace
+  resources: [forgotten]
+  generatedResource: generated.yaml
+  result: pass

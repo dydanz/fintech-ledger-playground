@@ -12,7 +12,10 @@
 #      zone's nodes, K4.1), and Pod Security restricted on every rendered pod
 #      template in a zone namespace (kyverno apply of
 #      deploy/k8s/policies/pod-security-restricted.yaml);
-#   8. scripts/k8s/netpol.py (the NetworkPolicies allow exactly the flows in
+#   8. Kyverno's requests/limits and no-latest rules over every rendered
+#      overlay (kyverno apply of deploy/k8s/policies/kyverno, K4.5; step 2
+#      runs their unit tests, and the signed-image rule's, which reads GHCR);
+#   9. scripts/k8s/netpol.py (the NetworkPolicies allow exactly the flows in
 #      scripts/k8s/flows.yaml and refuse the negative rows, K4.2).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # platform/mise.toml pins them (`mise -C platform bin-paths`), and
@@ -39,11 +42,12 @@ fail=0
 echo "== kubeconform (Kubernetes $K8S_VERSION)"
 # The app overlays, their test fixtures (deploy/k8s/tests, K3.2), each
 # cluster's Flux entry point (platform/clusters/<env>,
-# K2.3) and the platform's own folders (platform/infrastructure, K3.1).
+# K2.3), the platform's own folders (platform/infrastructure, K3.1) and
+# Kyverno's policies (deploy/k8s/policies/kyverno, K4.5).
 # (A read loop and dirname, not mapfile and find -printf: the Mac's bash 3.2
 # and BSD find have neither.)
 overlays=()
-while IFS= read -r o; do overlays+=("$o"); done < <(find deploy/k8s/overlays deploy/k8s/tests platform/clusters platform/infrastructure -name kustomization.yaml 2>/dev/null | sed 's#/kustomization\.yaml$##' | sort)
+while IFS= read -r o; do overlays+=("$o"); done < <(find deploy/k8s/overlays deploy/k8s/tests deploy/k8s/policies platform/clusters platform/infrastructure -name kustomization.yaml 2>/dev/null | sed 's#/kustomization\.yaml$##' | sort)
 for o in "${overlays[@]}"; do
   if out=$(kustomize build "$o" | kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" -schema-location default -schema-location "$CRD_SCHEMAS" 2>&1); then
     echo "ok   $o: ${out##*$'\n'}"
@@ -95,6 +99,22 @@ for o in "${overlays[@]}"; do
     echo "ok   $o: $(printf '%s\n' "$out" | grep -E '^pass: ' | sed 's/ *$//')"
   else
     printf '%s\n' "$out" | grep -vE 'deprecated|^$'; echo "FAIL $o: Pod Security restricted"; fail=1
+  fi
+done
+
+echo "== Kyverno admission rules (K4.5)"
+# The rules Kyverno enforces in the app namespaces that need no registry
+# (requests and limits, no latest tag), over the files the Pod Security step
+# rendered: a workload that breaks them would be refused when Flux applies
+# it. The signed-image rule reads GHCR: its unit test is
+# deploy/k8s/policies/tests/kyverno-images, its cluster test make
+# k8s-admission.
+for o in "${overlays[@]}"; do
+  f=".local/k8s-lint/$(printf '%s' "$o" | tr '/' '_').yaml"
+  if out=$(kyverno apply deploy/k8s/policies/kyverno/require-requests-limits.yaml deploy/k8s/policies/kyverno/disallow-latest.yaml --resource "$f" --remove-color 2>&1); then
+    echo "ok   $o: $(printf '%s\n' "$out" | grep -E '^pass: ' | sed 's/ *$//')"
+  else
+    printf '%s\n' "$out" | grep -vE 'deprecated|^$'; echo "FAIL $o: Kyverno admission rules"; fail=1
   fi
 done
 

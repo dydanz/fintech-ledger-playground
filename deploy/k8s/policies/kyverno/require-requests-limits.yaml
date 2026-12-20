@@ -1,0 +1,34 @@
+# Every container of a pod in the app namespaces has CPU and memory requests
+# and limits (TRD §12.5, plan task K4.5). Kyverno applies it to the pod
+# controllers too (autogen), so a Deployment or Job without them is refused
+# when Flux applies it, not only when its pods are created.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-requests-limits
+  annotations:
+    policies.kyverno.io/title: Requests and limits
+    policies.kyverno.io/description: >-
+      Every container and init container in core, money-out and partners sets
+      CPU and memory requests and limits.
+spec:
+  background: false
+  rules:
+  - name: requests-and-limits
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+          namespaces: [core, money-out, partners]
+    validate:
+      failureAction: Enforce
+      cel:
+        expressions:
+        - expression: >-
+            object.spec.containers.all(c, has(c.resources) &&
+              has(c.resources.requests) && 'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+              has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits) &&
+            (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.resources) &&
+              has(c.resources.requests) && 'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+              has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits))
+          message: Every container must set CPU and memory requests and limits.

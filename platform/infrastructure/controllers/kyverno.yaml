@@ -1,0 +1,59 @@
+# Kyverno (TRD §12.5, plan task K4.5): admission for the app namespaces. Its
+# policies are deploy/k8s/policies/kyverno, applied by the Flux Kustomization
+# `policies` once this release is Ready (platform/clusters/<env>). The chart's
+# version 3.9.2 is Kyverno 1.19.2, the CLI platform/mise.toml pins for
+# `kyverno test` in make k8s-lint.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyverno
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: kyverno
+  namespace: kyverno
+spec:
+  interval: 12h
+  url: oci://ghcr.io/kyverno/charts/kyverno
+  ref:
+    tag: "3.9.2"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kyverno
+  namespace: kyverno
+spec:
+  interval: 1h
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: kyverno
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  values:
+    # Admission (validate, verify images) and the background controller
+    # (generate: the default-deny of a new namespace). No policy reports and
+    # no cleanup policies: what Audit finds is a PolicyViolation event, and a
+    # kind node has little memory to spare.
+    admissionController:
+      replicas: 1
+    backgroundController:
+      replicas: 1
+    cleanupController:
+      enabled: false
+    reportsController:
+      enabled: false
+    features:
+      admissionReports:
+        enabled: false

@@ -22,7 +22,9 @@ ctx=$(kubectl config current-context 2>/dev/null || true)
 fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
-# A pause image: the server-side dry runs never pull it.
+# A pause image: the server-side dry runs never pull it. Both probe pods set
+# requests and limits, so in the app namespaces only Pod Security judges them
+# (Kyverno requires them there since K4.5).
 PROBE_IMAGE="${PROBE_IMAGE:-registry.k8s.io/pause:3.10}"
 
 zones=()
@@ -80,7 +82,7 @@ PY
 echo "== 3. Pod Security at admission (server-side dry run)"
 for ns in "${zones[@]}"; do
   if priv=$(kubectl -n "$ns" run zones-check-privileged --image="$PROBE_IMAGE" --restart=Never --dry-run=server \
-    --overrides='{"apiVersion":"v1","spec":{"containers":[{"name":"zones-check-privileged","image":"'"$PROBE_IMAGE"'","securityContext":{"privileged":true}}]}}' 2>&1); then
+    --overrides='{"apiVersion":"v1","spec":{"containers":[{"name":"zones-check-privileged","image":"'"$PROBE_IMAGE"'","securityContext":{"privileged":true},"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"cpu":"10m","memory":"16Mi"}}}]}}' 2>&1); then
     bad "$ns: a privileged pod was accepted"
   elif printf '%s' "$priv" | grep -q 'violates PodSecurity "restricted'; then
     ok "$ns refuses a privileged pod: $(printf '%s' "$priv" | grep -o 'violates PodSecurity "restricted[^"]*"' | head -1)"
@@ -88,7 +90,7 @@ for ns in "${zones[@]}"; do
     bad "$ns: a privileged pod was refused, but not by Pod Security: $priv"
   fi
   if good=$(kubectl -n "$ns" run zones-check-restricted --image="$PROBE_IMAGE" --restart=Never --dry-run=server \
-    --overrides='{"apiVersion":"v1","spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65535,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"zones-check-restricted","image":"'"$PROBE_IMAGE"'","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"resources":{"limits":{"cpu":"10m","memory":"16Mi"}}}]}}' 2>&1); then ok "$ns accepts a restricted pod (dry run)"; else bad "$ns refused a restricted pod: $good"; fi
+    --overrides='{"apiVersion":"v1","spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65535,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"zones-check-restricted","image":"'"$PROBE_IMAGE"'","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"cpu":"10m","memory":"16Mi"}}}]}}' 2>&1); then ok "$ns accepts a restricted pod (dry run)"; else bad "$ns refused a restricted pod: $good"; fi
 done
 
 echo "== 4. nothing held back by Pod Security"

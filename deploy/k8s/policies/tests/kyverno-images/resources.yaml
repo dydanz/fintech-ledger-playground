@@ -1,0 +1,44 @@
+# Pods for verify-ledger-images' unit test (kyverno-test.yaml). The digests
+# are iam-api's main image of 2026-12-19: the index images.yml signed (its
+# sigstore bundle is GHCR's referrers tag sha256-bf26826b…), and the index's
+# linux/amd64 manifest, a runnable image nobody signed (cosign signs the
+# digest it is given, not the manifests inside an index).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: signed
+  namespace: core
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/iam-api:main@sha256:bf26826b85b51a383f009cb66920fa912e07773a95857af9ad978c182fbae7e1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unsigned
+  namespace: money-out
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/iam-api@sha256:52457031fad1d9fa9b89fbc3e4bb2c9ca88606d766da239b94a554d311290fff
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-registry
+  namespace: core
+spec:
+  containers:
+  - name: app
+    image: registry.k8s.io/pause:3.10
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unsigned-outside
+  namespace: data
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/iam-api@sha256:52457031fad1d9fa9b89fbc3e4bb2c9ca88606d766da239b94a554d311290fff

@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -156,6 +156,9 @@ k8s-negative: ## Zones' negative tests on the kind cluster: one Job per row of T
 
 k8s-tenant-confined: ## Zone tenants on the kind cluster: each zone's Flux Kustomization runs as its namespace's deployer, which can write nowhere else (scripts/k8s/tenant-confined.sh, K4.4)
 	scripts/k8s/tenant-confined.sh
+
+k8s-admission: ## Kyverno on the kind cluster: unsigned, :latest and limit-less pods refused in the app namespaces, a new namespace gets default-deny (scripts/k8s/admission-check.sh, K4.5)
+	scripts/k8s/admission-check.sh
 
 k8s-smoke: ## the five smokes against the kind cluster, then the leader test (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh

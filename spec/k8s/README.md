@@ -205,7 +205,7 @@ quotas or limits. So a bad commit to one zone's manifests can create nothing
 in another zone or cluster-wide: Flux reports it as forbidden and applies
 nothing of it. The namespaces, with their Pod Security labels, are the
 platform's: `partners` and `money-out` stay, empty, when money-out is off.
-The platform's Kustomizations (`infra-*`, `observability`, `flux-system`)
+The platform's Kustomizations (`infra-*`, `policies`, `observability`, `flux-system`)
 stay in `flux-system` under Flux's own account, and the Gateways in `edge`
 are the platform's (`infra-configs`).
 
@@ -222,6 +222,42 @@ are the platform's (`infra-configs`).
 
 `.github/CODEOWNERS` lists each zone's directories (one owner today; one team
 per line once more people join).
+
+### Admission: Kyverno (K4.5, TRD §12.5)
+
+Kyverno 1.19.2 (`platform/infrastructure/controllers/kyverno.yaml`, chart
+3.9.2) runs the policies in `deploy/k8s/policies/kyverno`, which the Flux
+Kustomization `policies` applies after the operators and before
+`infra-configs`, so before any app pod:
+
+| Policy | Where | What it refuses |
+| :--- | :--- | :--- |
+| `verify-ledger-images` (an `ImageValidatingPolicy`) | `core`, `money-out` | a `ghcr.io/dydanz/*` image that `images.yml` on `main` didn't sign (cosign keyless). Tags are allowed: Kyverno verifies the digest the tag resolves to |
+| `require-requests-limits` | `core`, `money-out`, `partners` | a container without CPU and memory requests and limits, in a pod or in a Deployment, Job, … (Flux's apply fails) |
+| `disallow-latest` | `core`, `money-out`, `partners` | an image tagged `latest`, or untagged |
+| `generate-default-deny` | every new namespace but Kubernetes' and Kyverno's | creates nothing it refuses: the namespace gets the NetworkPolicy `generated-default-deny` (every pod, no flow), kept by Kyverno |
+
+The image rule is `Deny` where the images come from GHCR, and `Audit` where
+they were loaded into kind (`APPS_OVERLAY=ci`, `LOAD_IMAGES=1`: local builds,
+unsigned): Terraform writes `image_verification` to `flux-runtime-info`, and
+the Kustomization `policies` patches the rule with it. An image that fails in
+`Audit` is a `PolicyViolation` event; there are no policy reports (the
+reports and cleanup controllers are off, to save memory).
+
+- `make k8s-lint` runs the unit tests (`deploy/k8s/policies/tests/kyverno-*`,
+  each rule with a resource that passes and one that fails; the image test
+  reads GHCR and Sigstore, so it needs the network) and applies the two
+  registry-free rules to every rendered overlay.
+- `make k8s-admission` (`scripts/k8s/admission-check.sh`, in nightly-local
+  and kind-e2e `core`) checks them on the cluster with server-side dry runs:
+  the running iam-api image admitted; its `linux/amd64` manifest, a real
+  image with no signature (cosign signs the index it is given), refused in
+  `core` and `money-out` (not checked with `Audit`); `:latest`, an untagged
+  image and a pod or Deployment without limits refused; the same images
+  admitted in `data`; a new namespace gets `generated-default-deny`, and gets
+  it back when it is deleted.
+- Inspect: `kubectl get imagevalidatingpolicies,clusterpolicies`;
+  `kubectl get events -A --field-selector reason=PolicyViolation`.
 
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 

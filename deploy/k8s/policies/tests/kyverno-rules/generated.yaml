@@ -1,0 +1,9 @@
+# What generate-default-deny must create in namespace forgotten.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: generated-default-deny
+  namespace: forgotten
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

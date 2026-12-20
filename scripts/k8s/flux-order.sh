@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Checks the reconciliation order on a cluster Flux deployed (plan K3.1,
-# K3.4, K3.6, TRD §7.3): infra-controllers → infra-configs → data →
-# migrations → apps-core, and with money_out enabled (flux-runtime-info)
-# infra-configs → partners → apps-money-out after apps-core.
+# K3.4, K3.6, K4.5, TRD §7.3): infra-controllers → policies →
+# infra-configs → data → migrations → apps-core, and with money_out enabled
+# (flux-runtime-info) infra-configs → partners → apps-money-out after
+# apps-core.
 #   1. waits until apps-core (and apps-money-out) is Ready (WAIT, default
 #      20m), then every step of the chain must be Ready;
 #   2. each step's first object was created after the step before it first
 #      became Ready: the first object is one only that step applies
-#      (namespace edge, namespace data, namespace core, Deployment
+#      (ClusterPolicy disallow-latest, namespace edge, namespace data, namespace core, Deployment
 #      core/iam-api, namespace partners, Deployment money-out/payout-adapter),
 #      and "first Ready" is the earliest firstReconciled of the step's
 #      status.history entries with status ReconciliationSucceeded, or its
@@ -55,14 +56,15 @@ kubectl -n "$(ks_ns "$last")" wait --for=condition=Ready "kustomization/$last" -
 echo "waited ${SECONDS}s"
 flux get kustomizations -A
 
-chain=(infra-controllers infra-configs data migrations apps-core)
+chain=(infra-controllers policies infra-configs data migrations apps-core)
 [ "$last" = apps-money-out ] && chain+=(partners apps-money-out)
 for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
 
 # step, the step before it, the step's first object. The zone namespaces are
 # the platform's (tenants, K4.4), there from the start: a zone's first object
 # is one it deploys.
-rows=("infra-configs infra-controllers namespace edge"
+rows=("policies infra-controllers clusterpolicy disallow-latest"
+      "infra-configs policies namespace edge"
       "data infra-configs -n data statefulset redis"
       "migrations data -n core serviceaccount migrations"
       "apps-core migrations -n core deployment iam-api")

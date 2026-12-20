@@ -1,0 +1,63 @@
+# Only images this repo's images.yml signed on main run in the app namespaces
+# (TRD §12.5, plan task K4.5). images.yml signs with cosign v3 (keyless, the
+# workflow's OIDC identity), whose signatures are sigstore bundles stored as
+# OCI referrers: Kyverno 1.19 reads those with an ImageValidatingPolicy, not
+# with a ClusterPolicy's verifyImages (the "field checked against the pinned
+# Kyverno version" of the TRD's sketch; its CRD serves policies.kyverno.io/v1).
+#
+# validationActions is Deny here. A cluster whose images were loaded into kind
+# (APPS_OVERLAY=ci, LOAD_IMAGES=1: unsigned local builds) turns it to Audit
+# through its Flux Kustomization `policies` (runtime var image_verification,
+# platform/clusters/local/infrastructure.yaml); `make k8s-admission` proves
+# Deny where the images come from GHCR.
+#
+# Tags are allowed (verifyDigest: false): a rollback pin names a
+# main-SHA-TIME tag (platform/clusters/local/image-automation/pins.yaml), and
+# Kyverno verifies the digest the tag resolves to at admission. Pods aren't
+# rewritten to that digest (mutateDigest: false): with images loaded into
+# kind the registry's digest isn't the image the node has.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-ledger-images
+  annotations:
+    policies.kyverno.io/title: Signed ledger images
+    policies.kyverno.io/description: >-
+      A pod in core or money-out runs ghcr.io/dydanz images only if they are
+      signed by .github/workflows/images.yml on main.
+spec:
+  validationActions: [Deny]
+  # A pod waits for GHCR and Sigstore: up to 20 s (default 10), then it is
+  # refused, not let through.
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 20
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values: [core, money-out]
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [pods]
+  matchImageReferences:
+  - glob: ghcr.io/dydanz/*
+  validationConfigurations:
+    required: true
+    verifyDigest: false
+    mutateDigest: false
+  attestors:
+  - name: images-yml-on-main
+    cosign:
+      keyless:
+        identities:
+        - issuer: https://token.actions.githubusercontent.com
+          subject: https://github.com/dydanz/fintech-ledger-playground/.github/workflows/images.yml@refs/heads/main
+  validations:
+  - expression: >-
+      images.containers.map(image, verifyImageSignatures(image, [attestors["images-yml-on-main"]])).all(e, e > 0)
+      && images.initContainers.map(image, verifyImageSignatures(image, [attestors["images-yml-on-main"]])).all(e, e > 0)
+    message: Every ghcr.io/dydanz image must be signed by images.yml on main (cosign keyless).
