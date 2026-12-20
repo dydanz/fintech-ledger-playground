@@ -263,7 +263,7 @@ func TestPinWithNoPossibleRouteFailsAtOnce(t *testing.T) {
 // dispatch. The dispatcher, finding no route left, defers instead of
 // failing, and dispatches through the pinned route once its breaker closes.
 func TestDeferredWhenPinnedBreakerOpensBeforeDispatch(t *testing.T) {
-	e := newDeferEnv(t, deferRoutes, policy.Defer, dopts{breaker: breakerCfg()})
+	e := newDeferEnv(t, deferRoutes, policy.Defer, dopts{breaker: staysOpen()})
 	id := e.receiveOrigin("payments", "750965.00")
 	if err := e.router.Run(e.ctx); err != nil {
 		t.Fatal(err)
@@ -295,7 +295,7 @@ func TestDeferredWhenPinnedBreakerOpensBeforeDispatch(t *testing.T) {
 // to bmw-d, whose breaker then opens before the dispatch. It waits for
 // bmw-d (never trying bmw-c again, though bmw-c is up), then is paid there.
 func TestDeferredAfterFailoverNeverRetriesTriedRoute(t *testing.T) {
-	e := newDeferEnv(t, deferRoutes, policy.Defer, dopts{breaker: breakerCfg()}, "bmw-c", "bmw-d")
+	e := newDeferEnv(t, deferRoutes, policy.Defer, dopts{breaker: staysOpen()}, "bmw-c", "bmw-d")
 	e.banks["bmw-c"].answers = []contract.BankResult{railDown}
 	id := e.receiveOrigin("payments", "750965.00")
 	if err := e.router.Run(e.ctx); err != nil {
