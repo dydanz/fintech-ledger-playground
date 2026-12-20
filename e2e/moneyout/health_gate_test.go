@@ -93,8 +93,22 @@ func TestOrch_06_DegradedBankAvoidedBeforeBreaker(t *testing.T) {
 			t.Fatalf("A/BIFAST never degraded: %s %s", s, why)
 		}
 	}
-	if s, why := routeState(t, "bank-middleware-a/RTOL"); s != "degraded" || why != "bank_degraded" {
-		t.Fatalf("A/RTOL %s %s, want degraded bank_degraded", s, why)
+	// RTOL's change is a separate write, made in the same refresh as
+	// BIFAST's but by whichever instance got there first. The instance that
+	// answers here may have read the rows between that instance's two
+	// writes, or lost the compare-and-set on RTOL; either way its view shows
+	// RTOL as stored until its next refresh (snapshot.go: "seen next time").
+	// So wait for it, as for BIFAST, rather than read it once: on PR #261's
+	// compose run one instance wrote both 1.4 ms apart and the other still
+	// answered RTOL healthy.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		s, why := routeState(t, "bank-middleware-a/RTOL")
+		if s == "degraded" && why == "bank_degraded" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("A/RTOL %s %s, want degraded bank_degraded", s, why)
+		}
 	}
 	time.Sleep(1500 * time.Millisecond) // every instance's snapshot
 
