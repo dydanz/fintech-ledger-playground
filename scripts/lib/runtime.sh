@@ -82,7 +82,11 @@ for k in ("livenessProbe", "readinessProbe", "startupProbe", "ports"):
 c.update(args=sys.argv[1:], stdin=True, stdinOnce=True, tty=False)
 spec.update(containers=[c], restartPolicy="Never")
 print(json.dumps({"apiVersion": "v1", "spec": spec}))' "$@")
+  # Labelled SVC-cli: the zone's NetworkPolicies (K4.2) allow it what the
+  # command needs; SVC's own label would put it behind SVC's Service and
+  # under its ReplicaSet.
   kubectl -n "$K8S_NAMESPACE" run "$pod" --quiet --rm -i --restart=Never \
+    --labels="app.kubernetes.io/name=$svc-cli" \
     --image="$(kubectl -n "$K8S_NAMESPACE" get deployment "$svc" -o jsonpath='{.spec.template.spec.containers[0].image}')" \
     --overrides="$overrides" --pod-running-timeout=2m
 }

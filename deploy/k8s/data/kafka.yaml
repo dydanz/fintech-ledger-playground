@@ -75,6 +75,21 @@ spec:
       port: 9092
       type: internal
       tls: false
+      # Strimzi turns these into the listener's NetworkPolicy (K4.2, TRD
+      # §11.3): the Kafka clients only.
+      networkPolicyPeers:
+      - namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: core}
+        podSelector:
+          matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [ledger-worker, fraud-engine]}
+      - namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: money-out}
+        podSelector:
+          matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: In
+            values: [payout-adapter, money-out-middleware, money-out-middleware-2, bank-middleware-c, bank-middleware-d]
     config:
       auto.create.topics.enable: false
       offsets.topic.replication.factor: 1

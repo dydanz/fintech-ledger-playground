@@ -85,7 +85,9 @@ JSON
   # runs to the end, then its whole log is read.
   local phase="" code started
   kubectl -n "$ns" delete pod "$name" --ignore-not-found >/dev/null 2>&1
-  kubectl -n "$ns" run "$name" --quiet --restart=Never --image="$K6_IMAGE" --overrides="$overrides" >/dev/null || return 1
+  # The label is the name the NetworkPolicies allow (K4.2: money-out-check-load
+  # is a payments client; partners has no policies).
+  kubectl -n "$ns" run "$name" --quiet --restart=Never --image="$K6_IMAGE" --labels="app.kubernetes.io/name=$name" --overrides="$overrides" >/dev/null || return 1
   started=$SECONDS
   until [ "$phase" = Succeeded ] || [ "$phase" = Failed ] || [ $((SECONDS - started)) -gt "$K6_TIMEOUT" ]; do
     sleep 2

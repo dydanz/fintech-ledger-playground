@@ -86,6 +86,10 @@ module "flux" {
     # The money-out component and the bank simulators (K3.6; overlays/ci has
     # them since K3.7, for the e2e suite on Kubernetes).
     { money_out = var.money_out ? "enabled" : "disabled" },
+    # Where traffic from outside the pod network comes from: the NetworkPolicies
+    # of the kind clusters let the Gateways and the host's NodePorts in from
+    # it (deploy/k8s/components/kind-node-network, K4.2).
+    module.cluster.node_cidr == null ? {} : { kind_node_cidr = module.cluster.node_cidr },
   )
 
   # The secret store first (seed-secrets.tf): the ClusterSecretStore Flux

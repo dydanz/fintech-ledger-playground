@@ -1,0 +1,86 @@
+# The flows the zones allow (TRD §11.3) and the ones they must refuse
+# (§11.6), checked against the rendered NetworkPolicies by
+# scripts/k8s/netpol.py (make k8s-lint; plan task K4.2). Endpoints are
+# <namespace>/<workload> (or node, api-server, internet; see netpol.py);
+# wildcards as in shell patterns (`each: true`: the flow must hold from
+# every zone pod the source matches). A flow the policies allow and this file
+# doesn't list fails the check, and so does a listed flow (without
+# wildcards) they don't allow. Each side is also judged alone: a zone's
+# ingress or egress rule that would admit an unlisted flow fails the check
+# even when the other end's policy blocks it.
+allow:
+# Every pod: cluster DNS.
+- {from: "*", to: kube-system/kube-dns, ports: 53, each: true}
+
+# The Gateways (on kind: from a node, deploy/k8s/components/kind-node-network).
+- {from: node, to: core/iam-api, ports: 8080}             # public
+- {from: node, to: core/ledger-console, ports: 8090}      # ops
+- {from: node, to: money-out/bank-middleware-c, ports: 8086}  # partner (/callbacks/bank-c)
+# Elsewhere the Gateways' proxies run in namespace edge, whose egress
+# (default-deny, DNS) holds them until a cloud environment opens it.
+- {from: edge/*, to: core/iam-api, ports: 8080}
+- {from: edge/*, to: core/ledger-console, ports: 8090}
+- {from: edge/*, to: money-out/bank-middleware-c, ports: 8086}
+
+# core
+- {from: core/ledger-console, to: core/iam-api, ports: 8080}
+- {from: [core/fraud-engine, core/ledger-console], to: core/ledger-api, ports: 8081}
+- {from: [core/iam-api, core/iam-api-cli, core/ledger-api, core/ledger-worker, core/migrate-core, core/migrate-money-out],
+   to: data/ledger-pg, ports: 5432}
+- {from: [core/iam-api, core/iam-api-cli, core/ledger-api, core/fraud-engine, core/ledger-console], to: data/redis, ports: 6379}
+- {from: [core/ledger-worker, core/fraud-engine], to: data/ledger-kafka, ports: 9092}
+- {from: core/ledger-worker, to: data/archive-store, ports: 7070}
+- {from: core/ledger-console, to: observability/loki, ports: 3100}
+
+# money-out
+- {from: [money-out/payout-adapter, money-out/money-out-middleware, money-out/money-out-middleware-2],
+   to: core/ledger-api, ports: 8081}
+- {from: [money-out/payout-adapter, money-out/money-out-middleware, money-out/money-out-middleware-2],
+   to: data/ledger-pg, ports: 5432}
+- {from: [money-out/payout-adapter, money-out/money-out-middleware, money-out/money-out-middleware-2,
+          money-out/bank-middleware-c, money-out/bank-middleware-d],
+   to: data/ledger-kafka, ports: 9092}
+- {from: [money-out/money-out-middleware, money-out/money-out-middleware-2],
+   to: [money-out/bank-middleware-a, money-out/bank-middleware-b, money-out/bank-middleware-c, money-out/bank-middleware-d],
+   ports: 8086}
+- {from: "money-out/bank-middleware-?", to: "partners/bank-sim-?", ports: 8090}  # until the egress gateway (K5.3)
+# scripts/k8s/money-out-check.sh's load pod, a payments client.
+- {from: money-out/money-out-check-load, to: [core/iam-api], ports: 8080}
+- {from: money-out/money-out-check-load, to: [core/ledger-api], ports: 8081}
+- {from: money-out/money-out-check-load, to: [money-out/payout-adapter], ports: 8087}
+
+# data: among themselves; the operators' agents to the API server; the
+# operators and Prometheus in; the host's NodePorts (local).
+- {from: "data/*", to: "data/*", ports: "*"}
+- {from: [data/ledger-pg, data/ledger-kafka, data/ledger-entity-operator], to: api-server, ports: 6443}
+- {from: cnpg-system/cloudnative-pg, to: data/ledger-pg, ports: 8000}
+- {from: observability/prometheus, to: data/ledger-pg, ports: 9187}
+- {from: strimzi-system/strimzi-cluster-operator, to: data/ledger-kafka, ports: [9091, 8443]}
+- {from: node, to: data/ledger-pg, ports: 5432}
+- {from: node, to: data/redis, ports: 6379}
+- {from: node, to: data/ledger-kafka, ports: 9094}
+
+# observability: among themselves; the API server; Prometheus's PodMonitors.
+- {from: "observability/*", to: "observability/*", ports: "*"}
+- {from: "observability/*", to: api-server, ports: 6443}
+- {from: observability/prometheus, to: [flux-system/source-controller, cnpg-system/cloudnative-pg], ports: 8080}
+- {from: observability/prometheus, to: kube-system/kube-dns, ports: 9153}   # CoreDNS metrics
+- {from: observability/prometheus, to: node, ports: 10250}                # the kubelets
+
+# TRD §11.6: each must be refused, every port of the target.
+deny:
+- row: edge -> the data stores
+  from: [edge/probe]
+  to: [data/ledger-pg, data/redis, data/ledger-kafka]
+- row: money-out -> the internet
+  from: [money-out/probe, money-out/payout-adapter, money-out/money-out-middleware, money-out/bank-middleware-a]
+  to: [internet]
+- row: core -> bank-sim-a
+  from: [core/probe, core/iam-api, core/ledger-api, core/ledger-worker, core/fraud-engine, core/ledger-console]
+  to: [partners/bank-sim-a]
+- row: data -> outside data but DNS
+  from: [data/probe, data/ledger-pg, data/redis, data/archive-store, data/ledger-kafka]
+  to: [core/iam-api, core/ledger-api, money-out/payout-adapter, observability/loki, partners/bank-sim-a, internet]
+- row: Gateway public -> ledger-api (on kind, from a node)
+  from: [node]
+  to: [core/ledger-api, core/fraud-engine, core/ledger-worker, money-out/payout-adapter, money-out/money-out-middleware]

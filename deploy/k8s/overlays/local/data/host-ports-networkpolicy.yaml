@@ -1,0 +1,34 @@
+# host-ports.yaml through the zone's default-deny (K4.2): a NodePort arrives
+# from the kind network (the node it lands on, or the network's gateway when
+# the pod is on that node), whose range Terraform writes to flux-runtime-info
+# as kind_node_cidr (Flux substitutes it; the Kafka listener `host` has the
+# same peer). Local only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: host-ports-redis
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: redis}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: ${kind_node_cidr:=127.0.0.1/32}
+    ports:
+    - {port: 6379, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: host-ports-postgres
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: ledger-pg}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: ${kind_node_cidr:=127.0.0.1/32}
+    ports:
+    - {port: 5432, protocol: TCP}

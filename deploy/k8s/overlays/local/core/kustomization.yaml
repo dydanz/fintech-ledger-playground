@@ -13,6 +13,8 @@ kind: Kustomization
 namespace: core
 resources:
 - ../../../base
+components:
+- ../../../components/kind-node-network
 images:
 - name: ghcr.io/dydanz/iam-api
   newTag: main

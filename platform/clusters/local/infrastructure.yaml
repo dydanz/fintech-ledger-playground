@@ -57,3 +57,8 @@ spec:
   timeout: 10m
   prune: true
   wait: true
+  # kind_node_cidr: the kubelets Prometheus scrapes (its NetworkPolicy).
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info

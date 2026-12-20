@@ -7,6 +7,7 @@ kind: Kustomization
 namespace: observability
 resources:
 - namespace.yaml
+- networkpolicies.yaml
 - loki.yaml
 - alloy.yaml
 - grafana.yaml

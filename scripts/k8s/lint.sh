@@ -11,7 +11,9 @@
 #   7. scripts/k8s/zones.py (zone namespaces restricted, every workload on its
 #      zone's nodes, K4.1), and Pod Security restricted on every rendered pod
 #      template in a zone namespace (kyverno apply of
-#      deploy/k8s/policies/pod-security-restricted.yaml).
+#      deploy/k8s/policies/pod-security-restricted.yaml);
+#   8. scripts/k8s/netpol.py (the NetworkPolicies allow exactly the flows in
+#      scripts/k8s/flows.yaml and refuse the negative rows, K4.2).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # platform/mise.toml pins them (`mise -C platform bin-paths`), and
 # .github/workflows/k8s-manifests.yml installs the same versions.
@@ -95,6 +97,9 @@ for o in "${overlays[@]}"; do
     printf '%s\n' "$out" | grep -vE 'deprecated|^$'; echo "FAIL $o: Pod Security restricted"; fail=1
   fi
 done
+
+echo "== NetworkPolicies (K4.2)"
+python3 scripts/k8s/netpol.py || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"

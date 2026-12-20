@@ -48,3 +48,8 @@ output "cluster_ca_certificate" {
   value       = kind_cluster.this.cluster_ca_certificate
   sensitive   = true
 }
+
+output "node_cidr" {
+  description = "The kind Docker network's IPv4 range (nodes, cloud-provider-kind's proxies, the host's gateway). null if it has none."
+  value       = one([for c in data.docker_network.kind.ipam_config : c.subnet if can(cidrnetmask(c.subnet))])
+}

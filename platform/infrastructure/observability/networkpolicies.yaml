@@ -1,0 +1,117 @@
+# Zone observability (TRD §11.2, §11.3; plan task K4.2). Its pods talk among
+# themselves (Alloy and Grafana -> Loki, Grafana -> Prometheus, Prometheus ->
+# kube-state-metrics and the operator) and to the API server (Alloy reads the
+# pods' logs through it; Prometheus discovers its targets; the operator and
+# kube-state-metrics watch). From outside: ledger-console -> Loki. Out:
+# Prometheus scrapes its PodMonitors (Flux, CNPG's operator and instances),
+# CoreDNS and the kubelets (the chart's ServiceMonitors).
+# Everything else is denied, in both directions.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: same-namespace
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {}
+  egress:
+  - to:
+    - podSelector: {}
+---
+# The Service 10.96.0.1:443 is matched after its DNAT, on the API server's
+# port (kind: 6443).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-api-server
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - ports:
+    - {port: 6443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-from-ledger-console
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: loki}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-console}
+    ports:
+    - {port: 3100, protocol: TCP}
+---
+# The PodMonitors in prometheus.yaml: Flux's controllers (http-prom, 8080),
+# CNPG's operator (metrics, 8080) and the ledger-pg instances (metrics, 9187).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-scrapes
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: prometheus}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: flux-system}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: cnpg-system}
+    ports:
+    - {port: 8080, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: data}
+      podSelector:
+        matchLabels: {cnpg.io/cluster: ledger-pg}
+    ports:
+    - {port: 9187, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 9153, protocol: TCP}
+  # The kubelets (the chart's kubelet ServiceMonitor), on the nodes' own
+  # addresses: on kind the kind network, which Terraform passes as the Flux
+  # variable kind_node_cidr (flux-runtime-info).
+  - to:
+    - ipBlock:
+        cidr: ${kind_node_cidr:=127.0.0.1/32}
+    ports:
+    - {port: 10250, protocol: TCP}

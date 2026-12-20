@@ -43,3 +43,8 @@ output "registry" {
   description = "Local registry address."
   value       = module.cluster.registry
 }
+
+output "node_cidr" {
+  description = "The kind network's IPv4 range."
+  value       = module.cluster.node_cidr
+}

@@ -117,6 +117,18 @@ resource "docker_container" "registry" {
   depends_on = [kind_cluster.this]
 }
 
+# The kind network's IPv4 range, for the NetworkPolicies (K4.2): traffic from
+# outside the pod network reaches the pods from a node's address on it.
+# cloud-provider-kind's Gateway proxies arrive from the control-plane node and
+# a NodePort from the host from the network's gateway or a node, and node
+# addresses change from one cluster to the next, so the policies take the
+# whole range (output node_cidr, Flux variable kind_node_cidr).
+data "docker_network" "kind" {
+  name = "kind"
+
+  depends_on = [kind_cluster.this]
+}
+
 resource "docker_image" "cloud_provider_kind" {
   name         = var.cloud_provider_kind_image
   keep_locally = true
