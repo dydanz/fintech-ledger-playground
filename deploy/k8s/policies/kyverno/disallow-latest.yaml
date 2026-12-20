@@ -1,0 +1,40 @@
+# No `:latest` and no untagged image in the app namespaces (TRD §12.5, plan
+# task K4.5): an image is named by a tag other than latest or by a digest.
+# Pods from images.yml's images run main@digest (image automation, K3.5).
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest
+  annotations:
+    policies.kyverno.io/title: No latest tag
+    policies.kyverno.io/description: >-
+      Every container and init container in core, money-out and partners names
+      its image by a tag other than latest, or by a digest.
+spec:
+  background: false
+  rules:
+  - name: pinned-image
+    match:
+      any:
+      - resources:
+          kinds: [Pod]
+          namespaces: [core, money-out, partners]
+          # Not DELETE: a deletion has no object to judge, and the CEL
+          # expression would deny it (the ReplicaSet couldn't remove pods).
+          operations: [CREATE, UPDATE]
+    validate:
+      failureAction: Enforce
+      cel:
+        variables:
+        - name: images
+          expression: >-
+            object.spec.containers.map(c, c.image) +
+            (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+        expressions:
+        # The tag is what follows the last ':' after the last '/' (a
+        # registry's port has a '/' after it), unless a digest is given.
+        - expression: >-
+            variables.images.all(i, i.contains('@sha256:') ||
+              (i.split('/')[size(i.split('/')) - 1].contains(':') &&
+               i.split('/')[size(i.split('/')) - 1].split(':')[1] != 'latest'))
+          message: Every image must have a tag other than latest, or a digest.

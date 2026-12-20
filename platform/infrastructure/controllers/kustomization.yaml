@@ -12,3 +12,4 @@ resources:
 - cloudnative-pg.yaml
 - strimzi.yaml
 - external-secrets.yaml
+- kyverno.yaml

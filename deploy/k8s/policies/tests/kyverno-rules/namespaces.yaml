@@ -1,0 +1,5 @@
+# The namespace for generate-default-deny's unit test.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: forgotten

@@ -1,0 +1,27 @@
+# Unit test of verify-ledger-images (plan task K4.5 Step 1): the signed index
+# passes, the unsigned manifest fails, a pod whose only image is from another
+# registry passes (no image to verify), and the unsigned manifest in namespace
+# data isn't matched at all (the CLI reports no result for it). It reads GHCR and Sigstore,
+# so it needs the network (the k8s-manifests runner has it).
+# Run: kyverno test deploy/k8s/policies/tests
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kyverno-images
+policies:
+- ../../kyverno/verify-ledger-images.yaml
+resources:
+- resources.yaml
+results:
+- policy: verify-ledger-images
+  kind: Pod
+  resources: [signed]
+  result: pass
+- policy: verify-ledger-images
+  kind: Pod
+  resources: [unsigned]
+  result: fail
+- policy: verify-ledger-images
+  kind: Pod
+  resources: [other-registry]
+  result: pass

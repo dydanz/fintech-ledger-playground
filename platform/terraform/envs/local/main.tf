@@ -37,6 +37,9 @@ terraform {
 locals {
   # platform/terraform/envs/local -> the repository root.
   repo = abspath("${path.root}/../../../..")
+  # The app images are GHCR's (main@digest, signed by images.yml) unless they
+  # were loaded into kind: the ci overlay, or LOAD_IMAGES=1.
+  images_from_ghcr = var.image_automation && coalesce(var.apps_overlay, "local") == "local"
 }
 
 module "cluster" {
@@ -82,7 +85,11 @@ module "flux" {
     var.apps_overlay == null ? {} : { apps_overlay = var.apps_overlay },
     # Images follow GHCR's main digests unless they were loaded into kind
     # (ci overlay, LOAD_IMAGES=1): platform/clusters/local/apps.yaml.
-    { image_automation = var.image_automation && coalesce(var.apps_overlay, "local") == "local" ? "enabled" : "disabled" },
+    { image_automation = local.images_from_ghcr ? "enabled" : "disabled" },
+    # Kyverno's signed-image rule (deploy/k8s/policies/kyverno, K4.5) refuses
+    # unsigned images where they come from GHCR, and only reports them where
+    # they were loaded into kind (local builds carry no signature).
+    { image_verification = local.images_from_ghcr ? "Deny" : "Audit" },
     # The money-out component and the bank simulators (K3.6; overlays/ci has
     # them since K3.7, for the e2e suite on Kubernetes).
     { money_out = var.money_out ? "enabled" : "disabled" },

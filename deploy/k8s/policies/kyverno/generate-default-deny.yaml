@@ -1,0 +1,36 @@
+# A namespace created after Kyverno starts closed (TRD §12.5, plan task K4.5):
+# it gets a NetworkPolicy that selects every pod and allows nothing, so a
+# forgotten namespace has no flows until someone writes them (TRD §11.3). The
+# zones have their own default-deny from K4.2; this one is named apart, and
+# adds nothing where allow policies exist (NetworkPolicies are additive).
+# Kyverno keeps it (synchronize): deleting it brings it back.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: generate-default-deny
+  annotations:
+    policies.kyverno.io/title: Default deny for new namespaces
+    policies.kyverno.io/description: >-
+      Every new namespace, apart from Kubernetes' and Kyverno's own, gets the
+      NetworkPolicy generated-default-deny.
+spec:
+  rules:
+  - name: default-deny
+    match:
+      any:
+      - resources:
+          kinds: [Namespace]
+    exclude:
+      any:
+      - resources:
+          names: [kube-system, kube-public, kube-node-lease, kyverno]
+    generate:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      name: generated-default-deny
+      namespace: "{{request.object.metadata.name}}"
+      synchronize: true
+      data:
+        spec:
+          podSelector: {}
+          policyTypes: [Ingress, Egress]

@@ -82,6 +82,7 @@ spec:
             cpu: 10m
             memory: 16Mi
           limits:
+            cpu: 100m
             memory: 64Mi
       nodeSelector:
         zone: app
@@ -156,6 +157,7 @@ spec:
             cpu: 10m
             memory: 16Mi
           limits:
+            cpu: 100m
             memory: 64Mi
       nodeSelector:
         zone: app
@@ -230,6 +232,7 @@ spec:
             cpu: 10m
             memory: 16Mi
           limits:
+            cpu: 100m
             memory: 64Mi
       nodeSelector:
         zone: app
@@ -305,6 +308,7 @@ spec:
             cpu: 10m
             memory: 16Mi
           limits:
+            cpu: 100m
             memory: 64Mi
       nodeSelector:
         zone: data
@@ -384,4 +388,5 @@ spec:
             cpu: 10m
             memory: 16Mi
           limits:
+            cpu: 100m
             memory: 64Mi

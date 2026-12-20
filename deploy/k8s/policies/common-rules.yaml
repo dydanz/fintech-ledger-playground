@@ -1,7 +1,10 @@
-# The baseline every app workload meets (TRD §8.2, §12.2). K1.3 runs it only
-# as a unit check (`kyverno test deploy/k8s/policies/tests`, in make k8s-lint);
-# K4.5 installs Kyverno and enforces it at admission, scoped to the app
-# namespaces (the data stores in `data` run on operators since K3.2).
+# The baseline every app workload meets (TRD §8.2, §12.2), as a unit check
+# (`kyverno test deploy/k8s/policies/tests`, in make k8s-lint; K1.3). On a
+# cluster its rules are enforced elsewhere: non-root, no privilege
+# escalation, capabilities dropped and seccomp by Pod Security restricted in
+# the zone namespaces (K4.1), limits (with requests) by Kyverno's
+# require-requests-limits in the app namespaces (deploy/k8s/policies/kyverno,
+# K4.5). The read-only root filesystem is checked here only.
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:

@@ -1,0 +1,91 @@
+# Pods for the K4.5 rules' unit test (kyverno-test.yaml): each rule has a
+# pod that passes and one that fails, and one out of its namespaces.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good
+  namespace: core
+spec:
+  initContainers:
+  - name: init
+    image: ghcr.io/dydanz/ledger-migrations:main@sha256:f3e012ef9298b915842b089a8343aada7e00f02fe70d2fafe455a1b47ea76252
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/iam-api:main-0123abc-1766000000
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+  - name: sidecar
+    image: localhost:5001/tools/probe:3.10
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-limits
+  namespace: money-out
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/payout-adapter:main
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-no-requests
+  namespace: partners
+spec:
+  initContainers:
+  - name: init
+    image: ghcr.io/dydanz/bank-simulator:main
+    resources:
+      limits: {cpu: 100m, memory: 64Mi}
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/bank-simulator:main
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest
+  namespace: core
+spec:
+  containers:
+  - name: app
+    image: ghcr.io/dydanz/iam-api:latest
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: untagged
+  namespace: money-out
+spec:
+  containers:
+  - name: app
+    image: localhost:5001/tools/probe
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: outside
+  namespace: data
+spec:
+  containers:
+  - name: app
+    image: registry.k8s.io/pause:latest

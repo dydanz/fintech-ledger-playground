@@ -1,6 +1,7 @@
 # The platform part of the reconciliation order (TRD §7.3): the operators,
-# then the cluster-wide config that needs them. Each step starts only when the
-# one before is healthy (dependsOn + wait: every object it applies Ready).
+# then Kyverno's policies (K4.5), then the cluster-wide config that needs
+# them. Each step starts only when the one before is healthy (dependsOn +
+# wait: every object it applies Ready).
 # Source: ledger-app (sources/ledger.yaml), which follows sync_ref like Flux.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -18,6 +19,39 @@ spec:
   prune: true
   wait: true
 ---
+# Kyverno's policies (TRD §12.5, plan task K4.5), before anything that runs
+# pods in the app namespaces: infra-configs waits for it, and data, the apps
+# and observability come after infra-configs. The image rule is Deny unless
+# the images were loaded into kind (runtime var image_verification, from
+# Terraform: Audit with APPS_OVERLAY=ci or LOAD_IMAGES=1, whose local builds
+# carry no signature).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: policies
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-controllers
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./deploy/k8s/policies/kyverno
+  interval: 1h
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+  patches:
+  - target:
+      group: policies.kyverno.io
+      kind: ImageValidatingPolicy
+      name: verify-ledger-images
+    patch: |
+      - op: replace
+        path: /spec/validationActions
+        value: ["${image_verification:=Deny}"]
+---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -26,6 +60,7 @@ metadata:
 spec:
   dependsOn:
   - name: infra-controllers
+  - name: policies
   sourceRef:
     kind: GitRepository
     name: ledger-app

@@ -1,0 +1,12 @@
+# Kyverno's policies (TRD §12.5, plan task K4.5), applied by the Flux
+# Kustomization `policies` after infra-controllers, before everything that
+# runs pods in the app namespaces (platform/clusters/<env>/infrastructure.yaml).
+# Unit tests: deploy/k8s/policies/tests/kyverno-* (make k8s-lint); on a
+# cluster: make k8s-admission.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- verify-ledger-images.yaml
+- require-requests-limits.yaml
+- disallow-latest.yaml
+- generate-default-deny.yaml
