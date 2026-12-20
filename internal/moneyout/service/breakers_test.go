@@ -24,7 +24,10 @@ func breakerCfg() *breaker.Config {
 // that need A's breaker still OPEN after openA. With 300 ms, a slow run (the
 // whole integration suite at once, on a CI runner beside a kind cluster)
 // half-opened it first and A got the probe: TestBreakerOpensAndNewTransfersRouteAround
-// on compose, TestBreakerRefusalGivesPlaceBack on a runner.
+// on compose, TestBreakerRefusalGivesPlaceBack on a runner. The same goes
+// for a breaker forced OPEN (Force records OpenedAt; the cool-down then
+// runs as for any other open): TestDeferredAfterFailoverNeverRetriesTriedRoute
+// paid through bmw-d on a runner after five job rounds took over 300 ms.
 func staysOpen() *breaker.Config {
 	cfg := breakerCfg()
 	cfg.Cooldown = time.Minute
