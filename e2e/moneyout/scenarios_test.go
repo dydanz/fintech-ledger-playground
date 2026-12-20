@@ -574,14 +574,14 @@ func TestRunbook_ForceBreaker(t *testing.T) {
 	}
 	force("OPEN")
 	waitBreaker(t, "OPEN")
-	time.Sleep(1500 * time.Millisecond) // every instance's breaker view refreshes each second
+	time.Sleep(breakerReachesRouting)
 	_, v := send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED")
 	if !strings.HasPrefix(who(v)[0], "c:") {
 		t.Fatalf("with A forced open: %v", who(v))
 	}
 	force("CLOSED")
 	waitBreaker(t, "CLOSED")
-	time.Sleep(1500 * time.Millisecond) // every instance's breaker view refreshes each second
+	time.Sleep(breakerReachesRouting)
 	_, v = send(t, "1000000.00", "022", 30, "SUCCEEDED", "FAILED")
 	if !slices.Equal(who(v), []string{"a:SUCCEEDED"}) {
 		t.Fatalf("with A forced closed: %v", who(v))

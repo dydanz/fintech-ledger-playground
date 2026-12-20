@@ -310,23 +310,36 @@ func TestFullPoolDoesNotStarveOtherBanks(t *testing.T) {
 	}
 	// The transfer that found the pool full is pushed back a little
 	// (poolRecheck), so the next runs don't spin on it; the batch (2) left
-	// the other two untouched.
-	waiting := 0
-	for _, id := range slow {
-		tr, _, err := e.store.GetTransfer(e.ctx, id)
-		if err != nil {
-			t.Fatal(err)
+	// the other two untouched. RunDispatch returns after runWait whether or
+	// not each transfer's transaction has committed (O5.3), so wait until
+	// both of the batch's have: on a loaded runner with -race one took longer
+	// than runWait and the check read it before its commit.
+	var waiting, started int
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		waiting, started = 0, 0
+		for _, id := range slow {
+			tr, _, err := e.store.GetTransfer(e.ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(e.attempts(id)) > 0 {
+				started++
+				continue
+			}
+			if tr.NextDispatchAt == nil {
+				continue
+			}
+			waiting++
+			if !tr.NextDispatchAt.After(time.Now()) {
+				t.Fatalf("transfer %s waiting for C's pool has next_dispatch_at %v, want later than now", id, tr.NextDispatchAt)
+			}
 		}
-		if len(e.attempts(id)) > 0 || tr.NextDispatchAt == nil {
-			continue
-		}
-		waiting++
-		if !tr.NextDispatchAt.After(time.Now()) {
-			t.Fatalf("transfer %s waiting for C's pool has next_dispatch_at %v, want later than now", id, tr.NextDispatchAt)
+		if waiting+started >= 2 || time.Now().After(end) {
+			break
 		}
 	}
-	if waiting != 1 {
-		t.Fatalf("%d transfers to C pushed back after the first run, want 1 (batch 2, pool 1)", waiting)
+	if waiting != 1 || started != 1 {
+		t.Fatalf("after the first run: %d transfers to C pushed back and %d started, want 1 and 1 (batch 2, pool 1)", waiting, started)
 	}
 	var fast []string
 	for range 2 {
