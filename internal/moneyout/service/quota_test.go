@@ -152,7 +152,7 @@ func TestQuotaClaimRace(t *testing.T) {
 // whose breaker then refuses gives its count back in the same transaction.
 func TestQuotaAmountCapAndBreakerGivesBack(t *testing.T) {
 	e := newDispatchEnv(t, dopts{routes: quotaRoutes("{daily_amount: 250000}"),
-		mode: service.RoutingActive, health: &liveHealth{}, breaker: breakerCfg()})
+		mode: service.RoutingActive, health: &liveHealth{}, breaker: staysOpen()})
 	var got []string
 	for range 3 {
 		id := e.receiveAt("022", "100000.00")
