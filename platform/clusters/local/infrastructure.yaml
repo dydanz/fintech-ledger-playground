@@ -50,7 +50,7 @@ spec:
     patch: |
       - op: replace
         path: /spec/validationActions
-        value: ["${image_verification:=Deny}"]
+        value: ["Audit"]  # MUTANT (K4.5 Step 3): the image rule in Audit whatever the cluster
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
