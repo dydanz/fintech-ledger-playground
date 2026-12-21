@@ -7,8 +7,9 @@
 # timing), the set may not.
 #   usage: LOKI_URL=http://127.0.0.1:3100 SINCE=<unix seconds> scripts/observability-events.sh > events.tsv
 # With --warnings it prints instead every warn and error event line of the
-# five services both stacks run (time, service, event, level, reason, error),
-# oldest first: what a triple found on one side only was about.
+# five services both stacks run, grouped by (service, event, level, reason,
+# error) with the first and last time and a count, oldest first: what a
+# triple found on one side only was about.
 set -euo pipefail
 LOKI="${LOKI_URL:-http://localhost:3100}"
 : "${SINCE:?SINCE (Unix seconds) is required}"
@@ -28,12 +29,18 @@ for stream in body["data"]["result"]:
             r = json.loads(line)
         except ValueError:
             continue
-        t = datetime.datetime.fromtimestamp(int(ts) / 1e9, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-3]
-        lines.append((ts, t, stream["stream"].get("service", ""), r.get("event", ""), r.get("level", "").lower(),
-                      r.get("reason", "-"), str(r.get("error", "-"))[:200]))
-for l in sorted(lines):
-    print("\t".join(l[1:]))
-print(f"{len(lines)} warn and error event lines")'
+        key = (stream["stream"].get("service", ""), r.get("event", ""), r.get("level", "").lower(),
+               r.get("reason", "-"), str(r.get("error", "-"))[:200])
+        lines.append((int(ts), key))
+at = lambda ns: datetime.datetime.fromtimestamp(ns / 1e9, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+seen = {}
+for ns, key in sorted(lines):
+    first, last, n = seen.get(key, (ns, ns, 0))
+    seen[key] = (first, ns, n + 1)
+print("first\tlast\tcount\tservice\tevent\tlevel\treason\terror")
+for key, (first, last, n) in sorted(seen.items(), key=lambda kv: kv[1][0]):
+    print("\t".join([at(first), at(last), str(n), *key]))
+print(f"{len(lines)} warn and error event lines, {len(seen)} kinds (check-alerts pushes synthetic ones, all at one time)")'
   exit
 fi
 curl -fsS -G "$LOKI/loki/api/v1/query" \
