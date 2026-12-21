@@ -1,0 +1,145 @@
+# Istio 1.32.2 in ambient mode (TRD §12.1, plan task K5.1): mTLS between the
+# app zones' pods without sidecars. Four charts from Istio's Helm repository,
+# in order: base (CRDs), istiod (control plane and CA), istio-cni (moves a
+# pod's traffic into its ztunnel when it starts) and ztunnel (the per-node
+# proxy, which runs its sockets inside each meshed pod). A namespace joins
+# the mesh with the label istio.io/dataplane-mode: ambient, set in Git on
+# the tenant Namespaces (platform/clusters/<env>/tenants): Flux strips a
+# label set by hand (K5.1 probe, PR #264). PeerAuthentication STRICT and the
+# Gateways come after, in infra-configs.
+#
+# The charts come from an HTTP repository: Istio's OCI charts on gcr.io
+# refuse anonymous pulls (probe run 1). istio-system runs privileged pods
+# (istio-cni changes each node's network rules), so Pod Security is
+# privileged there; it is not an app zone.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: istio-system
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: istio
+  namespace: istio-system
+spec:
+  interval: 12h
+  url: https://blob.istio.io/istio-release/charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: istio-base
+  namespace: istio-system
+spec:
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: base
+      version: "1.32.2"
+      sourceRef:
+        kind: HelmRepository
+        name: istio
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: istiod
+  namespace: istio-system
+spec:
+  dependsOn:
+  - name: istio-base
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: istiod
+      version: "1.32.2"
+      sourceRef:
+        kind: HelmRepository
+        name: istio
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    profile: ambient
+    # One small istiod: the chart asks for 500m and 2 GiB, more than a kind
+    # node spares.
+    autoscaleEnabled: false
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+    seccompProfile: {type: RuntimeDefault}
+    # The Envoy pods istiod deploys for each Gateway of GatewayClass istio
+    # (namespace edge, Pod Security restricted: it refuses a pod without a
+    # seccomp profile, probe run 2).
+    gateways:
+      seccompProfile: {type: RuntimeDefault}
+    global:
+      proxy:
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: istio-cni
+  namespace: istio-system
+spec:
+  dependsOn:
+  - name: istiod
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: cni
+      version: "1.32.2"
+      sourceRef:
+        kind: HelmRepository
+        name: istio
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    profile: ambient
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ztunnel
+  namespace: istio-system
+spec:
+  dependsOn:
+  - name: istiod
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: ztunnel
+      version: "1.32.2"
+      sourceRef:
+        kind: HelmRepository
+        name: istio
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3

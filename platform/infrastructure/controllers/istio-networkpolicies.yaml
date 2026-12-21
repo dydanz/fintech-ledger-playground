@@ -1,0 +1,98 @@
+# Istio's own flows (plan task K5.1). Kyverno may generate a default-deny
+# here too (generate-default-deny, when istio-system is created after
+# Kyverno), so the namespace states its flows rather than depend on whether
+# that happened. Checked with the zones' by scripts/k8s/netpol.py.
+#
+# The mesh's traffic (HBONE, port 15008) doesn't pass through these pods:
+# ztunnel opens its sockets inside each meshed pod (in-pod mode), so the app
+# zones' policies judge it. What is left is the control plane: certificates
+# and configuration from istiod (15012) to ztunnel and the Gateways' Envoy
+# pods (namespace edge), the API server's webhook calls to istiod (15017),
+# and istiod's and istio-cni's watches on the API server (6443, which the
+# kind cluster's node range covers: kind_node_cidr, from Terraform).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: istio-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+  namespace: istio-system
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: istiod-ingress
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels: {app: istiod}
+  policyTypes: [Ingress]
+  ingress:
+  # xDS and certificates: ztunnel on every node, the Gateways' Envoy pods.
+  - from:
+    - podSelector:
+        matchLabels: {app: ztunnel}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: edge}
+      podSelector:
+        matchLabels: {gateway.istio.io/managed: istio.io-gateway-controller}
+    ports:
+    - {port: 15012, protocol: TCP}
+  # The validating webhook, called by the API server.
+  - from:
+    - ipBlock:
+        cidr: ${kind_node_cidr:=127.0.0.1/32}
+    ports:
+    - {port: 15017, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-api-server
+  namespace: istio-system
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: app.kubernetes.io/name, operator: In, values: [istiod, istio-cni]}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - ipBlock:
+        cidr: ${kind_node_cidr:=127.0.0.1/32}
+    ports:
+    - {port: 6443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ztunnel-to-istiod
+  namespace: istio-system
+spec:
+  podSelector:
+    matchLabels: {app: ztunnel}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: {app: istiod}
+    ports:
+    - {port: 15012, protocol: TCP}

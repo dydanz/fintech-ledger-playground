@@ -153,17 +153,9 @@ rows=$(python3 -c 'import json,sys; print(" ".join(i["metadata"]["name"] for i i
 run_jobs $rows || fail=1
 
 echo "== 4. the Gateway rows (from the host)"
-gateway_url() { # namespace/name -> http://127.0.0.1:<published port of listener 80>
-  local id port=
-  kubectl -n "${1%/*}" wait --for=condition=Programmed "gateway/${1#*/}" --timeout=120s >/dev/null || return 1
-  for _ in $(seq 1 30); do
-    id=$(docker ps -q --filter "label=io.x-k8s.cloud-provider-kind.gateway.name=$CLUSTER/$1" | head -1)
-    [ -n "$id" ] && port=$(docker port "$id" 80/tcp 2>/dev/null | head -1 | sed 's/.*://') && [ -n "$port" ] && break
-    sleep 2
-  done
-  [ -n "$port" ] || return 1
-  echo "http://127.0.0.1:$port"
-}
+# gateway_url: scripts/lib/gateway.sh (K5.1: Istio's Gateways).
+# shellcheck source=scripts/lib/gateway.sh
+. scripts/lib/gateway.sh
 backends() { # gateway name -> the sorted backend names of the HTTPRoutes attached to it
   kubectl get httproutes -A -o json | python3 -c '
 import json, sys

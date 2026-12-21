@@ -43,6 +43,9 @@ cd "$(dirname "$0")/../.." || exit 1
 # ks_ns: each Kustomization's namespace (K4.4)
 # shellcheck source=scripts/lib/flux-ns.sh
 . scripts/lib/flux-ns.sh
+# gateway_container: the Gateway partner's load balancer (K5.1)
+# shellcheck source=scripts/lib/gateway.sh
+. scripts/lib/gateway.sh
 MODE=${1:-payouts}
 CLUSTER=ledger
 RATE=${RATE:-1}
@@ -140,8 +143,8 @@ payouts() {
   kubectl -n edge wait --for=condition=Programmed gateway/partner --timeout=3m >/dev/null 2>&1
   url=$(kubectl -n money-out get configmap bank-middleware-c -o jsonpath='{.data.BANK_C_CALLBACK_BASE_URL}')
   host=${url#http://}; host=${host%%/*}
-  name=$(docker ps --filter "label=io.x-k8s.cloud-provider-kind.gateway.name=$CLUSTER/edge/partner" --format '{{.Names}}' | head -1)
-  check "Gateway edge/partner runs as container $name, the host of BANK_C_CALLBACK_BASE_URL ($url)" '[ -n "$name" ] && [ "$name" = "$host" ]'
+  name=$(gateway_container edge/partner)
+  check "Gateway edge/partner's load balancer runs as container $name, the host of BANK_C_CALLBACK_BASE_URL ($url)" '[ -n "$name" ] && [ "$name" = "$host" ]'
   kubectl -n partners create configmap money-out-check-gateway --from-file=gateway.js=/dev/stdin --dry-run=client -o yaml <<'JS' | kubectl apply -f - >/dev/null
 import http from 'k6/http';
 export const options = { iterations: 1 };

@@ -7,10 +7,11 @@
 # (K3.5), or loaded into kind under the same names (LOAD_IMAGES=1).
 #
 # BANK_C_CALLBACK_BASE_URL: where bank-sim-c (namespace partners) reaches the
-# Gateway `partner`. cloud-provider-kind runs each Gateway as an Envoy
-# container on the kind network named kindccm-gw-<the first 12 hex digits of
-# sha256("<cluster>/<namespace>/<gateway>")>, here ledger/edge/partner, and
-# pods resolve container names through Docker's DNS (kind forwards it).
+# Gateway `partner`. istiod fronts each Gateway with a LoadBalancer Service
+# <gateway>-istio (K5.1), which cloud-provider-kind serves as an Envoy
+# container on the kind network named kindccm-<the first 12 hex digits of
+# sha256("<cluster>/<namespace>/<service>")>, here ledger/edge/partner-istio,
+# and pods resolve container names through Docker's DNS (kind forwards it).
 # scripts/k8s/lint.sh checks the name; scripts/k8s/money-out-check.sh checks
 # it against the running container. A cloud overlay sets the public hostname.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -19,7 +20,6 @@ namespace: money-out
 resources:
 components:
 - ../../../components/money-out
-- ../../../components/kind-node-network
 images:
 - name: ghcr.io/dydanz/money-out-middleware
   newTag: main
@@ -55,4 +55,4 @@ patches:
   patch: |-
     - op: replace
       path: /data/BANK_C_CALLBACK_BASE_URL
-      value: http://kindccm-gw-d494a47e4153/callbacks/bank-c
+      value: http://kindccm-a6af88c101d3/callbacks/bank-c

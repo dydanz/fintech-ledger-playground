@@ -1,5 +1,6 @@
 # The app zone's core namespace (TRD §11.2): Kustomizations migrations (the
-# schema Jobs, K3.4) and apps-core. Pod Security restricted (§12.5, K4.1).
+# schema Jobs, K3.4) and apps-core. Pod Security restricted (§12.5, K4.1);
+# Istio ambient (§12.1, K5.1).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -8,3 +9,6 @@ metadata:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted
+    # In the mesh (K5.1): its pods talk to each other over mutual TLS
+    # (Istio ambient). Here, not set by hand: Flux would remove it.
+    istio.io/dataplane-mode: ambient

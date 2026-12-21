@@ -7,7 +7,8 @@
 #   4. scripts/k8s/secret-classes.py (secrets only from External Secrets,
 #      configuration only in ConfigMaps, K3.3);
 #   5. scripts/k8s/render-apps.py (the ResourceSet apps, K3.5 and K3.6);
-#   6. the partner Gateway's address in bank-middleware-c's callback URL (K3.6);
+#   6. the partner Gateway's address in bank-middleware-c's callback URL (K3.6,
+#      K5.1);
 #   7. scripts/k8s/zones.py (zone namespaces restricted, every workload on its
 #      zone's nodes, K4.1), and Pod Security restricted on every rendered pod
 #      template in a zone namespace (kyverno apply of
@@ -68,18 +69,20 @@ python3 scripts/k8s/secret-classes.py || fail=1
 echo "== image automation (the ResourceSet apps rendered offline, K3.5)"
 CRD_SCHEMAS="$CRD_SCHEMAS" K8S_VERSION="$K8S_VERSION" python3 scripts/k8s/render-apps.py || fail=1
 
-echo "== partner Gateway address (K3.6)"
-# cloud-provider-kind names a Gateway's Envoy container kindccm-gw-<the first
-# 12 hex digits of sha256("<cluster>/<namespace>/<name>")>; bank-sim-c calls
-# bank-middleware-c back through it (deploy/k8s/overlays/local/money-out).
+echo "== partner Gateway address (K3.6, K5.1)"
+# The Gateway partner's LoadBalancer Service is partner-istio (GatewayClass
+# istio, K5.1); cloud-provider-kind names its Envoy container
+# kindccm-<the first 12 hex digits of sha256("<cluster>/<namespace>/<service>")>;
+# bank-sim-c calls bank-middleware-c back through it
+# (deploy/k8s/overlays/local/money-out).
 cluster=$(sed -nE 's/^ *name *= *"([a-z0-9-]+)".*/\1/p' platform/terraform/envs/local/main.tf | head -1)
-want="kindccm-gw-$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "$cluster/edge/partner")"
+want="kindccm-$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "$cluster/edge/partner-istio")"
 got=$(kustomize build deploy/k8s/overlays/local/money-out | python3 -c 'import sys,yaml
 for d in yaml.safe_load_all(sys.stdin):
     if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "bank-middleware-c":
         print(d["data"]["BANK_C_CALLBACK_BASE_URL"])')
 if [ "$got" = "http://$want/callbacks/bank-c" ]; then
-  echo "ok   BANK_C_CALLBACK_BASE_URL $got (cluster $cluster, Gateway edge/partner)"
+  echo "ok   BANK_C_CALLBACK_BASE_URL $got (cluster $cluster, Service edge/partner-istio)"
 else
   echo "FAIL BANK_C_CALLBACK_BASE_URL is $got, want http://$want/callbacks/bank-c (cluster $cluster)"; fail=1
 fi

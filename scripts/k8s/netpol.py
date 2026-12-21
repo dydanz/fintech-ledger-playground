@@ -32,6 +32,17 @@ are modelled from the rendered Kafka: one per listener (its
 networkPolicyPeers, or anyone), and the brokers' control, replication and
 agent ports.
 
+The mesh (Istio ambient, K5.1): a pod is meshed when its namespace is
+labelled istio.io/dataplane-mode: ambient in platform/clusters/local/tenants
+(or the pod itself, ambient) and the pod doesn't opt out (none). A meshed
+pod, or a Gateway's Envoy pod (GatewayClass istio, modelled from the
+rendered Gateways), reaches a meshed pod over HBONE: on the wire that is
+the callee's port 15008, whatever the service port, so such a flow is
+judged on 15008 and listed under the service's port. A caller outside the
+mesh is judged on the port it dials, and a meshed callee's 15008 is one of
+the ports it may dial. istio-system (istiod, ztunnel, istio-cni) is checked
+like a zone.
+
 The negative tests of TRD §11.6 are the same evaluation run the other way:
 each row must be denied. The real thing is K4.3's Jobs on a cluster.
 
@@ -47,25 +58,27 @@ import sys
 import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-ZONES = {"edge", "core", "money-out", "data", "observability"}
+ZONES = {"edge", "core", "money-out", "data", "observability", "istio-system"}
+HBONE = 15008
+TENANTS = "platform/clusters/local/tenants"
 KIND_NODE_CIDR = "172.18.0.0/16"  # what Terraform passes on a runner; any range works
 SETS = {
     "local": ["deploy/k8s/overlays/local/core", "deploy/k8s/overlays/local/money-out",
               "deploy/k8s/overlays/local/partners", "deploy/k8s/overlays/local/migrations",
               "deploy/k8s/overlays/local/data", "platform/infrastructure/observability",
-              "platform/infrastructure/configs/local"],
+              "platform/infrastructure/configs/local", "platform/infrastructure/controllers"],
     "ci": ["deploy/k8s/overlays/ci/core", "deploy/k8s/overlays/ci/money-out",
            "deploy/k8s/overlays/ci/partners", "deploy/k8s/overlays/ci/migrations",
            "deploy/k8s/overlays/local/data", "platform/infrastructure/observability",
-           "platform/infrastructure/configs/local"],
+           "platform/infrastructure/configs/local", "platform/infrastructure/controllers"],
 }
 ADDRESSES = {"node": ("172.18.0.5", [10250]), "api-server": ("172.18.0.2", [6443]), "internet": ("1.1.1.1", [443])}
 
 
 class Pod:
-    def __init__(self, ns, name, labels, ports):
+    def __init__(self, ns, name, labels, ports, gateway=False):
         self.ns, self.name, self.labels, self.ports = ns, name, dict(labels), sorted(set(ports))
-        self.ip = None
+        self.ip, self.gateway, self.meshed = None, gateway, False
 
     @property
     def id(self):
@@ -75,6 +88,7 @@ class Pod:
 class Addr:
     def __init__(self, name, ip, ports):
         self.ns, self.name, self.ip, self.ports, self.labels = None, name, ipaddress.ip_address(ip), ports, {}
+        self.gateway, self.meshed = False, False
 
     @property
     def id(self):
@@ -168,7 +182,25 @@ def allowed_side(policies, pod, other, port, direction):
     return False
 
 
+def hbone(src):
+    """True when src reaches meshed pods over HBONE (meshed, or a Gateway's Envoy)."""
+    return src.meshed or src.gateway
+
+
+def wire(src, dst, port):
+    """The port a connection from src to dst:port has on the wire."""
+    return HBONE if hbone(src) and dst.meshed else port
+
+
+def dst_ports(src, dst):
+    """The ports src may dial on dst: its service ports, and HBONE's from outside the mesh."""
+    if dst.meshed and not hbone(src):
+        return sorted(set(dst.ports) | {HBONE})
+    return dst.ports
+
+
 def allowed(policies, src, dst, port):
+    port = wire(src, dst, port)
     if isinstance(src, Pod) and not allowed_side(policies, src, dst, port, "Egress"):
         return False
     if isinstance(dst, Pod) and not allowed_side(policies, dst, src, port, "Ingress"):
@@ -213,6 +245,21 @@ def operator_pods(objs):
                                                "strimzi.io/name": f"{c}-kafka"}, ports))
             pods.append(Pod(ns, f"{c}-entity-operator", {"strimzi.io/cluster": c, "strimzi.io/kind": "Kafka",
                                                          "strimzi.io/name": f"{c}-entity-operator"}, [8080]))
+        elif k == "HelmRelease" and o["metadata"]["name"] == "istiod":
+            pods.append(Pod(ns, "istiod", {"app": "istiod", "istio": "pilot", "app.kubernetes.io/name": "istiod"},
+                            [8080, 15010, 15012, 15014, 15017]))
+        elif k == "HelmRelease" and o["metadata"]["name"] == "ztunnel":
+            pods.append(Pod(ns, "ztunnel", {"app": "ztunnel", "app.kubernetes.io/name": "ztunnel"}, [15020, 15021]))
+        elif k == "HelmRelease" and o["metadata"]["name"] == "istio-cni":
+            pods.append(Pod(ns, "istio-cni-node", {"k8s-app": "istio-cni-node", "app.kubernetes.io/name": "istio-cni"}, []))
+        elif k == "Gateway" and o["spec"].get("gatewayClassName") == "istio":
+            # istiod's Deployment <name>-istio: the template's labels, and the
+            # listeners' ports plus Envoy's health port.
+            n = o["metadata"]["name"]
+            labels = dict((o["spec"].get("infrastructure") or {}).get("labels") or {})
+            labels.update({"gateway.networking.k8s.io/gateway-name": n, "gateway.networking.k8s.io/gateway-class-name": "istio",
+                           "gateway.istio.io/managed": "istio.io-gateway-controller"})
+            pods.append(Pod(ns, f"{n}-istio", labels, [x["port"] for x in o["spec"]["listeners"]] + [15021], gateway=True))
         elif k == "HelmRelease" and o["metadata"]["name"] == "kube-prometheus-stack":
             pods.append(Pod(ns, "prometheus", {"app.kubernetes.io/name": "prometheus"}, [9090]))
             pods.append(Pod(ns, "kube-state-metrics", {"app.kubernetes.io/name": "kube-state-metrics"}, [8080]))
@@ -237,6 +284,12 @@ def workload_pods(objs):
     return pods
 
 
+def meshed_namespaces():
+    """The namespaces in the mesh: tenants labelled istio.io/dataplane-mode: ambient."""
+    return {o["metadata"]["name"] for o in render(TENANTS) if o["kind"] == "Namespace"
+            and (o["metadata"].get("labels") or {}).get("istio.io/dataplane-mode") == "ambient"}
+
+
 def load_expected():
     with open(os.path.join(ROOT, "scripts/k8s/flows.yaml")) as f:
         doc = yaml.safe_load(f)
@@ -255,7 +308,7 @@ def match(pattern, ident):
     return fnmatch.fnmatchcase(ident, pattern)
 
 
-def check(name, dirs, expected, each, denials, verbose):
+def check(name, dirs, expected, each, denials, mesh, verbose):
     objs = [o for d in dirs for o in render(d)]
     policies = [o for o in objs if o["kind"] == "NetworkPolicy"]
     for o in objs:
@@ -267,6 +320,9 @@ def check(name, dirs, expected, each, denials, verbose):
     pods.append(Pod("core", "iam-api-cli", {"app.kubernetes.io/name": "iam-api-cli"}, []))
     if "money-out" in {p.ns for p in pods}:
         pods.append(Pod("money-out", "money-out-check-load", {"app.kubernetes.io/name": "money-out-check-load"}, []))
+    for p in pods:
+        mode = p.labels.get("istio.io/dataplane-mode")
+        p.meshed = not p.gateway and mode != "none" and (p.ns in mesh or mode == "ambient")
     pod_net = ipaddress.ip_network("10.244.0.0/16")
     errors = []
     for p in policies:  # the ipBlock shortcut in peer_matches
@@ -282,7 +338,7 @@ def check(name, dirs, expected, each, denials, verbose):
         for d in dsts:
             if s is d or not (s.ns in ZONES or d.ns in ZONES):
                 continue
-            for port in d.ports:
+            for port in dst_ports(s, d):
                 if allowed(policies, s, d, port):
                     flows.add((s.id, d.id, port))
     def listed(f):
@@ -298,16 +354,18 @@ def check(name, dirs, expected, each, denials, verbose):
         for d in dsts:
             if s is d or not (s.ns in ZONES or d.ns in ZONES):
                 continue
-            for port in d.ports:
+            for port in dst_ports(s, d):
                 f = (s.id, d.id, port)
                 if f in flows or listed(f):
                     continue
+                w = wire(s, d, port)
+                via = f" (HBONE {w})" if w != port else ""
                 if isinstance(d, Pod) and d.ns in ZONES and isinstance(s, Pod) \
-                        and allowed_side(policies, d, s, port, "Ingress"):
-                    errors.append(f"{d.id} admits {s.id} on {port} (only {s.id}'s egress blocks it)")
+                        and allowed_side(policies, d, s, w, "Ingress"):
+                    errors.append(f"{d.id} admits {s.id} on {port}{via} (only {s.id}'s egress blocks it)")
                 if isinstance(s, Pod) and s.ns in ZONES and isinstance(d, Pod) \
-                        and allowed_side(policies, s, d, port, "Egress"):
-                    errors.append(f"{s.id} may reach {d.id}:{port} (only {d.id}'s ingress blocks it)")
+                        and allowed_side(policies, s, d, w, "Egress"):
+                    errors.append(f"{s.id} may reach {d.id}:{port}{via} (only {d.id}'s ingress blocks it)")
     # Every zone namespace denies by default (TRD §11.3), whatever else
     # selects its pods: the policy that keeps a namespace closed when another
     # one is deleted or narrowed.
@@ -334,12 +392,13 @@ def check(name, dirs, expected, each, denials, verbose):
                 if a not in by_id or b not in by_id:
                     errors.append(f"negative test {a} -> {b}: no such endpoint")
                     continue
-                for port in by_id[b].ports:
+                for port in dst_ports(by_id[a], by_id[b]):
                     if allowed(policies, by_id[a], by_id[b], port):
                         errors.append(f"negative test ({row['row']}): {a} -> {b}:{port} is allowed")
     for e in errors:
         print(f"FAIL {name}: {e}")
-    print(f"{'ok  ' if not errors else 'FAIL'} {name}: {len(policies)} NetworkPolicies, {len(pods)} pods, "
+    print(f"{'ok  ' if not errors else 'FAIL'} {name}: {len(policies)} NetworkPolicies, {len(pods)} pods "
+          f"({sum(p.meshed for p in pods)} meshed, {sum(p.gateway for p in pods)} Gateways), "
           f"{len(flows)} flows allowed, {len(denials)} negative rows")
     if verbose:
         for f in sorted(flows):
@@ -350,7 +409,9 @@ def check(name, dirs, expected, each, denials, verbose):
 def main():
     verbose = "--verbose" in sys.argv[1:]
     expected, each, denials = load_expected()
-    ok = all([check(n, d, expected, each, denials, verbose) for n, d in SETS.items()])
+    mesh = meshed_namespaces()
+    print(f"     meshed namespaces: {', '.join(sorted(mesh)) or 'none'}")
+    ok = all([check(n, d, expected, each, denials, mesh, verbose) for n, d in SETS.items()])
     print("netpol: OK" if ok else "netpol: FAIL")
     return 0 if ok else 1
 
