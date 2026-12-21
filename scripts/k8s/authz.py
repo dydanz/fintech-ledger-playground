@@ -17,7 +17,10 @@ and the ci overlays, the platform's folders) and checks:
   <gateway>-istio, a waypoint, or a namespace's default), and nothing else
   in `from`: a rule without one allows anyone;
 - every Service in a namespace with a waypoint is the target of a policy
-  (without one, every caller that reaches the waypoint gets through);
+  (without one, every caller that reaches the waypoint gets through), not
+  counting a test client's (label app.kubernetes.io/component: test-client,
+  the local overlay's load client): without the test, the Service would be
+  open;
 - a Service an Istio Gateway routes to carries istio.io/ingress-use-waypoint
   "true" (else the Gateway goes around the waypoint, and waypoint-only
   refuses it);
@@ -116,7 +119,7 @@ def check(name, dirs, rows, ns_labels, verbose):
             errors.append(f"namespace {ns}: want one policy without targetRefs, ALLOW from its waypoint "
                           f"{ns}/{wp} only (waypoint-only); found {[p['metadata']['name'] for p in l4]}")
 
-    by_service = {}
+    by_service, covered = {}, set()
     for p in policies:
         ns, pn = p["metadata"]["namespace"], p["metadata"]["name"]
         spec = p["spec"]
@@ -137,6 +140,8 @@ def check(name, dirs, rows, ns_labels, verbose):
                 errors.append(f"{where}: targets Service {ns}/{tn}, whose namespace has no waypoint to apply it")
             else:
                 by_service.setdefault((ns, tn), []).append(p)
+                if (p["metadata"].get("labels") or {}).get("app.kubernetes.io/component") != "test-client":
+                    covered.add((ns, tn))
         for i, r in enumerate(spec.get("rules") or []):
             froms = r.get("from") or []
             if not froms:
@@ -155,9 +160,9 @@ def check(name, dirs, rows, ns_labels, verbose):
                 errors.append(f"{where}: rule {i}: `when` isn't checked here; add it to authz.py first")
 
     for (ns, sn) in sorted(services):
-        if ns in waypoints and (ns, sn) not in by_service:
-            errors.append(f"Service {ns}/{sn}: no AuthorizationPolicy targets it, so every caller that reaches "
-                          f"the waypoint gets through")
+        if ns in waypoints and (ns, sn) not in covered:
+            errors.append(f"Service {ns}/{sn}: no AuthorizationPolicy but a test client's targets it, so every "
+                          f"caller that reaches the waypoint gets through")
     for o in objs:
         if o["kind"] != "HTTPRoute":
             continue
@@ -197,7 +202,7 @@ def check(name, dirs, rows, ns_labels, verbose):
     for e in errors:
         print(f"FAIL {name}: {e}")
     print(f"{'ok  ' if not errors else 'FAIL'} {name}: {len(policies)} AuthorizationPolicies, waypoints in "
-          f"{', '.join(sorted(waypoints)) or 'none'}, {len(by_service)} Services covered, "
+          f"{', '.join(sorted(waypoints)) or 'none'}, {len(covered)} Services covered, "
           f"{done} calls as authz.yaml wants them ({skipped} skipped)")
     if verbose:
         print("\n".join(lines))

@@ -18,6 +18,7 @@ metadata:
   name: payout-adapter-load-client
   labels:
     app.kubernetes.io/name: payout-adapter
+    app.kubernetes.io/component: test-client
 spec:
   targetRefs:
   - {kind: Service, group: "", name: payout-adapter}

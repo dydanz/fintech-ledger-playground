@@ -10,6 +10,7 @@ metadata:
   name: iam-api-load-client
   labels:
     app.kubernetes.io/name: iam-api
+    app.kubernetes.io/component: test-client
 spec:
   targetRefs:
   - {kind: Service, group: "", name: iam-api}
@@ -29,6 +30,7 @@ metadata:
   name: ledger-api-load-client
   labels:
     app.kubernetes.io/name: ledger-api
+    app.kubernetes.io/component: test-client
 spec:
   targetRefs:
   - {kind: Service, group: "", name: ledger-api}
