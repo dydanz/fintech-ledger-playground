@@ -9,8 +9,11 @@ output "secret_name" {
 }
 
 output "keys_secret_name" {
-  description = "Secret with the generated keys (remoteRef.key)."
+  description = "Secret with the generated keys (remoteRef.key), known once the keygen Job has written it."
   value       = var.keys_secret_name
+  # A static name: without this, a reader of the Secret (partner-banks copies
+  # bank A's public key) would run before the Job has created it.
+  depends_on = [kubernetes_job_v1.keygen]
 }
 
 output "reader_service_account" {
