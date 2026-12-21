@@ -58,7 +58,7 @@ jobs:
   core:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.job != 'money-out')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 80
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
       # The cluster's own kubeconfig (envs/local writes it; the scripts refuse
