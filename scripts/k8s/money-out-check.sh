@@ -66,12 +66,14 @@ ready() { kubectl -n "$(ks_ns "$1")" get kustomization "$1" -o jsonpath='{.statu
 gone() { ! kubectl get "$@" >/dev/null 2>&1; }
 # What the component leaves in its namespaces once off: anything but the
 # tenant (ServiceAccounts deployer and default, the Role and RoleBinding
-# deployer, kube-root-ca.crt).
+# deployer) and what the cluster puts in every namespace: kube-root-ca.crt,
+# and since K5.1 istiod's ConfigMaps labelled istio.io/config=true
+# (istio-ca-root-cert, and the CRL one when a CRL is set).
 leftovers() {
   { kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts \
-      -n money-out -o name 2>/dev/null
+      -n money-out -l 'istio.io/config!=true' -o name 2>/dev/null
     kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,serviceaccounts \
-      -n partners -o name 2>/dev/null
+      -n partners -l 'istio.io/config!=true' -o name 2>/dev/null
   } | grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)'
 }
 runtime_money_out() { kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null; }
@@ -300,7 +302,8 @@ off() {
   until { gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out &&
           [ -z "$(leftovers)" ]; } || [ "$SECONDS" -gt 600 ]; do sleep 5; done
   check "Kustomizations partners and apps-money-out deleted (${SECONDS}s)" 'gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out'
-  check "nothing of the component left in money-out and partners${leftover:+: $leftover}" 'leftover=$(leftovers); [ -z "$leftover" ]'
+  leftover=$(leftovers | xargs)
+  check "nothing of the component left in money-out and partners${leftover:+: $leftover}" '[ -z "$leftover" ]'
   check "the tenants stay: namespaces money-out and partners with their deployer" \
     'kubectl -n money-out get serviceaccount deployer >/dev/null 2>&1 && kubectl -n partners get serviceaccount deployer >/dev/null 2>&1'
   check "apps-core still Ready" '[ "$(ready apps-core)" = True ]'
