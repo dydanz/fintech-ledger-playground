@@ -191,16 +191,20 @@ for i in 1 2 3 4 5 6; do
 done
 echo "     core/ambient-check-meshed -> ledger-api:8081/readyz: ${m:0:200}"
 check "a meshed pod's call is answered over mutual TLS, by core's waypoint or ledger-api (try $i)" 'answered "$m"'
-# The plaintext probe must be refused every time, and refused by a reset
-# (ztunnel closing the connection), not a timeout.
+# The plaintext probe must be refused every time, and refused by ztunnel
+# closing the connection, not a timeout. Go's client names the close by when
+# it lands: "connection reset by peer", "EOF", or "server closed idle
+# connection" when ztunnel closes before the client has counted the request
+# as sent (seen on a runner; ztunnel logged that one as a policy rejection
+# too).
 refused=0
 for i in 1 2 3; do
   dial ambient-check-plain; pl=$out
   echo "     core/ambient-check-plain -> ledger-api:8081/readyz (try $i): ${pl:0:200}"
-  if ! answered "$pl" && printf '%s' "$pl" | grep -Eqi 'reset by peer|EOF'; then refused=$((refused + 1)); fi
+  if ! answered "$pl" && printf '%s' "$pl" | grep -Eqi 'reset by peer|EOF|server closed idle connection'; then refused=$((refused + 1)); fi
   sleep 2
 done
-check "plaintext from a pod outside the mesh, which the NetworkPolicies admit, is refused by mutual TLS ($refused/3 reset)" '[ "$refused" = 3 ]'
+check "plaintext from a pod outside the mesh, which the NetworkPolicies admit, is refused by mutual TLS ($refused/3 closed by ztunnel)" '[ "$refused" = 3 ]'
 # ztunnel's view of the probes only: the meshed one by name, the plain one
 # (outside the mesh, so unnamed in ztunnel's log) by its address.
 plain_ip=$(kubectl -n core get pod ambient-check-plain -o jsonpath='{.status.podIP}' 2>/dev/null)
