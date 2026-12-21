@@ -41,7 +41,7 @@ the callee's port 15008, whatever the service port, so such a flow is
 judged on 15008 and listed under the service's port. A caller outside the
 mesh is judged on the port it dials, and a meshed callee's 15008 is one of
 the ports it may dial. istio-system (istiod, ztunnel, istio-cni) is checked
-like a zone.
+like a zone. The meshed namespaces must be flows.yaml's `mesh`.
 
 The negative tests of TRD §11.6 are the same evaluation run the other way:
 each row must be denied. The real thing is K4.3's Jobs on a cluster.
@@ -301,7 +301,7 @@ def load_expected():
                     out.append((src, dst, port))
                     if e.get("each"):
                         each.append((src, dst, port))
-    return out, each, doc["deny"]
+    return out, each, doc["deny"], set(doc.get("mesh") or [])
 
 
 def match(pattern, ident):
@@ -408,10 +408,12 @@ def check(name, dirs, expected, each, denials, mesh, verbose):
 
 def main():
     verbose = "--verbose" in sys.argv[1:]
-    expected, each, denials = load_expected()
+    expected, each, denials, want_mesh = load_expected()
     mesh = meshed_namespaces()
-    print(f"     meshed namespaces: {', '.join(sorted(mesh)) or 'none'}")
-    ok = all([check(n, d, expected, each, denials, mesh, verbose) for n, d in SETS.items()])
+    ok = mesh == want_mesh
+    print(f"{'ok  ' if ok else 'FAIL'} meshed namespaces: {', '.join(sorted(mesh)) or 'none'}"
+          f"{'' if ok else ', want ' + (', '.join(sorted(want_mesh)) or 'none') + ' (flows.yaml mesh)'}")
+    ok = all([check(n, d, expected, each, denials, mesh, verbose) for n, d in SETS.items()]) and ok
     print("netpol: OK" if ok else "netpol: FAIL")
     return 0 if ok else 1
 

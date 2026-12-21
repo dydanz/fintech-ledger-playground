@@ -14,6 +14,10 @@
 # the service's port, and netpol.py judges it on 15008 (so a meshed callee
 # with several ports is reached on all of them, until K5.2's
 # AuthorizationPolicies narrow that).
+#
+# The namespaces in the mesh (istio.io/dataplane-mode: ambient on the tenant
+# Namespaces); netpol.py fails when the labels say otherwise.
+mesh: [core, money-out]
 allow:
 # Every pod: cluster DNS.
 - {from: "*", to: kube-system/kube-dns, ports: 53, each: true}
