@@ -190,6 +190,12 @@ jobs:
     - name: Kyverno admission (TRD §12.5, signed images, limits, no latest tag, default-deny for new namespaces)
       run: make k8s-admission
 
+    - name: Egress probe (throwaway, K5.3)
+      if: always()
+      continue-on-error: true
+      timeout-minutes: 20
+      run: scripts/k8s/egress-probe.sh
+
     - name: Diagnostics
       if: failure()
       run: |
