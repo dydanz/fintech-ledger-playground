@@ -64,7 +64,8 @@ istioctl version --remote=false 2>&1 | sed 's/^/     istioctl /'
 
 echo "== 2. the namespaces in the mesh, STRICT mutual TLS"
 meshed=(core)
-kubectl -n money-out get deployments -o name 2>/dev/null | grep -q . && meshed+=(money-out)
+# The platform's waypoint (K5.2) is there even with money-out off: it doesn't count.
+kubectl -n money-out get deployments -o name 2>/dev/null | grep -v '/waypoint$' | grep -q . && meshed+=(money-out)
 for ns in "${meshed[@]}"; do
   got=$(kubectl get namespace "$ns" -o jsonpath='{.metadata.labels.istio\.io/dataplane-mode}')
   check "namespace $ns: istio.io/dataplane-mode=${got:-unset}, want ambient" '[ "$got" = ambient ]'
