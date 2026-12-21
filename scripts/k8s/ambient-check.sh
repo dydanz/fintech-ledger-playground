@@ -128,23 +128,24 @@ for p in ambient-check-meshed ambient-check-plain; do
   kubectl -n core wait --for=condition=Ready "pod/$p" --timeout=120s >/dev/null || { echo "FAIL core/$p not Ready"; fail=1; }
 done
 pf_port=19610
-dial() { # pod: GET ledger-api:8081/readyz from inside the pod; prints netexec's JSON
+dial() { # pod: GET ledger-api:8081/readyz from inside the pod; netexec's JSON in $out
+  # (not in a subshell: each call forwards a port of its own)
   pf_port=$((pf_port + 1))
   kubectl -n core port-forward "pod/$1" "$pf_port:8080" >/dev/null 2>&1 & local pf=$!
   pids+=("$pf")
-  local out='' i
-  for i in 1 2 3 4 5; do
-    out=$(curl -s -m 20 "http://127.0.0.1:$pf_port/dial?request=/readyz&protocol=http&host=ledger-api.core.svc.cluster.local&port=8081&tries=1" 2>/dev/null) && [ -n "$out" ] && break
+  local _
+  out=''
+  for _ in 1 2 3 4 5; do
     sleep 1
+    out=$(curl -s -m 20 "http://127.0.0.1:$pf_port/dial?request=/readyz&protocol=http&host=ledger-api.core.svc.cluster.local&port=8081&tries=1" 2>/dev/null) && [ -n "$out" ] && break
   done
   kill "$pf" 2>/dev/null; wait "$pf" 2>/dev/null
-  printf '%s' "$out"
 }
 answered() { python3 -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); sys.exit(0 if d.get("responses") else 1)' "$1" 2>/dev/null; }
 # A new pod's first call can come before ztunnel has its certificate: up to
 # 6 tries, 5 s apart, for the meshed probe.
 for i in 1 2 3 4 5 6; do
-  m=$(dial ambient-check-meshed); answered "$m" && break; sleep 5
+  dial ambient-check-meshed; m=$out; answered "$m" && break; sleep 5
 done
 echo "     core/ambient-check-meshed -> ledger-api:8081/readyz: ${m:0:200}"
 check "a meshed pod's call reaches ledger-api (try $i)" 'answered "$m"'
@@ -152,7 +153,7 @@ check "a meshed pod's call reaches ledger-api (try $i)" 'answered "$m"'
 # (ztunnel closing the connection), not a timeout.
 refused=0
 for i in 1 2 3; do
-  pl=$(dial ambient-check-plain)
+  dial ambient-check-plain; pl=$out
   echo "     core/ambient-check-plain -> ledger-api:8081/readyz (try $i): ${pl:0:200}"
   if ! answered "$pl" && printf '%s' "$pl" | grep -Eqi 'reset by peer|EOF'; then refused=$((refused + 1)); fi
   sleep 2
