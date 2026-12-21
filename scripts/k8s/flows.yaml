@@ -1,7 +1,8 @@
 # The flows the zones allow (TRD §11.3) and the ones they must refuse
 # (§11.6), checked against the rendered NetworkPolicies by
 # scripts/k8s/netpol.py (make k8s-lint; plan task K4.2). Endpoints are
-# <namespace>/<workload> (or node, api-server, internet; see netpol.py);
+# <namespace>/<workload> (or node, api-server, internet, bank-sim; see
+# netpol.py);
 # wildcards as in shell patterns (`each: true`: the flow must hold from
 # every zone pod the source matches). A flow the policies allow and this file
 # doesn't list fails the check, and so does a listed flow (without
@@ -35,11 +36,20 @@ allow:
 - {from: node, to: "edge/*-istio", ports: [80, 15021]}
 - {from: [edge/public-istio, edge/ops-istio], to: core/waypoint, ports: 15008}   # iam-api, ledger-console
 - {from: edge/partner-istio, to: money-out/waypoint, ports: 15008}  # bank-middleware-c's /callbacks/bank-c
+# The banks (on the partner network, K5.3) call the Gateway partner back on
+# its NodePort on the dmz node.
+- {from: bank-sim, to: edge/partner-istio, ports: 80}
+
+# The egress gateway (TRD §11.4, K5.3): edge's waypoint `egress` on the dmz
+# node, the only way to the banks. The bank middlewares reach it on HBONE's
+# port; it reaches the banks on the partner network.
+- {from: "money-out/bank-middleware-?", to: edge/egress, ports: 15008}
+- {from: edge/egress, to: bank-sim, ports: 8090}
 
 # Istio (K5.1): configuration and certificates from istiod to ztunnel and
 # the Gateways; the API server's webhook calls; istiod's and istio-cni's
 # watches.
-- {from: [istio-system/ztunnel, "edge/*-istio", core/waypoint, money-out/waypoint], to: istio-system/istiod, ports: 15012}
+- {from: [istio-system/ztunnel, "edge/*-istio", core/waypoint, money-out/waypoint, edge/egress], to: istio-system/istiod, ports: 15012}
 - {from: node, to: istio-system/istiod, ports: 15017}
 - {from: [istio-system/istiod, istio-system/istio-cni-node], to: api-server, ports: 6443}
 
@@ -73,7 +83,6 @@ allow:
    to: [money-out/bank-middleware-a, money-out/bank-middleware-b, money-out/bank-middleware-c, money-out/bank-middleware-d],
    ports: 8086}
 - {from: money-out/waypoint, to: money-out/payout-adapter, ports: 8087}
-- {from: "money-out/bank-middleware-?", to: "partners/bank-sim-?", ports: 8090}  # until the egress gateway (K5.3)
 # scripts/k8s/money-out-check.sh's load pod, a payments client.
 - {from: money-out/money-out-check-load, to: [core/waypoint, money-out/waypoint], ports: 15008}
 
@@ -105,10 +114,21 @@ deny:
   to: [internet]
 - row: core -> bank-sim-a
   from: [core/probe, core/iam-api, core/ledger-api, core/ledger-worker, core/fraud-engine, core/ledger-console]
-  to: [partners/bank-sim-a]
+  to: [bank-sim, edge/egress]
+- row: around the egress gateway, straight to a bank (K5.3)
+  from: [money-out/probe, money-out/bank-middleware-a, money-out/bank-middleware-c, money-out/money-out-middleware,
+         money-out/payout-adapter, edge/probe, edge/public-istio, edge/partner-istio]
+  to: [bank-sim]
+- row: the egress gateway -> anything but the banks (K5.3)
+  from: [edge/egress]
+  to: [core/ledger-api, money-out/payout-adapter, money-out/bank-middleware-a, data/ledger-pg, data/redis, internet]
+- row: a bank -> anything but the Gateway partner (K5.3)
+  from: [bank-sim]
+  to: [edge/public-istio, edge/ops-istio, edge/egress, core/iam-api, money-out/bank-middleware-c,
+       money-out/waypoint, data/ledger-pg, data/redis, data/ledger-kafka]
 - row: data -> outside data but DNS
   from: [data/probe, data/ledger-pg, data/redis, data/archive-store, data/ledger-kafka]
-  to: [core/iam-api, core/ledger-api, money-out/payout-adapter, observability/loki, partners/bank-sim-a, internet]
+  to: [core/iam-api, core/ledger-api, money-out/payout-adapter, observability/loki, bank-sim, internet]
 - row: Gateway public -> ledger-api (on kind, from a node)
   from: [node]
   to: [core/ledger-api, core/fraud-engine, core/ledger-worker, money-out/payout-adapter, money-out/money-out-middleware]
@@ -119,4 +139,4 @@ deny:
 - row: a Gateway -> anything but its own backend (K5.1)
   from: [edge/public-istio, edge/ops-istio, edge/partner-istio]
   to: [core/ledger-api, core/fraud-engine, money-out/payout-adapter, money-out/money-out-middleware,
-       data/ledger-pg, data/redis, partners/bank-sim-a, internet]
+       data/ledger-pg, data/redis, bank-sim, internet]

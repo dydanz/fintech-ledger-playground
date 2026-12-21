@@ -29,9 +29,8 @@
 /deploy/k8s/components/money-out/ @dydanz
 /deploy/k8s/overlays/*/money-out/ @dydanz
 /config/money-out/ @dydanz
-# bank simulators (namespace partners, until K5.3)
-/deploy/k8s/partners-sim/ @dydanz
-/deploy/k8s/overlays/*/partners/ @dydanz
+# bank simulators: containers on the partner network (K5.3)
+/platform/terraform/modules/partner-banks/ @dydanz
 
 # The tenants themselves stay the platform's, whatever a zone line says.
 /platform/clusters/*/tenants/ @dydanz

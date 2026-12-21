@@ -7,7 +7,9 @@
 # carry no token, so the service refuses them itself: 400, 401 or 404).
 #
 #   as:   <namespace>/<ServiceAccount> of the caller
-#   to:   <namespace>/<Service>:<port>
+#   to:   <namespace>/<Service>:<port>, or <namespace>/<ServiceEntry>:<port>
+#         (a bank behind the egress gateway, K5.3; authz-check.sh leaves
+#         those to scripts/k8s/egress-check.sh, which calls them by host)
 #   via:  service (default: the Service's name, so through the waypoint), or
 #         pod: straight to a pod's address, around the waypoint (refused by
 #         ztunnel, policy waypoint-only: the connection is reset, no HTTP
@@ -68,6 +70,17 @@ rows:
 - {as: money-out/money-out-check, to: core/iam-api:8080, method: POST, path: /api/v1/auth/login, want: deny}
 - {as: money-out/money-out-check, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts, want: allow}
 - {as: money-out/money-out-check, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/debits, want: deny}
+# The banks, through the egress gateway (K5.3): each bank middleware its own
+# bank, and no one else.
+- {as: money-out/bank-middleware-a, to: edge/bank-sim-a:8090, method: POST, path: /v1.0/access-token/b2b, want: allow}
+- {as: money-out/bank-middleware-b, to: edge/bank-sim-b:8090, method: POST, path: /api/oauth/token, want: allow}
+- {as: money-out/bank-middleware-c, to: edge/bank-sim-c:8090, method: POST, path: /v2/remit/async/initiate, want: allow}
+- {as: money-out/bank-middleware-d, to: edge/bank-sim-d:8090, method: POST, path: /api/v2/disbursement/remit-single, want: allow}
+- {as: money-out/bank-middleware-b, to: edge/bank-sim-a:8090, method: POST, path: /v1.0/access-token/b2b, want: deny}
+- {as: money-out/bank-middleware-a, to: edge/bank-sim-d:8090, method: POST, path: /api/v2/disbursement/remit-single, want: deny}
+- {as: money-out/money-out-middleware, to: edge/bank-sim-a:8090, method: POST, path: /v1.0/access-token/b2b, want: deny}
+- {as: money-out/payout-adapter, to: edge/bank-sim-b:8090, method: POST, path: /api/oauth/token, want: deny}
+- {as: core/ledger-api, to: edge/bank-sim-c:8090, method: POST, path: /v2/remit/async/initiate, want: deny}
 # Around the waypoint: an allowed caller straight to the pod.
 - {as: core/fraud-engine, to: core/ledger-api:8081, via: pod, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/freeze, want: deny}
 - {as: money-out/money-out-middleware, to: money-out/bank-middleware-a:8086, via: pod, method: POST, path: /internal/v1/transfers, want: deny}

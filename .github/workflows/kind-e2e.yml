@@ -184,6 +184,9 @@ jobs:
     - name: Who may call what (TRD §12.3, AuthorizationPolicies on the waypoints; a wrong identity gets 403)
       run: make k8s-authz
 
+    - name: The way to the banks (TRD §11.4, §11.5; the partner network, money-out off here)
+      run: make k8s-egress
+
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
 
@@ -200,6 +203,7 @@ jobs:
         cp -r .local/admission "$RUNNER_TEMP/k8s-dump/admission" 2>/dev/null || true
         cp -r .local/k8s-ambient "$RUNNER_TEMP/k8s-dump/ambient" 2>/dev/null || true
         cp -r .local/k8s-authz "$RUNNER_TEMP/k8s-dump/authz" 2>/dev/null || true
+        cp -r .local/k8s-egress "$RUNNER_TEMP/k8s-dump/egress" 2>/dev/null || true
         tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
         cat "$RUNNER_TEMP/k8s-dump/flux.txt"
@@ -404,11 +408,14 @@ jobs:
         make k8s-up SYNC_REF="$SYNC_REF" APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci
         echo "k8s-up: ${SECONDS}s"
 
-    - name: Flux deploys operators, data, migrations, core, partners and money-out in order
+    - name: Flux deploys operators, data, migrations, core and money-out in order
       run: |
         SECONDS=0
         scripts/k8s/flux-order.sh
         echo "deploy: ${SECONDS}s"
+
+    - name: The way to the banks (TRD §11.4, §11.5; egress gateway, partner network)
+      run: make k8s-egress
 
     - name: make k8s-e2e-money-out (E2E_STACK=kube)
       timeout-minutes: 35
@@ -422,6 +429,7 @@ jobs:
       run: |
         scripts/k8s/dump.sh "$RUNNER_TEMP/k8s-dump"
         cp -r .local/k8s-e2e-money-out "$RUNNER_TEMP/k8s-dump/e2e" 2>/dev/null || true
+        cp -r .local/k8s-egress "$RUNNER_TEMP/k8s-dump/egress" 2>/dev/null || true
         tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
         cat "$RUNNER_TEMP/k8s-dump/flux.txt"

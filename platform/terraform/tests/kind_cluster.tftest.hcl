@@ -185,3 +185,50 @@ run "node_image_pinned_by_digest" {
   }
   expect_failures = [var.node_image]
 }
+
+# K5.3: the partner network, only the dmz node on it.
+run "partner_network_dmz_only" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+
+  assert {
+    condition     = docker_network.partners[0].name == "partners" && one(docker_network.partners[0].ipam_config).subnet == "172.29.0.0/24"
+    error_message = "the partner network is partners, 172.29.0.0/24 (TRD §11.5)"
+  }
+  assert {
+    condition     = strcontains(terraform_data.partners_dmz[0].input, "partners")
+    error_message = "the dmz node is connected to the partner network"
+  }
+  assert {
+    condition     = output.partner_network.dmz_ip == "172.29.0.2" && output.partner_network.cidr == "172.29.0.0/24"
+    error_message = "the dmz node's partner address is passed on (bank C's callbacks, the NetworkPolicies)"
+  }
+}
+
+run "no_partner_network" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    partner_network = null
+  }
+
+  assert {
+    condition     = length(docker_network.partners) == 0 && length(terraform_data.partners_dmz) == 0 && output.partner_network == null
+    error_message = "partner_network = null: no network, nothing connected"
+  }
+}
+
+run "refuses_a_dmz_address_outside_the_partner_network" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    partner_network = { name = "partners", cidr = "172.29.0.0/24", dmz_ip = "172.30.0.2" }
+  }
+  expect_failures = [var.partner_network]
+}

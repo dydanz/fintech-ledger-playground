@@ -21,7 +21,7 @@ spec:
       any:
       - resources:
           kinds: [Pod]
-          namespaces: [edge, core, money-out, data, observability, partners]
+          namespaces: [edge, core, money-out, data, observability]
     validate:
       failureAction: Enforce
       podSecurity:

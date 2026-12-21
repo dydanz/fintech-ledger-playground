@@ -1,0 +1,184 @@
+# The only way to the banks (TRD §11.4, §11.5; plan task K5.3): the egress
+# gateway, an Istio waypoint in edge on the dmz node, the only node on the
+# partner network (the kind-cluster module connects it; the bank simulators
+# are containers on that network, module partner-banks). The app nodes have
+# no route to it, so a pod of money-out can't reach a bank but through here,
+# whatever its NetworkPolicies say.
+#
+# Each bank is a ServiceEntry (MESH_EXTERNAL, STATIC: its address on the
+# partner network) labelled istio.io/use-waypoint: egress. istiod gives its
+# host a virtual address, which ambient's DNS proxy answers to meshed pods,
+# and ztunnel sends a call to that address to the egress waypoint over HBONE
+# with the caller's identity. The waypoint applies the bank's
+# AuthorizationPolicy (one bank middleware each, by its ServiceAccount) and
+# opens the connection to the bank from the dmz node. A pod outside the mesh
+# can't resolve the name; one that dials the bank's address directly is on
+# an app node, with no route (scripts/k8s/egress-check.sh checks both).
+#
+# The addresses come from Terraform (flux-runtime-info: partner_cidr,
+# bank_sim_<x>_ip); without money-out there is no partner network and the
+# defaults are TEST-NET-1 (RFC 5737), which leads nowhere. In the cloud an
+# overlay names the banks' real hosts (K6).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: egress
+  labels:
+    istio.io/waypoint-for: service
+    app.kubernetes.io/part-of: fintech-ledger
+spec:
+  gatewayClassName: istio-waypoint
+  listeners:
+  - name: mesh
+    port: 15008
+    protocol: HBONE
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: bank-sim-a
+  labels:
+    istio.io/use-waypoint: egress
+spec:
+  hosts: [bank-sim-a.partners.internal]
+  location: MESH_EXTERNAL
+  resolution: STATIC
+  ports:
+  - {number: 8090, name: http, protocol: HTTP}
+  endpoints:
+  - address: ${bank_sim_a_ip:=192.0.2.11}
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: bank-sim-b
+  labels:
+    istio.io/use-waypoint: egress
+spec:
+  hosts: [bank-sim-b.partners.internal]
+  location: MESH_EXTERNAL
+  resolution: STATIC
+  ports:
+  - {number: 8090, name: http, protocol: HTTP}
+  endpoints:
+  - address: ${bank_sim_b_ip:=192.0.2.12}
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: bank-sim-c
+  labels:
+    istio.io/use-waypoint: egress
+spec:
+  hosts: [bank-sim-c.partners.internal]
+  location: MESH_EXTERNAL
+  resolution: STATIC
+  ports:
+  - {number: 8090, name: http, protocol: HTTP}
+  endpoints:
+  - address: ${bank_sim_c_ip:=192.0.2.13}
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: bank-sim-d
+  labels:
+    istio.io/use-waypoint: egress
+spec:
+  hosts: [bank-sim-d.partners.internal]
+  location: MESH_EXTERNAL
+  resolution: STATIC
+  ports:
+  - {number: 8090, name: http, protocol: HTTP}
+  endpoints:
+  - address: ${bank_sim_d_ip:=192.0.2.14}
+---
+# Each bank takes calls from its own bank middleware only (TRD §12.3): the
+# waypoint refuses any other identity with 403, money-out-middleware's too.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bank-sim-a
+spec:
+  targetRefs:
+  - {kind: ServiceEntry, group: networking.istio.io, name: bank-sim-a}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/bank-middleware-a]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bank-sim-b
+spec:
+  targetRefs:
+  - {kind: ServiceEntry, group: networking.istio.io, name: bank-sim-b}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/bank-middleware-b]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bank-sim-c
+spec:
+  targetRefs:
+  - {kind: ServiceEntry, group: networking.istio.io, name: bank-sim-c}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/bank-middleware-c]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bank-sim-d
+spec:
+  targetRefs:
+  - {kind: ServiceEntry, group: networking.istio.io, name: bank-sim-d}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/bank-middleware-d]
+---
+# The egress waypoint's flows: in, HBONE from the bank middlewares (their
+# ztunnel connects from the pod's address); out, the banks' port on the
+# partner network and istiod (DNS: the namespace's policy `dns`).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-waypoint
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: egress}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: money-out}
+      podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d]
+    ports:
+    - {port: 15008, protocol: TCP}
+  egress:
+  - to:
+    - ipBlock:
+        cidr: ${partner_cidr:=192.0.2.0/24}
+    ports:
+    - {port: 8090, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: istio-system}
+      podSelector:
+        matchLabels: {app: istiod}
+    ports:
+    - {port: 15012, protocol: TCP}

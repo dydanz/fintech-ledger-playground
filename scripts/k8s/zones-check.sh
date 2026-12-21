@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # make k8s-zones-check (plan task K4.1, TRD §5.2, §11.2, §12.5): the zones on
 # the kind cluster.
-#   1. every zone namespace present (edge, core, data, observability, and
-#      money-out and partners when money-out is enabled) enforces Pod
-#      Security restricted;
+#   1. every zone namespace present (edge, core, data, observability,
+#      money-out) enforces Pod Security restricted;
 #   2. every pod runs on its zone's node: the app zone's namespaces on
-#      zone=app, data on zone=data, edge (the Gateways' Envoy pods, K5.1) on
-#      zone=dmz; on the dmz and data nodes nothing else runs but DaemonSet
+#      zone=app, data on zone=data, edge (the Gateways' Envoy pods, K5.1, and
+#      the egress waypoint, K5.3) on zone=dmz; on the dmz and data nodes nothing else runs but DaemonSet
 #      pods (Istio's ztunnel and istio-cni among them). The pods per node
 #      are printed;
 #   3. Pod Security refuses a privileged pod in each zone namespace (server
@@ -29,7 +28,7 @@ bad() { echo "FAIL $1"; fail=1; }
 PROBE_IMAGE="${PROBE_IMAGE:-registry.k8s.io/pause:3.10}"
 
 zones=()
-for ns in edge core money-out data observability partners; do
+for ns in edge core money-out data observability; do
   kubectl get namespace "$ns" >/dev/null 2>&1 && zones+=("$ns")
 done
 for ns in edge core data observability; do
@@ -50,7 +49,7 @@ python3 - .local/zones-nodes.json .local/zones-pods.json <<'PY' || fail=1
 import json, sys
 nodes = {n["metadata"]["name"]: n["metadata"].get("labels", {}).get("zone", "-")
          for n in json.load(open(sys.argv[1]))["items"]}
-APP = {"core", "money-out", "observability", "partners"}
+APP = {"core", "money-out", "observability"}
 rows, bad = {}, []
 for p in json.load(open(sys.argv[2]))["items"]:
     ns, name = p["metadata"]["namespace"], p["metadata"]["name"]

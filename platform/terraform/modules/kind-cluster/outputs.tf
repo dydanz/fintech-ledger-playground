@@ -53,3 +53,8 @@ output "node_cidr" {
   description = "The kind Docker network's IPv4 range (nodes, cloud-provider-kind's proxies, the host's gateway). null if it has none."
   value       = one([for c in data.docker_network.kind.ipam_config : c.subnet if can(cidrnetmask(c.subnet))])
 }
+
+output "partner_network" {
+  description = "The partner network (name, cidr, dmz_ip), or null without one."
+  value       = var.partner_network == null ? null : { name = docker_network.partners[0].name, cidr = var.partner_network.cidr, dmz_ip = var.partner_network.dmz_ip }
+}

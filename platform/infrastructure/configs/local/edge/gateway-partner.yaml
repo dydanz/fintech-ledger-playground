@@ -1,0 +1,29 @@
+# The Gateway `partner`'s infrastructure on kind (plan task K5.3): on the dmz
+# node like the others (gateway-dmz.yaml), and its Service's NodePort pinned
+# to 31880. The banks are containers on the partner network (TRD §11.5),
+# which reaches only the dmz node: bank-sim-c calls back on
+# http://<the dmz node's partner address>:31880/callbacks/bank-c
+# (overlays/local/money-out; scripts/k8s/lint.sh checks the two agree).
+# cloud-provider-kind's load balancer container is on the kind network, and
+# its published port is the host's, so it can't serve the partner network.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-partner
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    spec:
+      ports:
+      - port: 80
+        nodePort: 31880

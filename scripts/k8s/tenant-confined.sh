@@ -4,7 +4,7 @@
 #   1. every zone Kustomization lives in its zone's namespace and runs as
 #      that namespace's ServiceAccount deployer; the platform's (flux-system)
 #      run as Flux itself;
-#   2. kubectl auth can-i, for each zone's deployer (data, core, partners,
+#   2. kubectl auth can-i, for each zone's deployer (data, core,
 #      money-out): ConfigMaps in its own namespace yes, in every other zone
 #      no; nothing cluster-wide (namespaces, ClusterRoleBindings); in its own
 #      namespace no RoleBindings and no Secrets; and the plan's line, the
@@ -25,7 +25,7 @@ cd "$(dirname "$0")/../.." || exit 1
 ctx=$(kubectl config current-context 2>/dev/null || true)
 [[ "$ctx" == kind-ledger ]] || { echo "FAIL kubectl context is '$ctx', want kind-ledger (make k8s-up; export KUBECONFIG=$PWD/.local/kubeconfig)"; exit 1; }
 
-TENANTS="data core partners money-out"
+TENANTS="data core money-out"
 TENANT=money-out ESCAPE_TO=core
 FIXTURE=./deploy/k8s/tests/tenant-confined
 WAIT=${WAIT:-180}   # seconds for each test Kustomization to settle

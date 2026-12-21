@@ -9,7 +9,7 @@
 # - the e2e timings for MOM, payout-adapter and the bank middlewares;
 # - a second MOM, money-out-middleware-2, in its own consumer group, so every
 #   command reaches two instances at once (P§5 #12). TEST ONLY.
-# BANK_C_CALLBACK_BASE_URL is the local overlay's (same cluster name).
+# BANK_C_CALLBACK_BASE_URL is the local overlay's (the same partner network).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: money-out

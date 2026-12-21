@@ -210,20 +210,3 @@ spec:
     includeTag: "^main"
     excludeTag: "^main."
     limit: 1
----
-apiVersion: fluxcd.controlplane.io/v1
-kind: ResourceSetInputProvider
-metadata:
-  name: image-bank-simulator
-  namespace: flux-system
-  labels:
-    image-automation.ledger/state: enabled
-  annotations:
-    fluxcd.controlplane.io/reconcileEvery: 3m
-spec:
-  type: OCIArtifactTag
-  url: oci://ghcr.io/dydanz/bank-simulator
-  filter:
-    includeTag: "^main"
-    excludeTag: "^main."
-    limit: 1

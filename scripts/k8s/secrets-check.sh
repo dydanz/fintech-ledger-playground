@@ -24,7 +24,8 @@ STORE=app-secrets
 KEYS_NS=local-secrets
 KEYS_SECRET=money-out-keys
 # 6 in core, 4 in data; with the money-out component (K3.6) 11 in money-out
-# and 5 in partners.
+# (the bank simulators' 5 left the cluster in K5.3: Terraform passes their
+# credentials to their containers, module partner-banks).
 MIN_SYNCED="${MIN_SYNCED:-}"
 WORK=.local/secrets-check
 fail=0
@@ -51,7 +52,7 @@ if [ -z "$keys_json" ]; then
   echo "== ExternalSecrets"
   if [ -z "$MIN_SYNCED" ]; then
     MIN_SYNCED=10
-    [ "$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null)" = disabled ] || MIN_SYNCED=26
+    [ "$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null)" = disabled ] || MIN_SYNCED=21
   fi
   # NAMESPACE NAME READY REASON
   rows=$(kubectl get externalsecrets -A -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{" "}{.status.conditions[?(@.type=="Ready")].status}{" "}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}')

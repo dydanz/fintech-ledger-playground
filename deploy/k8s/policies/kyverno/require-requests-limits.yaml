@@ -9,7 +9,7 @@ metadata:
   annotations:
     policies.kyverno.io/title: Requests and limits
     policies.kyverno.io/description: >-
-      Every container and init container in core, money-out and partners sets
+      Every container and init container in core and money-out sets
       CPU and memory requests and limits.
 spec:
   background: false
@@ -19,7 +19,7 @@ spec:
       any:
       - resources:
           kinds: [Pod]
-          namespaces: [core, money-out, partners]
+          namespaces: [core, money-out]
           # Not DELETE: a deletion has no object to judge, and the CEL
           # expression would deny it (the ReplicaSet couldn't remove pods).
           operations: [CREATE, UPDATE]

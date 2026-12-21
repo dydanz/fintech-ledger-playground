@@ -2,8 +2,8 @@
 """Renders the ResourceSet `apps` (platform/clusters/local/apps.yaml) offline
 and checks the image automation (plan K3.5), in make k8s-lint:
 
-  1. every ghcr.io/dydanz image the overlays local/migrations, local/core,
-     local/partners and local/money-out deploy has an input provider image-NAME (image-automation/images.yaml)
+  1. every ghcr.io/dydanz image the overlays local/migrations, local/core
+     and local/money-out deploy has an input provider image-NAME (image-automation/images.yaml)
      that follows only the main tag, and every provider is used;
   2. image_automation enabled, no pins: each Kustomization pins each of its
      images to its provider's digest (tag main);
@@ -11,8 +11,10 @@ and checks the image automation (plan K3.5), in make k8s-lint:
      still follow main; the committed pins.yaml renders too;
   4. image_automation disabled (and apps_overlay ci): no images, so the
      overlays' own tags (images loaded into kind) stand;
-  5. money_out (K3.6): enabled renders partners and apps-money-out after
-     apps-core; disabled renders neither, so Flux prunes them;
+  5. money_out (K3.6): enabled renders apps-money-out after apps-core, with
+     bank C's callback address substituted (K5.3: the bank simulators are
+     containers on the partner network, no Kustomization); disabled doesn't
+     render it, so Flux prunes it;
   6. every rendering validates with kubeconform -strict;
   7. zone tenants (K4.4, scripts/k8s/tenants.py): each zone's Kustomization
      runs as its namespace's deployer, which can only write there.
@@ -119,7 +121,6 @@ def main():
     # 1. coverage and filters
     want = {"migrations": overlay_images("deploy/k8s/overlays/local/migrations"),
             "apps-core": overlay_images("deploy/k8s/overlays/local/core"),
-            "partners": overlay_images("deploy/k8s/overlays/local/partners"),
             "apps-money-out": overlay_images("deploy/k8s/overlays/local/money-out")}
     used = set().union(*want.values())
     names = {}
@@ -209,8 +210,7 @@ def main():
             paths = {k: v.get("spec", {}).get("path") for k, v in out.items()}
             expect = {"migrations": f"./deploy/k8s/overlays/{overlay}/migrations", "apps-core": f"./deploy/k8s/overlays/{overlay}/core"}
             if money_out == "enabled":
-                expect.update({"partners": f"./deploy/k8s/overlays/{overlay}/partners",
-                               "apps-money-out": f"./deploy/k8s/overlays/{overlay}/money-out"})
+                expect.update({"apps-money-out": f"./deploy/k8s/overlays/{overlay}/money-out"})
             if any(v.get("spec", {}).get("images") for v in out.values()):
                 bad(f"disabled ({overlay}): images set: {[images_of(v) for v in out.values()]}")
             elif paths != expect:
@@ -223,13 +223,14 @@ def main():
         # 5. money_out
         out = build(enabled, providers({}), tmp, "money-out-enabled")
         deps = {k: sorted(d["name"] for d in v.get("spec", {}).get("dependsOn", [])) for k, v in out.items()}
-        if deps.get("apps-money-out") == ["apps-core", "partners"] and deps.get("partners") == ["infra-configs"]:
-            ok("money_out enabled (default): partners after infra-configs, apps-money-out after apps-core and partners")
+        subst = out.get("apps-money-out", {}).get("spec", {}).get("postBuild", {}).get("substitute", {})
+        if deps.get("apps-money-out") == ["apps-core"] and "partners" not in out and subst.get("partner_dmz_ip"):
+            ok(f"money_out enabled (default): apps-money-out after apps-core, partner_dmz_ip {subst['partner_dmz_ip']}")
         else:
-            bad(f"money_out enabled: dependsOn {deps}")
+            bad(f"money_out enabled: dependsOn {deps}, substitute {subst}")
         out = build(substitute(rs_doc, {"money_out": "disabled"}), providers({}), tmp, "money-out-disabled")
         if sorted(out) == ["apps-core", "migrations"]:
-            ok("money_out disabled: only migrations and apps-core, so Flux prunes partners and apps-money-out")
+            ok("money_out disabled: only migrations and apps-core, so Flux prunes apps-money-out")
         else:
             bad(f"money_out disabled: renders {sorted(out)}")
         # 7. zone tenants: the static Kustomizations and the ResourceSet's

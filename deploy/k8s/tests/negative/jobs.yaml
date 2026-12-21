@@ -3,8 +3,13 @@
 # 5 s), plus a control Job that must connect: the same probe from namespace
 # default, which has no NetworkPolicy. Applied by scripts/k8s/negative.sh
 # (make k8s-negative), which first drops the targets whose namespace isn't
-# deployed (partners and money-out are off in kind-e2e core) and checks the
-# Gateway rows from the host. Not part of any Flux Kustomization.
+# deployed (money-out is off in kind-e2e core) and checks the Gateway rows
+# from the host. Not part of any Flux Kustomization.
+#
+# BANK_SIM_A is bank-sim-a's address on the partner network (K5.3: a
+# container outside the cluster, reached only through the egress gateway);
+# negative.sh puts in the address from flux-runtime-info, and drops the
+# target when no bank answers there (money-out off).
 #
 # A refused or timed-out connection counts only when the target is up: the
 # script checks each Service has a ready endpoint first, and agnhost reports
@@ -101,7 +106,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: negative-tests
   annotations:
-    negative.ledger/row: A pod in money-out -> the internet
+    negative.ledger/row: A pod in money-out -> the internet, or a bank around the egress gateway
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 120
@@ -153,7 +158,7 @@ spec:
         - name: EXPECT
           value: blocked
         - name: TARGETS
-          value: 1.1.1.1:443
+          value: 1.1.1.1:443 BANK_SIM_A:8090
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -229,7 +234,7 @@ spec:
         - name: EXPECT
           value: blocked
         - name: TARGETS
-          value: bank-sim-a.partners.svc.cluster.local:8090
+          value: BANK_SIM_A:8090
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -305,7 +310,7 @@ spec:
         - name: EXPECT
           value: blocked
         - name: TARGETS
-          value: iam-api.core.svc.cluster.local:8080 ledger-api.core.svc.cluster.local:8081 payout-adapter.money-out.svc.cluster.local:8087 loki.observability.svc.cluster.local:3100 bank-sim-a.partners.svc.cluster.local:8090
+          value: iam-api.core.svc.cluster.local:8080 ledger-api.core.svc.cluster.local:8081 payout-adapter.money-out.svc.cluster.local:8087 loki.observability.svc.cluster.local:3100 BANK_SIM_A:8090
             1.1.1.1:443
         securityContext:
           allowPrivilegeEscalation: false

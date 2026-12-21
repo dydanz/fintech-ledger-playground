@@ -5,3 +5,7 @@
 # that is no longer needed (the service is gone, or now has a counterpart).
 k6: "a load-test tool run on demand (`make load-*`), not a service"
 money-out-keys-init: "the keygen Job of the secret store's seed (platform/terraform/modules/local-secrets, K3.3), applied by Terraform, outside the overlays"
+bank-sim-a: "the bank simulators are containers on the partner network, outside the cluster, as real banks are (platform/terraform/modules/partner-banks, K5.3)"
+bank-sim-b: "as bank-sim-a: a container on the partner network (K5.3)"
+bank-sim-c: "as bank-sim-a: a container on the partner network (K5.3)"
+bank-sim-d: "as bank-sim-a: a container on the partner network (K5.3)"

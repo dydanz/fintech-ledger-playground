@@ -18,23 +18,22 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `deploy/k8s/migrations/` | The schema step, outside `base` since K3.4: Job `migrate-core` (init containers `baseline`, compose's `migrate-baseline`, and `migrate`, then container `migrate-payout`) and Job `migrate-money-out`, on the `ledger-migrations` image; their ServiceAccount and `ExternalSecret`. |
 | `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images; their Secrets as `ExternalSecret`s (`externalsecrets.yaml`: `postgres-app`, CNPG's basic-auth Secret for `auth`; `redis` and `redis-acl`, Redis's `users.acl` rendered from the four passwords; `archive-store`, versitygw's keys). The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). |
 | `deploy/k8s/components/money-out/` | The money-out component (K3.6, TRD §8.4), compose's profile `money-out`: `money-out-middleware` and `payout-adapter` (2 replicas, PDBs) and `bank-middleware-a…d` (1 each, TRD §16 R7), each with its ConfigMap, Service, ServiceAccount and `ExternalSecret`s (its tokens; the generated keys it reads as files under `/keys`); `routes/`: bank-middleware-c's callback path on Gateway `partner`; and `config/money-out` (MOM's `routing.yaml` as the ConfigMap `money-out-routing`). A Kustomize `Component`, without namespace or image tags. |
-| `deploy/k8s/partners-sim/` | `bank-sim-a…d` (one `bank-simulator` image), for the component's bank middlewares; namespace `partners` locally until K5.3 (plan amendment 3). |
 | `deploy/k8s/tests/prune-keeps-state/` | Test fixture: the local data overlay without the `Cluster`, the `Database` and the topics, for `scripts/k8s/prune-keeps-state.sh`. |
 | `deploy/k8s/overlays/local/migrations/` | Namespace `core` (created by this step, the first in it) and the migrations image tag. |
 | `deploy/k8s/overlays/local/core/` | Image tags, one replica each, in namespace `core`. |
-| `deploy/k8s/overlays/local/money-out/`, `overlays/local/partners/` | Namespaces `money-out` and `partners`, image tags, one MOM and one payout-adapter, and bank-middleware-c's callback URL (the `partner` Gateway's container name, below). |
+| `deploy/k8s/overlays/local/money-out/` | Namespace `money-out`, image tags, one MOM and one payout-adapter, and bank-middleware-c's callback URL (the `partner` Gateway's NodePort on the dmz node's partner address, below). |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
-| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `istio` since K5.1; on kind their Envoy pods run on the dmz node): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). The mesh's `PeerAuthentication` STRICT (K5.1). The waypoints of `core` and `money-out`, the policy `waypoint-only` and the waypoints' own NetworkPolicies (`waypoints.yaml`, K5.2). |
+| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `istio` since K5.1; on kind their Envoy pods run on the dmz node): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). The mesh's `PeerAuthentication` STRICT (K5.1). The waypoints of `core` and `money-out`, the policy `waypoint-only` and the waypoints' own NetworkPolicies (`waypoints.yaml`, K5.2). The egress gateway: edge's waypoint `egress` on the dmz node, a `ServiceEntry` and an `AuthorizationPolicy` per bank (`edge/egress.yaml`, K5.3), and the Gateway `partner`'s pinned NodePort (`edge/gateway-partner.yaml`). |
 | `platform/infrastructure/controllers/istio*.yaml` | Istio 1.32.2 in ambient mode (K5.1): HelmReleases `istio-base`, `istiod`, `istio-cni`, `ztunnel` from Istio's Helm repository, and `istio-system`'s NetworkPolicies. |
 | `platform/infrastructure/observability/` | Namespace `observability` (K3.8, TRD §14): Loki (StatefulSet), Alloy (DaemonSet), Grafana, with compose's images and their configuration from `deploy/loki`, `deploy/alloy` and `deploy/grafana` (each folder's `kustomization.yaml` makes the ConfigMaps); kube-prometheus-stack (Prometheus, its operator, kube-state-metrics) as a HelmRelease, with PodMonitors for Flux and CloudNativePG. The Flux Kustomization `observability`, after `infra-configs`. |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
-| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
-| `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2), the secret store (module `local-secrets`, K3.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
+| `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
+| `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2, and the partner network, K5.3), the secret store (module `local-secrets`, K3.3), the bank simulators as containers on the partner network (module `partner-banks`, K5.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
-| `deploy/k8s/overlays/ci/money-out/`, `overlays/ci/partners/` | The same for the money-out component and the simulators, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`). |
+| `deploy/k8s/overlays/ci/money-out/` | The same for the money-out component, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`); Terraform gives bank C the e2e timings. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
 
 ### What every app workload has (TRD §8)
@@ -198,7 +197,6 @@ namespace only (`platform/clusters/local/tenants`):
 | :--- | :--- | :--- |
 | `data` | `data` | CNPG `clusters`, `databases`; Strimzi `kafkas`, `kafkanodepools`, `kafkatopics` |
 | `core` | `migrations`, `apps-core` | `jobs`, `httproutes` |
-| `partners` | `partners` | – |
 | `money-out` | `apps-money-out` | `httproutes` |
 
 The common kinds are ConfigMaps, Services, ServiceAccounts, Deployments,
@@ -208,7 +206,7 @@ Role grants RBAC objects, Secrets (External Secrets writes those), namespaces,
 quotas or limits. So a bad commit to one zone's manifests can create nothing
 in another zone or cluster-wide: Flux reports it as forbidden and applies
 nothing of it. The namespaces, with their Pod Security labels, are the
-platform's: `partners` and `money-out` stay, empty, when money-out is off.
+platform's: `money-out` stays, empty, when money-out is off.
 The platform's Kustomizations (`infra-*`, `policies`, `observability`, `flux-system`)
 stay in `flux-system` under Flux's own account, and the Gateways in `edge`
 are the platform's (`infra-configs`).
@@ -237,8 +235,8 @@ Kustomization `policies` applies after the operators and before
 | Policy | Where | What it refuses |
 | :--- | :--- | :--- |
 | `verify-ledger-images` (an `ImageValidatingPolicy`) | `core`, `money-out` | a `ghcr.io/dydanz/*` image that `images.yml` on `main` didn't sign (cosign keyless). Tags are allowed: Kyverno verifies the digest the tag resolves to |
-| `require-requests-limits` | `core`, `money-out`, `partners` | a container without CPU and memory requests and limits, in a pod or in a Deployment, Job, … (Flux's apply fails) |
-| `disallow-latest` | `core`, `money-out`, `partners` | an image tagged `latest`, or untagged |
+| `require-requests-limits` | `core`, `money-out` | a container without CPU and memory requests and limits, in a pod or in a Deployment, Job, … (Flux's apply fails) |
+| `disallow-latest` | `core`, `money-out` | an image tagged `latest`, or untagged |
 | `generate-default-deny` | every new namespace but Kubernetes' and Kyverno's | creates nothing it refuses: the namespace gets the NetworkPolicy `generated-default-deny` (every pod, no flow), kept by Kyverno |
 
 The image rule is `Deny` where the images come from GHCR, and `Audit` where
@@ -272,8 +270,8 @@ per-node proxy, which opens its sockets inside the pod. `core` and
 on their Namespaces in `platform/clusters/local/tenants` (in Git: Flux
 removes a label set with kubectl). The `PeerAuthentication`
 `istio-system/default` is `STRICT`, so a meshed pod accepts only mutual TLS
-from another mesh identity. `data`, `observability` and `partners` stay out:
-a meshed pod reaches them in plaintext on their own ports.
+from another mesh identity. `data` and `observability` stay out: a meshed
+pod reaches them in plaintext on their own ports.
 
 - On the wire, a call between two meshed pods is HBONE: TCP to the callee's
   port 15008, whatever the service port (`netpol.py` judges such a flow on
@@ -358,6 +356,54 @@ istiod deploys it on an app node), and their Namespaces carry
 - Inspect: `kubectl get gateways,authorizationpolicies -A`;
   `istioctl ztunnel-config services` (the WAYPOINT column);
   `kubectl -n core logs deployment/waypoint`.
+
+### The way to the banks: partner network and egress gateway (K5.3, TRD §11.4, §11.5)
+
+The banks are outside the cluster, as real banks are: the bank simulators
+are containers on a Docker network of their own, `partners`
+(`172.29.0.0/24`, Terraform: `kind-cluster` makes the network,
+`partner-banks` the four containers at `.11`–`.14`). Only the dmz node is
+attached (`172.29.0.2`). Docker drops traffic between bridge networks, so
+the app and data nodes, and every pod on them, have no route to a bank,
+whatever a NetworkPolicy says.
+
+- The egress gateway is edge's waypoint `egress` (GatewayClass
+  `istio-waypoint`, on the dmz node like the Gateways). Each bank is a
+  `ServiceEntry` in `edge` (`bank-sim-<x>.partners.internal`, `MESH_EXTERNAL`,
+  `STATIC`: its container's address, from `flux-runtime-info`) labelled
+  `istio.io/use-waypoint: egress`. istiod gives the host a virtual address,
+  which ztunnel's DNS proxy answers to meshed pods; ztunnel sends a call to
+  it to the egress waypoint over HBONE with the caller's identity; the
+  waypoint applies the bank's `AuthorizationPolicy` (its own bank
+  middleware's ServiceAccount, nothing else: a wrong identity gets `403 RBAC:
+  access denied`) and connects to the bank from the dmz node.
+- The bank middlewares' `BANK_<X>_BASE_URL` is that host
+  (`http://bank-sim-<x>.partners.internal:8090`); their NetworkPolicy opens
+  edge's `egress` on 15008 only. A pod outside the mesh can't resolve the
+  name; a pod that dials a bank's address has no route.
+- Bank C calls back on the Gateway `partner`'s NodePort, pinned to 31880
+  (`gateway-partner.yaml`, an istiod `service` overlay), on the dmz node's
+  partner address: `BANK_C_CALLBACK_BASE_URL` is
+  `http://<partner_dmz_ip>:31880/callbacks/bank-c`, Flux substituting the
+  address. cloud-provider-kind's load balancer is on the kind network, which
+  the partner network doesn't reach.
+- `make k8s-lint`: `netpol.py` models a bank (`bank-sim`) and the egress
+  waypoint (only the bank middlewares reach it, only it reaches a bank, a
+  bank reaches only the Gateway `partner`); `authz.py` checks that each
+  `ServiceEntry` is bound to the egress waypoint and has a policy, and the
+  bank rows of `authz.yaml`.
+- `make k8s-egress` (`scripts/k8s/egress-check.sh`, nightly-local, kind-e2e
+  `core` and `money-out`): only the dmz node on the partner network, a bank
+  answering from it and from no other node; the waypoint on the dmz node,
+  each `ServiceEntry` bound and pointing at its container; then from k6 pods
+  in `money-out`: each bank middleware's identity reaches its bank, a wrong
+  one gets the 403, a bank's address dialled directly or its name from
+  outside the mesh never answers; from the partner network, the dmz node's
+  NodePort answers and the app node's doesn't. `make k8s-negative` adds
+  the bank's address to the rows from core, money-out and data.
+- Inspect: `docker network inspect partners`; `kubectl -n edge get
+  gateways,serviceentries,authorizationpolicies`; `kubectl -n edge logs
+  deployment/egress`; `docker logs ledger-bank-sim-a`.
 
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 
@@ -519,12 +565,13 @@ workflow.
 
 ### Money-out (K3.6, TRD §8.4)
 
-The component is on by default: Flux's `partners` (the bank simulators)
-starts after `infra-configs`, and `apps-money-out` (`overlays/local/money-out`)
-after `apps-core` and `partners`. `make k8s-up MONEY_OUT=0` writes
+The component is on by default: `apps-money-out` (`overlays/local/money-out`)
+starts after `apps-core`, and Terraform runs the bank simulators on the
+partner network (K5.3, above). `make k8s-up MONEY_OUT=0` writes
 `money_out: disabled` to `flux-runtime-info`; the `ResourceSet` `apps` then
-renders neither Kustomization, and Flux deletes their workloads; the two
-namespaces stay, empty but for their tenant (K4.4, Zone tenants). What the component uses but doesn't own stays: the `money_out`
+doesn't render the Kustomization, Flux deletes its workloads, and Terraform
+the simulators; the namespace stays, empty but for its tenant (K4.4, Zone
+tenants). What the component uses but doesn't own stays: the `money_out`
 database (a CNPG `Database` in `data`), the five money-out topics, and the
 schemas (`migrations`). `make k8s-up` turns it back on; MOM finds its
 transfers as they were. With `APPS_OVERLAY=ci` it is the e2e suite's
@@ -539,18 +586,19 @@ validate, as under compose.
 
 Bank C calls bank-middleware-c back (ACK-1, ACK-2) through the Gateway
 `partner`, not straight into `money-out` (TRD §5.4, §11.3). Locally the
-simulator reaches that Gateway by the name of its load balancer's container
-on the kind network: the Gateway's Service is `partner-istio` (K5.1), and
-cloud-provider-kind names the container `kindccm-` and the first 12 hex
-digits of `sha256("ledger/edge/partner-istio")`; kind forwards Docker's DNS
-to the pods. `make k8s-lint` checks the name in the overlay; a cloud overlay
-puts the public hostname there instead.
+simulator, on the partner network, reaches that Gateway on its NodePort 31880
+on the dmz node's partner address (K5.3; until then by the name of
+cloud-provider-kind's container). `make k8s-lint` checks the URL's port
+against the pinned NodePort and that Flux substitutes the address; a cloud
+overlay puts the public hostname there instead.
 
 `scripts/k8s/money-out-check.sh` (nightly-local):
 
-- `payouts`: both Kustomizations Ready, every Deployment Available, every
-  `ExternalSecret` synced; from namespace `partners`, `/callbacks/bank-c` on
-  the Gateway reaches bank-middleware-c and any other path is a 404; then
+- `payouts`: `apps-money-out` Ready, every Deployment Available, every
+  `ExternalSecret` synced, the four simulators running and answering; from
+  the partner network (k6 in a container there), `/callbacks/bank-c` on the
+  Gateway's NodePort reaches bank-middleware-c and any other path is a 404;
+  then
   `scripts/load/money-out.js` in a k6 pod at 1/s for 30 s through
   payout-adapter from 2 accounts, and every payout read back with
   `GET /transfers/{id}` until it is `SUCCEEDED` or `FAILED` with the core's
@@ -560,11 +608,12 @@ puts the public hostname there instead.
   the core (`account_frozen`, stage `REFUSED`, no command to MOM): those must
   follow a `fraud.decision` freeze, and k6's own thresholds (every payout
   `201`) are off. It prints the outcomes by bank middleware and rail.
-- `off` (after `make k8s-up MONEY_OUT=0`): the Kustomizations and namespaces
-  are gone, `apps-core` is Ready, and the database, its transfers and the
-  topics are still there.
-- `on` (after `make k8s-up`): the component is Ready again and MOM serves the
-  same transfers in the same states.
+- `off` (after `make k8s-up MONEY_OUT=0`): the Kustomization, its workloads
+  and the simulators are gone, the namespace keeps only its tenant,
+  `apps-core` is Ready, and the database, its transfers and the topics are
+  still there.
+- `on` (after `make k8s-up`): the component and the simulators are back and
+  MOM serves the same transfers in the same states.
 
 ### The money-out e2e suite on Kubernetes (K3.7)
 
@@ -575,7 +624,7 @@ Go tests; `e2e/moneyout/stack_test.go` puts what they did with
 
 | The suite… | compose | kube |
 | :--- | :--- | :--- |
-| calls MOM, payout-adapter, ledger-api, the bank middlewares and simulators | ports published on `127.0.0.1` | a `kubectl port-forward` per Service on the same ports, started again whenever it drops |
+| calls MOM, payout-adapter, ledger-api, the bank middlewares and simulators | ports published on `127.0.0.1` | a `kubectl port-forward` per Service on the same ports, started again whenever it drops; the simulators' containers publish theirs on `127.0.0.1` (K5.3) |
 | reads and writes Kafka | `127.0.0.1:19094` | the listener `host`, `127.0.0.1:19094` |
 | runs MOM's CLI (`route`, `policy`, `recon`, `breaker`, `resolve`) | `docker compose run` a one-off container | `kubectl exec` the binary in the running container (distroless: no shell) |
 | runs SQL | `psql` in the postgres container as `auth` | `psql` in the CNPG primary as its superuser |
@@ -592,7 +641,8 @@ It needs the cluster with the ci overlays and the component on:
 `money-out-routing-e2e` from `deploy/e2e/money-out`), the short timings of
 MOM, payout-adapter, the bank middlewares and bank C, and a second MOM,
 `money-out-middleware-2`, in its own consumer group (P§5 #12). The script
-suspends `partners` and `apps-money-out` while the suite runs, so Flux doesn't
+waits for the simulators to answer, and suspends `apps-money-out` while the
+suite runs, so Flux doesn't
 undo a scaled-down service or an edited `routing.yaml` halfway through a
 scenario, and resumes them after (Flux then puts the manifests back); a Kafka
 left stopped is started again. Logs: `.local/k8s-e2e-money-out/`.
@@ -629,9 +679,10 @@ GHCR's images every night and on PRs that change the environment, and adds
 - The dev keys (`money-out-keys-init`) are made by the secret store's
   keygen Job, once per cluster.
 - versitygw runs as uid 65532 instead of root.
-- The bank simulators are pods in namespace `partners` (compose: services on
-  the default network), and bank C's callbacks come through the `partner`
-  Gateway instead of straight to `bank-middleware-c:8086`.
+- The bank simulators are containers on the partner network, outside the
+  cluster, reached only through the egress gateway (compose: services on the
+  default network, called directly), and bank C's callbacks come through the
+  `partner` Gateway instead of straight to `bank-middleware-c:8086`.
 - MOM's `routing.yaml` is a ConfigMap (the same file); compose mounts the
   directory.
 - Loki's streams carry `namespace` and `container` (compose: `container` and

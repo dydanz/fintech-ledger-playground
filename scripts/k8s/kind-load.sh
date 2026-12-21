@@ -12,7 +12,9 @@ dir=.local/kind-load
 mkdir -p "$dir"
 # compose image -> GHCR name (iam-api is compose's fintech-ledger:local). The
 # money-out ones only when the cluster runs the component (MONEY_OUT not 0;
-# K3.6, and since K3.7 the ci overlay too).
+# K3.6, and since K3.7 the ci overlay too). The bank simulators aren't in the
+# cluster since K5.3: Terraform runs bank-simulator:local on the partner
+# network (module partner-banks).
 money_out=1
 if [ "${MONEY_OUT:-1}" = 0 ]; then money_out=0; fi
 while read -r src name mo; do
@@ -37,5 +39,4 @@ bank-middleware-a:local bank-middleware-a money-out
 bank-middleware-b:local bank-middleware-b money-out
 bank-middleware-c:local bank-middleware-c money-out
 bank-middleware-d:local bank-middleware-d money-out
-bank-simulator:local bank-simulator money-out
 LIST

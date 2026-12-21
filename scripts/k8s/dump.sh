@@ -17,7 +17,6 @@ kubectl get gateway,httproute,svc,jobs -A -o wide >"$dir/network-jobs.txt" 2>&1
 kubectl describe pods -n core >"$dir/describe-core.txt" 2>&1
 kubectl describe pods -n data >"$dir/describe-data.txt" 2>&1
 kubectl describe pods -n money-out >"$dir/describe-money-out.txt" 2>&1
-kubectl describe pods -n partners >"$dir/describe-partners.txt" 2>&1
 { flux get all -A; flux events -A | tail -80; } >"$dir/flux.txt" 2>&1
 kubectl -n data get clusters.postgresql.cnpg.io,databases.postgresql.cnpg.io,kafkas.kafka.strimzi.io,kafkanodepools.kafka.strimzi.io,kafkatopics.kafka.strimzi.io -o wide >"$dir/data-resources.txt" 2>&1
 kubectl get clustersecretstores,externalsecrets -A -o wide >"$dir/externalsecrets.txt" 2>&1

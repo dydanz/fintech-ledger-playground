@@ -28,7 +28,7 @@ variable "image_automation" {
 }
 
 variable "money_out" {
-  description = "Run the money-out component (deploy/k8s/components/money-out: MOM, payout-adapter, the bank middlewares) and the bank simulators (namespace partners), K3.6. false: Flux removes their workloads; the money_out database, the topics and the schemas stay. With APPS_OVERLAY=ci it is the e2e suite's variant (overlays/ci/money-out, K3.7); kind-e2e.yml's core job turns it off. Written to flux-runtime-info as money_out = enabled | disabled. make k8s-up MONEY_OUT=0."
+  description = "Run the money-out component (deploy/k8s/components/money-out: MOM, payout-adapter, the bank middlewares) (K3.6), and the bank simulators, containers on the partner network (module partner-banks, K5.3). false: Flux removes their workloads and Terraform the simulators; the money_out database, the topics and the schemas stay. With APPS_OVERLAY=ci it is the e2e suite's variant (overlays/ci/money-out, K3.7); kind-e2e.yml's core job turns it off. Written to flux-runtime-info as money_out = enabled | disabled. make k8s-up MONEY_OUT=0."
   type        = bool
   default     = true
 }

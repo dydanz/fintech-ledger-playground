@@ -9,7 +9,7 @@ platform/
   mise.toml            pinned tools (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign)
   terraform/
     .tflint.hcl        tflint for every module and environment
-    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3); gke/eks/network/data/ci-oidc (K6)
+    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3); gke/eks/network/data/ci-oidc (K6)
     envs/              local (K2.4); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
@@ -20,6 +20,8 @@ platform/
 ### `modules/kind-cluster`
 
 The local cluster of TRD §5.2–§5.4: a control plane and one worker per zone (`dmz` and `data` tainted, `app` and `data` excluded from load balancers), the node image pinned by digest, a `registry:3` container on `127.0.0.1:5001` that every node pulls `localhost:5001/...` from (a `hosts.toml` mounted read-only into each node), and cloud-provider-kind as a container with load-balancer port mapping. Inputs: `kubeconfig_path` (never `~/.kube/config`, which may point at a real cluster) and `work_dir` (shared with Docker). The apply also writes the `local-registry-hosting` ConfigMap and waits for the GatewayClass, so it needs `kubectl`. `envs/local` uses it (`make k8s-up`).
+
+Since K5.3 it also makes the partner network (TRD §11.5, input `partner_network`, default `partners` on `172.29.0.0/24`): a Docker bridge network with only the `dmz` node attached, at a fixed address (`172.29.0.2`). Docker drops traffic between bridge networks, so the `app` and `data` nodes, and every pod on them, have no route to it: the egress waypoint on the `dmz` node is the only way to the banks, and bank C's callbacks come in on the Gateway `partner`'s NodePort at that address. Output `partner_network` passes it on (`envs/local` writes `partner_cidr` and `partner_dmz_ip` into `flux-runtime-info`).
 
 `scripts/tf/kind-cluster-it.sh` applies it for real (`tests/integration/kind-cluster`), checks nodes, taints, labels, the registry (a pod pulls through it) and the GatewayClass, plans again (no changes), destroys and checks that nothing is left. CI runs it in `terraform.yml`'s `kind-cluster` job.
 
@@ -44,6 +46,10 @@ The local cluster's secret store (TRD §10, K3.3): what Secret Manager or Secret
 - ServiceAccount `eso-reader`: `get` on those two Secrets only (the store's identity). The namespace enforces the `restricted` Pod Security level.
 
 `tests/local_secrets.tftest.hcl` checks the values come from the repository's files (and `.env.example` wins), a missing key or a key that isn't an env name fails, the reader's RBAC, and that the keys are made in the cluster.
+
+### `modules/partner-banks`
+
+The banks of the local cluster (TRD §11.5, K5.3): one `bank-simulator` container per stub bank contract (a–d) on the partner network at `.11`–`.14`, as a real bank is a host on another network, with its port on `127.0.0.1:18191`–`18194` for the e2e suite and the checks. Their settings are compose's (the credentials from `local-secrets`' dev values); bank A's public key is copied out of the cluster's `money-out-keys` into `.local/kind/partner-keys` (the private half never leaves the cluster). `envs/local` creates them with the money-out component and writes each address into `flux-runtime-info` (`bank_sim_<x>_ip`), the endpoints of the egress gateway's ServiceEntries (`infrastructure/configs/local/edge/egress.yaml`). The image is GHCR's `main` as of the apply, or `bank-simulator:local` when the apps' images are loaded into kind: image automation doesn't follow it, it isn't in the cluster.
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 

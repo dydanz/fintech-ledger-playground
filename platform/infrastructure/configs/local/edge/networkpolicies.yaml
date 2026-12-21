@@ -4,7 +4,9 @@
 # - in: port 80 (the listener) and 15021 (Envoy's health port, which the
 #   load balancer's Service also exposes) from the kind network, where
 #   cloud-provider-kind's load balancer containers and the nodes are
-#   (kind_node_cidr, from Terraform; Flux substitutes it);
+#   (kind_node_cidr, from Terraform; Flux substitutes it); and to `partner`,
+#   port 80 from the partner network, where the banks call back through its
+#   NodePort on the dmz node (partner_cidr, K5.3);
 # - out: DNS, istiod (configuration and certificates, 15012), and each
 #   Gateway to the waypoint of its backend's namespace, over the mesh: HBONE
 #   on port 15008 (K5.2). The backends' Services carry
@@ -68,6 +70,21 @@ spec:
         matchLabels: {app: istiod}
     ports:
     - {port: 15012, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: partner-from-banks
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: partner}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: ${partner_cidr:=192.0.2.0/24}
+    ports:
+    - {port: 80, protocol: TCP}
 ---
 # Gateway public -> iam-api, through core's waypoint (K5.2).
 apiVersion: networking.k8s.io/v1

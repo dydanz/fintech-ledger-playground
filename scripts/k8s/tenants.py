@@ -24,7 +24,7 @@ import subprocess
 import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-TENANTS = ("data", "core", "partners", "money-out")
+TENANTS = ("data", "core", "money-out")
 FORBIDDEN = {  # (apiGroup, resource) a deployer must never get
     ("rbac.authorization.k8s.io", "*"), ("", "secrets"), ("", "namespaces"),
     ("", "resourcequotas"), ("", "limitranges"),

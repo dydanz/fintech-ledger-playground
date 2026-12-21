@@ -8,12 +8,11 @@
 # The platform keeps the namespaces: a zone's deployer can't create, label or
 # delete one, nor change Pod Security (K4.1). edge (the Gateways) and
 # observability stay platform Kustomizations under Flux's own account.
-# partners and money-out exist with the runtime variable money_out disabled
+# money-out exists with the runtime variable money_out disabled
 # too; only their Kustomizations, and what those deploy, go away.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
 - data
 - core
-- partners
 - money-out

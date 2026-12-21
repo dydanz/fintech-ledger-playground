@@ -3,14 +3,15 @@
 # §5.4; deploy/k8s/components/money-out). Three modes:
 #
 #   payouts (default), with the component on (make k8s-up):
-#     1. the Kustomizations partners and apps-money-out are Ready, every
-#        Deployment in money-out and partners is Available and every
-#        ExternalSecret there is synced;
-#     2. the Gateway partner: its Envoy container is the host in
-#        BANK_C_CALLBACK_BASE_URL, and from namespace partners (where the banks
-#        are) /callbacks/bank-c reaches bank-middleware-c (an empty ACK-1 is
-#        refused by bank-middleware-c itself, 400 invalid_input) while any other
-#        path is a 404 from the Gateway;
+#     1. the Kustomization apps-money-out is Ready, every Deployment in
+#        money-out is Available and every ExternalSecret there is synced;
+#        the four bank simulators (containers on the partner network,
+#        Terraform module partner-banks, K5.3) run and answer;
+#     2. the Gateway partner: BANK_C_CALLBACK_BASE_URL is its NodePort on the
+#        dmz node's partner address, and from the partner network (where the
+#        banks are) /callbacks/bank-c reaches bank-middleware-c (an empty
+#        ACK-1 is refused by bank-middleware-c itself, 400 invalid_input)
+#        while any other path is a 404 from the Gateway;
 #     3. payouts at RATE/s for DURATION (1/s for 30 s) from
 #        scripts/load/money-out.js in a k6 pod, through payout-adapter, from
 #        2 accounts. fraud-engine's payout rule (compose defaults: 10 payouts
@@ -26,14 +27,14 @@
 #        on a weekday waits for RTGS); at least one SUCCEEDED, none in
 #        NEEDS_MANUAL_REVIEW. Prints the outcome by state,
 #        bank middleware and rail.
-#   off, after make k8s-up MONEY_OUT=0: Flux removes partners and
-#     apps-money-out and their workloads; the namespaces stay, with only
-#     their tenant's ServiceAccount deployer (platform/clusters/local/tenants,
-#     K4.4); the money_out database
+#   off, after make k8s-up MONEY_OUT=0: Flux removes apps-money-out and its
+#     workloads, Terraform the bank simulators; the namespace stays, with
+#     only its tenant's ServiceAccount deployer (platform/clusters/local/
+#     tenants, K4.4); the money_out database
 #     keeps every transfer of the payouts run, the CNPG Database and the five
 #     money-out KafkaTopics stay, apps-core stays Ready.
-#   on, after make k8s-up again: the component is back, Ready, and MOM serves
-#     the transfers of the payouts run as they were.
+#   on, after make k8s-up again: the component and the simulators are back,
+#     Ready, and MOM serves the transfers of the payouts run as they were.
 #
 # Run against .local/kubeconfig; refuses any context but kind-ledger. Logs and
 # state between modes in .local/money-out-check/.
@@ -43,14 +44,13 @@ cd "$(dirname "$0")/../.." || exit 1
 # ks_ns: each Kustomization's namespace (K4.4)
 # shellcheck source=scripts/lib/flux-ns.sh
 . scripts/lib/flux-ns.sh
-# gateway_container: the Gateway partner's load balancer (K5.1)
-# shellcheck source=scripts/lib/gateway.sh
-. scripts/lib/gateway.sh
-# k6_pod: k6 in a pod of the cluster
+# k6_pod: k6 in a pod of the cluster; k6_partner: on the partner network
 # shellcheck source=scripts/lib/k6.sh
 . scripts/lib/k6.sh
 MODE=${1:-payouts}
 CLUSTER=ledger
+PARTNER_NET=${PARTNER_NET:-partners}   # Terraform's kind-cluster partner_network
+BANKS="a b c d"
 RATE=${RATE:-1}
 DURATION=${DURATION:-30s}
 WAIT_FINAL=${WAIT_FINAL:-300}   # seconds for every payout to become final
@@ -75,12 +75,14 @@ gone() { ! kubectl get "$@" >/dev/null 2>&1; }
 # waypoint-control-plane, and what istiod deploys for it, labelled
 # gateway.networking.k8s.io/gateway-name=waypoint).
 leftovers() {
-  { kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts,authorizationpolicies \
-      -n money-out -l 'istio.io/config!=true,gateway.networking.k8s.io/gateway-name!=waypoint' -o name 2>/dev/null
-    kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,serviceaccounts \
-      -n partners -l 'istio.io/config!=true' -o name 2>/dev/null
-  } | grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)|(networkpolicy\.networking\.k8s\.io/waypoint-control-plane|authorizationpolicy\.security\.istio\.io/waypoint-only)'
+  kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts,authorizationpolicies \
+      -n money-out -l 'istio.io/config!=true,gateway.networking.k8s.io/gateway-name!=waypoint' -o name 2>/dev/null |
+    grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)|(networkpolicy\.networking\.k8s\.io/waypoint-control-plane|authorizationpolicy\.security\.istio\.io/waypoint-only)'
 }
+sims() { # the bank simulator containers that run (Terraform module partner-banks)
+  docker ps --filter "label=io.x-k8s.kind.cluster=$CLUSTER" --filter 'label=app.kubernetes.io/name' --format '{{.Label "app.kubernetes.io/name"}}' | grep '^bank-sim-' | sort | xargs
+}
+sim_port() { docker port "$CLUSTER-bank-sim-$1" 8090/tcp 2>/dev/null | head -1 | sed 's/.*://'; }
 runtime_money_out() { kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null; }
 psql_db() { # database, then psql args: the CNPG primary as the local superuser
   local db=$1 pod; shift
@@ -94,28 +96,31 @@ reconcile_flux() { # pick up flux-runtime-info now rather than at the next inter
 payouts() {
   echo "== 1. the component is up"
   check "money_out is enabled in flux-runtime-info" '[ "$(runtime_money_out)" != disabled ]'
-  for k in partners apps-money-out; do
-    kubectl -n "$(ks_ns "$k")" wait --for=condition=Ready "kustomization/$k" --timeout=10m >/dev/null 2>&1
-    check "Kustomization $k Ready" '[ "$(ready "$k")" = True ]'
+  kubectl -n money-out wait --for=condition=Ready kustomization/apps-money-out --timeout=10m >/dev/null 2>&1
+  check "Kustomization apps-money-out Ready" '[ "$(ready apps-money-out)" = True ]'
+  for d in $(kubectl -n money-out get deployments -o name); do
+    check "money-out ${d#*/} Available" 'kubectl -n money-out wait --for=condition=Available "$d" --timeout=5m >/dev/null 2>&1'
   done
-  for ns in partners money-out; do
-    for d in $(kubectl -n "$ns" get deployments -o name); do
-      check "$ns ${d#*/} Available" 'kubectl -n "$ns" wait --for=condition=Available "$d" --timeout=5m >/dev/null 2>&1'
-    done
-    total=$(kubectl -n "$ns" get externalsecrets -o name | wc -l | tr -d ' ') # BSD wc pads with spaces
-    synced=$(kubectl -n "$ns" get externalsecrets -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}' | grep -c '^SecretSynced$')
-    check "$ns: $synced of $total ExternalSecrets synced" '[ "$total" -gt 0 ] && [ "$synced" = "$total" ]'
-  done
+  total=$(kubectl -n money-out get externalsecrets -o name | wc -l | tr -d ' ') # BSD wc pads with spaces
+  synced=$(kubectl -n money-out get externalsecrets -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}' | grep -c '^SecretSynced$')
+  check "money-out: $synced of $total ExternalSecrets synced" '[ "$total" -gt 0 ] && [ "$synced" = "$total" ]'
   kubectl -n money-out get deployments -o wide > "$dir/deployments.txt" 2>&1
-  kubectl -n partners get deployments -o wide >> "$dir/deployments.txt" 2>&1
+  check "the bank simulators run on the partner network: $(sims)" '[ "$(sims)" = "bank-sim-a bank-sim-b bank-sim-c bank-sim-d" ]'
+  for b in $BANKS; do
+    port=$(sim_port "$b")
+    check "bank-sim-$b answers on 127.0.0.1:${port:-?}" '[ -n "$port" ] && curl -fsS -o /dev/null -m 5 "http://127.0.0.1:$port/_sim/calls"'
+  done
+  docker ps --filter "label=io.x-k8s.kind.cluster=$CLUSTER" --filter 'label=app.kubernetes.io/name' --format '{{.Names}} {{.Status}} {{.Image}}' >> "$dir/deployments.txt" 2>&1
 
   echo "== 2. the Gateway partner"
   kubectl -n edge wait --for=condition=Programmed gateway/partner --timeout=3m >/dev/null 2>&1
   url=$(kubectl -n money-out get configmap bank-middleware-c -o jsonpath='{.data.BANK_C_CALLBACK_BASE_URL}')
   host=${url#http://}; host=${host%%/*}
-  name=$(gateway_container edge/partner)
-  check "Gateway edge/partner's load balancer runs as container $name, the host of BANK_C_CALLBACK_BASE_URL ($url)" '[ -n "$name" ] && [ "$name" = "$host" ]'
-  kubectl -n partners create configmap money-out-check-gateway --from-file=gateway.js=/dev/stdin --dry-run=client -o yaml <<'JS' | kubectl apply -f - >/dev/null
+  dmz=$(kubectl get nodes -l zone=dmz -o jsonpath='{.items[0].metadata.name}')
+  dmz_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$PARTNER_NET\").IPAddress}}" "$dmz" 2>/dev/null)
+  np=$(kubectl -n edge get service partner-istio -o jsonpath='{.spec.ports[?(@.port==80)].nodePort}')
+  check "BANK_C_CALLBACK_BASE_URL ($url) is the Gateway partner's NodePort ($np) on the dmz node's partner address ($dmz_ip)" '[ -n "$dmz_ip" ] && [ "$host" = "$dmz_ip:$np" ]'
+  cat > "$dir/gateway.js" <<'JS'
 import http from 'k6/http';
 export const options = { iterations: 1 };
 export default function () {
@@ -129,13 +134,12 @@ export default function () {
   }
 }
 JS
-  out=$(k6_pod partners money-out-check-gateway money-out-check-gateway gateway.js "CALLBACK=$url" "ORIGIN=http://$host" 2>&1)
+  out=$(k6_partner "$PARTNER_NET" "$dir/gateway.js" "CALLBACK=$url" "ORIGIN=http://$host")
   echo "$out" > "$dir/gateway.txt"
   line=$(grep -o 'RESULT .*' "$dir/gateway.txt" | tail -1 | tr -d '"')
   echo "   $line"
-  check "from namespace partners, the callback path reaches bank-middleware-c (400 invalid_input)" '[[ "$line" == *"callback=400 "*invalid_input* ]]'
-  check "from namespace partners, any other path is the Gateway's 404" '[[ "$line" == *"other=404"* ]]'
-  kubectl -n partners delete configmap money-out-check-gateway --ignore-not-found >/dev/null
+  check "from the partner network, the callback path reaches bank-middleware-c (400 invalid_input)" '[[ "$line" == *"callback=400 "*invalid_input* ]]'
+  check "from the partner network, any other path is the Gateway's 404" '[[ "$line" == *"other=404"* ]]'
 
   echo "== 3. payouts at ${RATE}/s for $DURATION (scripts/load/money-out.js), each to a final state"
   start=$(psql_db auth -c 'SELECT now()' | head -1)
@@ -269,13 +273,14 @@ off() {
   check "money_out is disabled in flux-runtime-info" '[ "$(runtime_money_out)" = disabled ]'
   reconcile_flux
   SECONDS=0
-  until { gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out &&
-          [ -z "$(leftovers)" ]; } || [ "$SECONDS" -gt 600 ]; do sleep 5; done
-  check "Kustomizations partners and apps-money-out deleted (${SECONDS}s)" 'gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out'
+  until { gone -n money-out kustomization apps-money-out && [ -z "$(leftovers)" ]; } || [ "$SECONDS" -gt 600 ]; do sleep 5; done
+  check "Kustomization apps-money-out deleted (${SECONDS}s)" 'gone -n money-out kustomization apps-money-out'
   leftover=$(leftovers | xargs)
-  check "nothing of the component left in money-out and partners${leftover:+: $leftover}" '[ -z "$leftover" ]'
-  check "the tenants stay: namespaces money-out and partners with their deployer" \
-    'kubectl -n money-out get serviceaccount deployer >/dev/null 2>&1 && kubectl -n partners get serviceaccount deployer >/dev/null 2>&1'
+  check "nothing of the component left in money-out${leftover:+: $leftover}" '[ -z "$leftover" ]'
+  left=$(sims)
+  check "the bank simulators removed${left:+: $left}" '[ -z "$left" ]'
+  check "the tenant stays: namespace money-out with its deployer" \
+    'kubectl -n money-out get serviceaccount deployer >/dev/null 2>&1'
   check "apps-core still Ready" '[ "$(ready apps-core)" = True ]'
   check "CNPG Database money-out still there" 'kubectl -n data get database.postgresql.cnpg.io money-out >/dev/null 2>&1'
   before=$(cat "$dir/money-out-transfers.txt" 2>/dev/null)
@@ -291,9 +296,9 @@ on() {
   reconcile_flux
   SECONDS=0
   until kubectl -n money-out get kustomization apps-money-out >/dev/null 2>&1 || [ "$SECONDS" -gt 300 ]; do sleep 5; done
-  kubectl -n partners wait --for=condition=Ready kustomization/partners --timeout=10m >/dev/null 2>&1
   kubectl -n money-out wait --for=condition=Ready kustomization/apps-money-out --timeout=10m >/dev/null 2>&1
-  check "partners and apps-money-out Ready again (${SECONDS}s)" '[ "$(ready partners)" = True ] && [ "$(ready apps-money-out)" = True ]'
+  check "apps-money-out Ready again (${SECONDS}s)" '[ "$(ready apps-money-out)" = True ]'
+  check "the bank simulators run again: $(sims)" '[ "$(sims)" = "bank-sim-a bank-sim-b bank-sim-c bank-sim-d" ]'
   kubectl -n money-out wait --for=condition=Available deployment --all --timeout=5m >/dev/null 2>&1
   kubectl -n money-out port-forward svc/money-out-middleware 18085:8085 > "$dir/port-forward.log" 2>&1 &
   pf=$!

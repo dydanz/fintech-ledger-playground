@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # k6 in a pod of the kind cluster: scripts/k8s/money-out-check.sh's load and
 # Gateway probes, scripts/k8s/authz-check.sh's callers (K5.2). Pod Security
-# restricted, requests and limits, a pinned digest (Kyverno, K4.5).
+# restricted, requests and limits, a pinned digest (Kyverno, K4.5). And k6 in
+# a container on the partner network, where the banks are (K5.3).
 # Bash 3.2-safe (the Mac).
 K6_IMAGE=${K6_IMAGE:-grafana/k6:1.3.0@sha256:3ddc8b1a33a2c3d8edc6e99b6a762ae36cba08788463458f5e6a7703e14eb77d}
 K6_TIMEOUT=${K6_TIMEOUT:-600}  # seconds for a k6 pod to finish
@@ -33,7 +34,7 @@ JSON
   local phase="" code started
   kubectl -n "$ns" delete pod "$name" --ignore-not-found >/dev/null 2>&1
   # The label is the name the NetworkPolicies allow (K4.2: money-out-check-load
-  # is a payments client; partners has no policies).
+  # is a payments client).
   kubectl -n "$ns" run "$name" --quiet --restart=Never --image="$K6_IMAGE" \
     --labels="app.kubernetes.io/name=$name${K6_LABELS:+,$K6_LABELS}" --overrides="$overrides" >/dev/null || return 1
   started=$SECONDS
@@ -46,4 +47,13 @@ JSON
   [ -n "$code" ] || echo "k6 pod $name: phase '${phase:-unknown}' after $((SECONDS - started))s, no exit code"
   kubectl -n "$ns" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1
   return "${code:-1}"
+}
+
+k6_partner() { # network script-file [KEY=VALUE...]: run k6 in a container on the partner network (K5.3), as a bank; print its output, return its exit code
+  local net=$1 script=$2 kv; shift 2
+  local args=()
+  for kv in "$@"; do args+=(-e "$kv"); done
+  docker run --rm --network "$net" --user 12345:12345 --read-only --cap-drop ALL \
+    --tmpfs /tmp -v "$PWD/$(dirname "$script"):/scripts:ro" "${args[@]}" \
+    "$K6_IMAGE" run --quiet --no-color "/scripts/$(basename "$script")" 2>&1
 }

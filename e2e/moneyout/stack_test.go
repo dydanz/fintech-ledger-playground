@@ -157,8 +157,6 @@ type kubeStack struct {
 // The namespace of each service the suite touches.
 func kubeNS(svc string) string {
 	switch {
-	case strings.HasPrefix(svc, "bank-sim-"):
-		return "partners"
 	case svc == "ledger-api":
 		return "core"
 	}
@@ -166,7 +164,10 @@ func kubeNS(svc string) string {
 }
 
 // kubeForwards are the port-forwards that give the suite compose's
-// addresses (helpers_test.go): local port, namespace, service, its port.
+// addresses (helpers_test.go): local port, namespace, service, its port. The
+// bank simulators need none: they are containers on the partner network
+// with their port on the host (127.0.0.1:18191…, Terraform module
+// partner-banks, plan K5.3).
 var kubeForwards = []struct {
 	local   int
 	ns, svc string
@@ -179,10 +180,6 @@ var kubeForwards = []struct {
 	{18182, "money-out", "bank-middleware-b", 8086},
 	{18183, "money-out", "bank-middleware-c", 8086},
 	{18184, "money-out", "bank-middleware-d", 8086},
-	{18191, "partners", "bank-sim-a", 8090},
-	{18192, "partners", "bank-sim-b", 8090},
-	{18193, "partners", "bank-sim-c", 8090},
-	{18194, "partners", "bank-sim-d", 8090},
 }
 
 func kubectl(args ...string) *exec.Cmd { return exec.Command("kubectl", args...) }

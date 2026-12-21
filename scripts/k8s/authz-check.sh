@@ -12,7 +12,8 @@
 #      token). A row `via: pod` calls a pod's address around the waypoint:
 #      ztunnel must refuse it every time (no HTTP answer). Rows whose caller
 #      or Service the cluster doesn't have (money-out off) are skipped and
-#      named.
+#      named, and so are the banks' (a ServiceEntry in edge: make
+#      k8s-egress calls them, K5.3).
 # The probes need paths the NetworkPolicies don't open: the script adds
 # NetworkPolicies authz-check-* for pods labelled authz-check=probe (to the
 # waypoints, and to the pods of the `via: pod` rows, on HBONE's 15008) and
@@ -91,6 +92,9 @@ for i, r in enumerate(rows):
     sns, rest = r["to"].split("/")
     svc, port = rest.split(":")
     via = r.get("via", "service")
+    if sns == "edge":
+        print(f"skip {i} {r['as']} -> {r['to']}: a bank's ServiceEntry, called by scripts/k8s/egress-check.sh")
+        continue
     if r["as"] not in accounts or f"{sns}/{svc}" not in pods:
         print(f"skip {i} {r['as']} -> {r['to']}: {'no ServiceAccount ' + r['as'] if r['as'] not in accounts else 'no Service ' + sns + '/' + svc}")
         continue

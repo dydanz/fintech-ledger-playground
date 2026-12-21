@@ -1,5 +1,6 @@
 # Unit check of common-rules against the base manifests (plan task K1.3),
-# the money-out component and the bank simulators (K3.6), and the e2e
+# the money-out component (K3.6; the bank simulators left the cluster in
+# K5.3), and the e2e
 # suite's second MOM (overlays/ci/money-out, K3.7), and Loki, Alloy and
 # Grafana (platform/infrastructure/observability, K3.8).
 # Every app workload passes every rule; bad-example fails every rule.
@@ -24,10 +25,6 @@ resources:
 - ../../../components/money-out/bank-middleware-b/deployment.yaml
 - ../../../components/money-out/bank-middleware-c/deployment.yaml
 - ../../../components/money-out/bank-middleware-d/deployment.yaml
-- ../../../partners-sim/bank-sim-a/deployment.yaml
-- ../../../partners-sim/bank-sim-b/deployment.yaml
-- ../../../partners-sim/bank-sim-c/deployment.yaml
-- ../../../partners-sim/bank-sim-d/deployment.yaml
 - ../../../../../platform/infrastructure/observability/loki.yaml
 - ../../../../../platform/infrastructure/observability/alloy.yaml
 - ../../../../../platform/infrastructure/observability/grafana.yaml
@@ -49,10 +46,6 @@ results:
   - bank-middleware-b
   - bank-middleware-c
   - bank-middleware-d
-  - bank-sim-a
-  - bank-sim-b
-  - bank-sim-c
-  - bank-sim-d
   - grafana
   result: pass
 - policy: common-rules
@@ -84,10 +77,6 @@ results:
   - bank-middleware-b
   - bank-middleware-c
   - bank-middleware-d
-  - bank-sim-a
-  - bank-sim-b
-  - bank-sim-c
-  - bank-sim-d
   - grafana
   result: pass
 - policy: common-rules
@@ -119,10 +108,6 @@ results:
   - bank-middleware-b
   - bank-middleware-c
   - bank-middleware-d
-  - bank-sim-a
-  - bank-sim-b
-  - bank-sim-c
-  - bank-sim-d
   - grafana
   result: pass
 - policy: common-rules
@@ -154,10 +139,6 @@ results:
   - bank-middleware-b
   - bank-middleware-c
   - bank-middleware-d
-  - bank-sim-a
-  - bank-sim-b
-  - bank-sim-c
-  - bank-sim-d
   - grafana
   result: pass
 - policy: common-rules
@@ -189,10 +170,6 @@ results:
   - bank-middleware-b
   - bank-middleware-c
   - bank-middleware-d
-  - bank-sim-a
-  - bank-sim-b
-  - bank-sim-c
-  - bank-sim-d
   - grafana
   result: pass
 - policy: common-rules
