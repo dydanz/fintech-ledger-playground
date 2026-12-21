@@ -198,6 +198,7 @@ func TestFullPoolTakesNextRouteWhenLate(t *testing.T) {
 	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
 		t.Fatal(err)
 	}
+	e.decided(late)
 	if as := e.attempts(late); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
 		t.Fatalf("late transfer: %+v, want one attempt through bmw-a at once", as)
 	}
@@ -399,6 +400,7 @@ func TestFullPoolWaitBoundedByTarget(t *testing.T) {
 	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
 		t.Fatal(err)
 	}
+	e.decided(late, waits)
 	if as := e.attempts(late); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
 		t.Fatalf("transfer at its target: %+v, want one attempt through bmw-a at once", as)
 	}
@@ -438,6 +440,7 @@ func TestFullPoolSpillsAfterPatience(t *testing.T) {
 	if err := e.dispatch.RunDispatch(e.ctx); err != nil {
 		t.Fatal(err)
 	}
+	e.decided(old, fresh)
 	if as := e.attempts(old); len(as) != 1 || as[0].BankMiddleware != "bmw-a" {
 		t.Fatalf("transfer past its patience: %+v, want one attempt through bmw-a at once", as)
 	}
@@ -446,5 +449,31 @@ func TestFullPoolSpillsAfterPatience(t *testing.T) {
 	}
 	for _, id := range []string{hung, old, fresh} {
 		e.drive(id, transfer.Succeeded)
+	}
+}
+
+// decided waits (up to 10 s) until the dispatcher's run has decided each
+// transfer: it has an attempt, or it was pushed back to wait for a full pool
+// (next_dispatch_at). RunDispatch returns after runWait whether or not each
+// transfer's transaction has committed (O5.3), so a check right after it
+// can read a transfer before its commit (kind nightly on 2026-12-21,
+// TestFullPoolWaitBoundedByTarget: "transfer at its target: []"). With
+// runWait 1 ns the three tests that use it failed 5 times in 5 without it.
+func (e *denv) decided(ids ...string) {
+	e.t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		n := 0
+		for _, id := range ids {
+			tr, as, err := e.store.GetTransfer(e.ctx, id)
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			if len(as) > 0 || tr.NextDispatchAt != nil {
+				n++
+			}
+		}
+		if n == len(ids) {
+			return
+		}
 	}
 }
