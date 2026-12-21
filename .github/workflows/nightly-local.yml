@@ -149,6 +149,9 @@ jobs:
         for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:13100/ready && break; sleep 1; done
         sleep 15   # the last smoke's lines
         SINCE=$(cat .local/observability/since) LOKI_URL=http://127.0.0.1:13100 scripts/observability-events.sh > .local/observability/events-kind.tsv
+        echo "::group::warn and error event lines after the smokes (what a triple on one side only was about)"
+        SINCE=$(cat .local/observability/since) LOKI_URL=http://127.0.0.1:13100 scripts/observability-events.sh --warnings || true
+        echo "::endgroup::"
         kill "$pf"
         echo "$(( $(wc -l < .local/observability/events-kind.tsv) - 1 )) (service, event, level) triples"
 
