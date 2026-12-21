@@ -5,9 +5,10 @@
 #      money-out and partners when money-out is enabled) enforces Pod
 #      Security restricted;
 #   2. every pod runs on its zone's node: the app zone's namespaces on
-#      zone=app, data on zone=data; on the dmz and data nodes nothing else
-#      runs but DaemonSet pods (and, on data, the data stores). The pods per
-#      node are printed;
+#      zone=app, data on zone=data, edge (the Gateways' Envoy pods, K5.1) on
+#      zone=dmz; on the dmz and data nodes nothing else runs but DaemonSet
+#      pods (Istio's ztunnel and istio-cni among them). The pods per node
+#      are printed;
 #   3. Pod Security refuses a privileged pod in each zone namespace (server
 #      side dry run), and accepts a restricted one there (the control: the
 #      refusal is Pod Security's, not some other error);
@@ -61,7 +62,7 @@ for p in json.load(open(sys.argv[2]))["items"]:
     rows.setdefault((zone, node), []).append(f"{ns}/{name}{' (DaemonSet)' if ds else ''}")
     if ds:
         continue
-    want = "app" if ns in APP else "data" if ns == "data" else None
+    want = "app" if ns in APP else "data" if ns == "data" else "dmz" if ns == "edge" else None
     if want and zone != want:
         bad.append(f"{ns}/{name} is on {node} (zone {zone}), want zone {want}")
     elif not want and zone in ("dmz", "data"):

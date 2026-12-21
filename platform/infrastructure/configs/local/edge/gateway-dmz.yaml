@@ -1,0 +1,19 @@
+# What istiod merges into each Gateway's Deployment on kind (K5.1): the pods
+# go to the dmz node, the only one cloud-provider-kind's load balancers send
+# to (the kind-cluster module excludes app and data).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-dmz
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule

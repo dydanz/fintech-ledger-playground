@@ -18,6 +18,11 @@ spec:
   timeout: 10m
   prune: true
   wait: true
+  # kind_node_cidr: istio-system's NetworkPolicies (the API server, K5.1).
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info
 ---
 # Kyverno's policies (TRD §12.5, plan task K4.5), before anything that runs
 # pods in the app namespaces: infra-configs waits for it, and data, the apps
@@ -70,6 +75,12 @@ spec:
   timeout: 5m
   prune: true
   wait: true
+  # kind_node_cidr: the Gateways' pods in edge take traffic from
+  # cloud-provider-kind's load balancers on the kind network (K5.1).
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info
 ---
 # Logs, dashboards, alert rules and metrics (plan task K3.8, TRD §14), after
 # infra-configs (the ClusterSecretStore holds Grafana's admin login). The apps

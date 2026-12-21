@@ -169,11 +169,6 @@ spec:
       timeout: 10m
       prune: true
       wait: true
-      # kind_node_cidr for the Gateways' NetworkPolicies (K4.2,
-      # deploy/k8s/components/kind-node-network).
-      postBuild:
-        substitute:
-          kind_node_cidr: "${kind_node_cidr:=127.0.0.1/32}"
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "iam-api" "ledger-api" "ledger-worker" "fraud-engine" "ledger-console") >>
@@ -231,11 +226,6 @@ spec:
       timeout: 10m
       prune: true
       wait: true
-      # kind_node_cidr for the Gateways' NetworkPolicies (K4.2,
-      # deploy/k8s/components/kind-node-network).
-      postBuild:
-        substitute:
-          kind_node_cidr: "${kind_node_cidr:=127.0.0.1/32}"
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "money-out-middleware" "payout-adapter" "bank-middleware-a" "bank-middleware-b" "bank-middleware-c" "bank-middleware-d") >>

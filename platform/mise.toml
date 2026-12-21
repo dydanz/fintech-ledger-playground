@@ -11,6 +11,9 @@ kustomize = "5.8.3"
 flux2 = "2.10.2"
 kubeconform = "0.8.0"
 cosign = "3.1.5"
+# make k8s-ambient: ztunnel's view of the mesh (the Istio version the
+# cluster runs, platform/infrastructure/controllers/istio.yaml)
+istioctl = "1.32.2"
 # For make k8s-lint (the same versions as .github/workflows/k8s-manifests.yml)
 kyverno = "1.19.2"
 flux-operator = "0.65.0"

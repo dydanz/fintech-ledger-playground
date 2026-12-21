@@ -182,6 +182,7 @@ cloud-provider-kind plays the cloud's role:
 - It implements Gateway API (`Gateway`, `HTTPRoute`, GatewayClass `cloud-provider-kind`), passes the upstream conformance tests, and installs the Gateway API CRDs.
 - It honours `node.kubernetes.io/exclude-from-external-load-balancers`.
 - *(plan)* The `kind-cluster` module runs it as a container with load-balancer port mapping, so no `sudo`; the host process with `sudo` is the fallback if Docker Desktop can't publish the ports that way.
+- *(plan, K5.1)* The Gateways use GatewayClass `istio`, not `cloud-provider-kind`: istiod runs each as Envoy pods in `edge` (on the dmz node), inside the mesh, so the hop to the service is mutual TLS with the Gateway's identity (§12.3), and fronts them with a LoadBalancer Service that cloud-provider-kind serves as above. cloud-provider-kind's own Gateways stay off the mesh and can't meet `STRICT`.
 
 Limits: no internal versus external load balancer, no Service annotations, and the project calls itself very alpha. Locally we test routing and policy; cloud-only edge features (WAF, managed certificates, internal load balancers) are in the GKE and EKS overlays only.
 

@@ -12,6 +12,11 @@
 #
 # agnhost 2.52 (Kubernetes' own e2e image) is pinned by the digest a runner
 # pulled (negative.sh prints each probe's image ID).
+#
+# The probes stay out of the mesh (istio.io/dataplane-mode: none, K5.1): in
+# core and money-out a meshed pod's connection is first accepted by its own
+# ztunnel, so a connect would succeed even where the zone refuses the flow.
+# Out of the mesh, the NetworkPolicies alone decide, as these rows mean.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -29,6 +34,7 @@ spec:
       labels:
         app.kubernetes.io/name: negative-test
         app.kubernetes.io/part-of: negative-tests
+        istio.io/dataplane-mode: none
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -104,6 +110,7 @@ spec:
       labels:
         app.kubernetes.io/name: negative-test
         app.kubernetes.io/part-of: negative-tests
+        istio.io/dataplane-mode: none
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -179,6 +186,7 @@ spec:
       labels:
         app.kubernetes.io/name: negative-test
         app.kubernetes.io/part-of: negative-tests
+        istio.io/dataplane-mode: none
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -254,6 +262,7 @@ spec:
       labels:
         app.kubernetes.io/name: negative-test
         app.kubernetes.io/part-of: negative-tests
+        istio.io/dataplane-mode: none
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -335,6 +344,7 @@ spec:
       labels:
         app.kubernetes.io/name: negative-test
         app.kubernetes.io/part-of: negative-tests
+        istio.io/dataplane-mode: none
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false

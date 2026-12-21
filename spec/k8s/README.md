@@ -25,7 +25,8 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `deploy/k8s/overlays/local/money-out/`, `overlays/local/partners/` | Namespaces `money-out` and `partners`, image tags, one MOM and one payout-adapter, and bank-middleware-c's callback URL (the `partner` Gateway's container name, below). |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
-| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `cloud-provider-kind`): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). |
+| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `istio` since K5.1; on kind their Envoy pods run on the dmz node): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). The mesh's `PeerAuthentication` STRICT (K5.1). |
+| `platform/infrastructure/controllers/istio*.yaml` | Istio 1.32.2 in ambient mode (K5.1): HelmReleases `istio-base`, `istiod`, `istio-cni`, `ztunnel` from Istio's Helm repository, and `istio-system`'s NetworkPolicies. |
 | `platform/infrastructure/observability/` | Namespace `observability` (K3.8, TRD §14): Loki (StatefulSet), Alloy (DaemonSet), Grafana, with compose's images and their configuration from `deploy/loki`, `deploy/alloy` and `deploy/grafana` (each folder's `kustomization.yaml` makes the ConfigMaps); kube-prometheus-stack (Prometheus, its operator, kube-state-metrics) as a HelmRelease, with PodMonitors for Flux and CloudNativePG. The Flux Kustomization `observability`, after `infra-configs`. |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `partners` and `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
@@ -167,14 +168,17 @@ again to repair drift) makes:
   `node.kubernetes.io/exclude-from-external-load-balancers`;
 - `ledger-cloud-provider-kind`: cloud-provider-kind v0.12.0 as a container
   with the Docker socket and `--enable-lb-port-mapping`, so no `sudo`. It
-  installs the Gateway API CRDs and the GatewayClass `cloud-provider-kind`,
-  and runs each Gateway as an Envoy container whose port 80 is published on
-  an ephemeral localhost port;
+  installs the Gateway API CRDs and serves each LoadBalancer Service as an
+  Envoy container whose ports are published on ephemeral localhost ports.
+  The Gateways are Istio's since K5.1 (GatewayClass `istio`): istiod runs
+  each as Envoy pods in `edge` behind a LoadBalancer Service
+  `<gateway>-istio`, so their port 80 reaches the host through such a
+  container (its GatewayClass `cloud-provider-kind` is unused);
 - Flux (module `flux-bootstrap`), following `main`'s `platform/clusters/local`
   (`SYNC_REF=refs/heads/<branch>` follows a pushed branch; `K8S_FLUX=0` skips
   Flux). Flux then deploys, each step once the one before is healthy
-  (TRD §7.3): `infra-controllers` (the operators), `infra-configs` (the
-  Gateways), `data` (the data stores), `migrations` (the migration Jobs,
+  (TRD §7.3): `infra-controllers` (the operators, and Istio since K5.1),
+  `infra-configs` (the Gateways, the mesh's mutual TLS), `data` (the data stores), `migrations` (the migration Jobs,
   K3.4), `apps-core` (the core services). The images are GHCR's `main`,
   pinned by digest (below), or the loaded ones;
 - with `LOAD_IMAGES=1`, `kind-load.sh`: the images `make images` built,
@@ -259,6 +263,48 @@ reports and cleanup controllers are off, to save memory).
 - Inspect: `kubectl get imagevalidatingpolicies,clusterpolicies`;
   `kubectl get events -A --field-selector reason=PolicyViolation`.
 
+### The mesh: Istio ambient (K5.1, TRD §12.1)
+
+Istio 1.32.2 runs in ambient mode (`platform/infrastructure/controllers/istio.yaml`):
+no sidecars; istio-cni hands each pod of a meshed namespace to ztunnel, the
+per-node proxy, which opens its sockets inside the pod. `core` and
+`money-out` are in the mesh by the label `istio.io/dataplane-mode: ambient`
+on their Namespaces in `platform/clusters/local/tenants` (in Git: Flux
+removes a label set with kubectl). The `PeerAuthentication`
+`istio-system/default` is `STRICT`, so a meshed pod accepts only mutual TLS
+from another mesh identity. `data`, `observability` and `partners` stay out:
+a meshed pod reaches them in plaintext on their own ports.
+
+- On the wire, a call between two meshed pods is HBONE: TCP to the callee's
+  port 15008, whatever the service port. Each NetworkPolicy rule between
+  meshed pods lists 15008 next to the app's port, for the same pods on both
+  ends (`netpol.py` judges such a flow on 15008). A rule that opened 15008
+  to more pods would open every port of the callee to them.
+- The Gateways' Envoy pods (namespace `edge`) speak HBONE to their backends
+  with the Gateway's own identity; each may reach only its backend.
+- A pod can stay out with the label `istio.io/dataplane-mode: none`: the
+  negative tests' probes do, because in the mesh a connection is first
+  accepted by the pod's own ztunnel, whatever the zone allows.
+- `make k8s-ambient` (`scripts/k8s/ambient-check.sh`, in nightly-local and
+  kind-e2e `core`): Istio's releases Ready and ztunnel on every node; the
+  labels and `STRICT`; every running pod of `core` and `money-out` on HBONE
+  in `istioctl ztunnel-config workloads`; a probe pod out of the mesh,
+  which the NetworkPolicies let call ledger-api, has its connection reset by
+  ledger-api's ztunnel, while the same probe in the mesh gets an answer; the
+  Gateways Programmed, on the dmz node. `istioctl` is pinned in
+  `platform/mise.toml`.
+- istio-cni takes a pod out of ztunnel when its API object is deleted. A
+  normal delete keeps the object until the containers have stopped, but a
+  force delete (`--grace-period=0 --force`, as `leader-once.sh` kills a
+  leader) removes it first: for its last moments the process finds its
+  connections reset and DNS failing, and may log so (ledger-worker's
+  `outbox.publish` warn `pg_error`; `observability-events-diff.py`
+  `MAY_ONE_SIDE`). istiod also writes the ConfigMap `istio-ca-root-cert`
+  (label `istio.io/config: "true"`) into every namespace.
+- Inspect: `istioctl ztunnel-config workloads`;
+  `kubectl -n istio-system logs -l app=ztunnel` (one access line per
+  connection, with both identities).
+
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 
 Nothing is written to Git when an image changes. A merge to `main` runs
@@ -321,7 +367,7 @@ reviewed and merged like code, so production never follows a moving tag.
 
 | Service | Locally | Why |
 | :--- | :--- | :--- |
-| iam-api | Gateway `public`: `docker port $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.gateway.name=ledger/edge/public) 80` | Public API. |
+| iam-api | Gateway `public`: `docker port $(docker ps -q --filter label=io.x-k8s.cloud-provider-kind.loadbalancer.name=ledger/edge/public-istio) 80` (`scripts/lib/gateway.sh`) | Public API. |
 | ledger-console | `kubectl -n core port-forward svc/ledger-console 8090` → `http://localhost:8090` | It answers only on the hosts in `CONSOLE_ALLOWED_HOSTS` (host and port, a DNS-rebinding guard), and the `ops` Gateway's local port changes. Through `ops` it answers `/healthz` and refuses the rest with `host_not_allowed`. |
 | ledger-api | `kubectl -n core port-forward svc/ledger-api 8081` | Internal by design: no route. |
 | money-out-middleware | `kubectl -n money-out port-forward svc/money-out-middleware 8085` (ops API, `Authorization: Bearer dev-ops-token`) | Internal, as its `127.0.0.1` binding in compose. |
@@ -439,10 +485,11 @@ validate, as under compose.
 
 Bank C calls bank-middleware-c back (ACK-1, ACK-2) through the Gateway
 `partner`, not straight into `money-out` (TRD §5.4, §11.3). Locally the
-simulator reaches that Gateway by the name of its Envoy container on the kind
-network: cloud-provider-kind names it `kindccm-gw-` and the first 12 hex
-digits of `sha256("ledger/edge/partner")`, and kind forwards Docker's DNS to
-the pods. `make k8s-lint` checks the name in the overlay; a cloud overlay
+simulator reaches that Gateway by the name of its load balancer's container
+on the kind network: the Gateway's Service is `partner-istio` (K5.1), and
+cloud-provider-kind names the container `kindccm-` and the first 12 hex
+digits of `sha256("ledger/edge/partner-istio")`; kind forwards Docker's DNS
+to the pods. `make k8s-lint` checks the name in the overlay; a cloud overlay
 puts the public hostname there instead.
 
 `scripts/k8s/money-out-check.sh` (nightly-local):

@@ -170,9 +170,14 @@ for s in $SERVICES; do
   victim=$(jq -r '[.leaders | to_entries[] | .value[]] | group_by(.) | max_by(length) | .[0] // empty' <<<"$r")
   [ -n "$victim" ] || { echo "FAIL $name: no leader to kill"; fail=1; continue; }
   orphans=$(jq -r --arg v "$victim" '[.leaders | to_entries[] | select(.value == [$v]) | .key] | join(" ")' <<<"$r")
+  vip=$(kubectl -n "$ns" get pod "$victim" -o jsonpath='{.status.podIP}' 2>/dev/null)
   tk=$(now)
   kubectl -n "$ns" delete pod "$victim" --grace-period=0 --force >/dev/null 2>&1
-  echo "   killed $victim (leader of: $orphans)"
+  # Its address and the time: a force-deleted pod's process outlives its API
+  # object for a moment, and in the mesh (K5.1) istio-cni takes it out of
+  # ztunnel on the delete, so its last log lines can be its connections and
+  # DNS failing (spec/k8s/README.md, the mesh).
+  echo "   killed $victim (${vip:-no address}, at $tk; leader of: $orphans)"
   SECONDS=0
   while :; do
     r=$(leaders "$ns" "$name" "$tk" "$victim")

@@ -81,7 +81,7 @@ jobs:
       with:
         version: 2026.12.9
         working_directory: platform
-        install_args: terraform kubectl flux2
+        install_args: terraform kubectl flux2 istioctl
 
     - name: Put the pinned tools on PATH for every step
       working-directory: platform
@@ -149,6 +149,9 @@ jobs:
         for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:13100/ready && break; sleep 1; done
         sleep 15   # the last smoke's lines
         SINCE=$(cat .local/observability/since) LOKI_URL=http://127.0.0.1:13100 scripts/observability-events.sh > .local/observability/events-kind.tsv
+        echo "::group::warn and error event lines after the smokes (what a triple on one side only was about)"
+        SINCE=$(cat .local/observability/since) LOKI_URL=http://127.0.0.1:13100 scripts/observability-events.sh --warnings || true
+        echo "::endgroup::"
         kill "$pf"
         echo "$(( $(wc -l < .local/observability/events-kind.tsv) - 1 )) (service, event, level) triples"
 
@@ -188,6 +191,9 @@ jobs:
     # After money-out is up: the Gateway partner rows need bank-middleware-c.
     - name: Negative tests (TRD §11.6, each row refused; the Gateway rows)
       run: make k8s-negative
+
+    - name: Istio ambient (TRD §12.1, every app pod on HBONE, STRICT mutual TLS refuses plaintext)
+      run: make k8s-ambient
 
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
@@ -230,7 +236,7 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out partners observability; do
           echo "::group::$ns: pods and events"

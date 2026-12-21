@@ -77,7 +77,7 @@ jobs:
       with:
         version: 2026.12.9
         working_directory: platform
-        install_args: terraform kubectl kind flux2
+        install_args: terraform kubectl kind flux2 istioctl
 
     - name: Put the pinned tools on PATH for every step
       working-directory: platform
@@ -178,6 +178,9 @@ jobs:
     - name: Negative tests (TRD §11.6, each row refused; the Gateway rows)
       run: make k8s-negative
 
+    - name: Istio ambient (TRD §12.1, every app pod on HBONE, STRICT mutual TLS refuses plaintext)
+      run: make k8s-ambient
+
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
 
@@ -192,6 +195,7 @@ jobs:
         cp -r .local/k8s-negative "$RUNNER_TEMP/k8s-dump/negative" 2>/dev/null || true
         cp -r .local/tenant-confined "$RUNNER_TEMP/k8s-dump/tenant-confined" 2>/dev/null || true
         cp -r .local/admission "$RUNNER_TEMP/k8s-dump/admission" 2>/dev/null || true
+        cp -r .local/k8s-ambient "$RUNNER_TEMP/k8s-dump/ambient" 2>/dev/null || true
         tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
         cat "$RUNNER_TEMP/k8s-dump/flux.txt"

@@ -1,9 +1,24 @@
-# The Gateways in namespace `edge`, on GatewayClass `cloud-provider-kind`
-# (the kind-cluster module runs it).
+# The Gateways in namespace `edge` (K5.1: GatewayClass istio). On kind their
+# Envoy pods run on the dmz node (TRD §5.2), whose taint they tolerate: the
+# ConfigMap gateway-dmz, which every Gateway names as its infrastructure
+# parameters (istiod merges it into the Deployment it generates).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: edge
 resources:
 - namespace.yaml
 - networkpolicies.yaml
+- gateway-dmz.yaml
 - ../../base
+patches:
+- target:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+  patch: |-
+    - op: add
+      path: /spec/infrastructure
+      value:
+        parametersRef:
+          group: ""
+          kind: ConfigMap
+          name: gateway-dmz

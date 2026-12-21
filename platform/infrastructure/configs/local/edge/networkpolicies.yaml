@@ -1,8 +1,14 @@
-# Zone edge (TRD §11.2; plan task K4.2). On kind no pod runs here:
-# cloud-provider-kind runs the Gateways as containers outside the cluster,
-# and the zones they reach allow them by the kind network
-# (deploy/k8s/components/kind-node-network). So the zone is closed both ways
-# but for DNS; a cloud environment's Gateway pods get their flows with it.
+# Zone edge (TRD §11.2; plan tasks K4.2, K5.1): the Gateways' Envoy pods,
+# which istiod deploys (GatewayClass istio, label
+# gateway.istio.io/managed). Closed both ways but for:
+# - in: port 80 (the listener) and 15021 (Envoy's health port, which the
+#   load balancer's Service also exposes) from the kind network, where
+#   cloud-provider-kind's load balancer containers and the nodes are
+#   (kind_node_cidr, from Terraform; Flux substitutes it);
+# - out: DNS, istiod (configuration and certificates, 15012), and each
+#   Gateway to its own backend only, over the mesh: HBONE on port 15008 (the
+#   app's port stays listed with it; the zone on the other side admits the
+#   same pair).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -27,3 +33,94 @@ spec:
     ports:
     - {port: 53, protocol: UDP}
     - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateways-from-load-balancers
+spec:
+  podSelector:
+    matchLabels: {gateway.istio.io/managed: istio.io-gateway-controller}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: ${kind_node_cidr:=127.0.0.1/32}
+    ports:
+    - {port: 80, protocol: TCP}
+    - {port: 15021, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateways-to-istiod
+spec:
+  podSelector:
+    matchLabels: {gateway.istio.io/managed: istio.io-gateway-controller}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: istio-system}
+      podSelector:
+        matchLabels: {app: istiod}
+    ports:
+    - {port: 15012, protocol: TCP}
+---
+# Gateway public -> iam-api.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: public-to-iam-api
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: public}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: iam-api}
+    ports:
+    - {port: 8080, protocol: TCP}
+    - {port: 15008, protocol: TCP}
+---
+# Gateway ops -> ledger-console.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ops-to-ledger-console
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: ops}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: core}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-console}
+    ports:
+    - {port: 8090, protocol: TCP}
+    - {port: 15008, protocol: TCP}
+---
+# Gateway partner -> bank-middleware-c (the route allows /callbacks/bank-c
+# only).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: partner-to-bank-middleware-c
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: partner}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: money-out}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: bank-middleware-c}
+    ports:
+    - {port: 8086, protocol: TCP}
+    - {port: 15008, protocol: TCP}

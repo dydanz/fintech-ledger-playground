@@ -43,6 +43,9 @@ cd "$(dirname "$0")/../.." || exit 1
 # ks_ns: each Kustomization's namespace (K4.4)
 # shellcheck source=scripts/lib/flux-ns.sh
 . scripts/lib/flux-ns.sh
+# gateway_container: the Gateway partner's load balancer (K5.1)
+# shellcheck source=scripts/lib/gateway.sh
+. scripts/lib/gateway.sh
 MODE=${1:-payouts}
 CLUSTER=ledger
 RATE=${RATE:-1}
@@ -63,12 +66,14 @@ ready() { kubectl -n "$(ks_ns "$1")" get kustomization "$1" -o jsonpath='{.statu
 gone() { ! kubectl get "$@" >/dev/null 2>&1; }
 # What the component leaves in its namespaces once off: anything but the
 # tenant (ServiceAccounts deployer and default, the Role and RoleBinding
-# deployer, kube-root-ca.crt).
+# deployer) and what the cluster puts in every namespace: kube-root-ca.crt,
+# and since K5.1 istiod's ConfigMaps labelled istio.io/config=true
+# (istio-ca-root-cert, and the CRL one when a CRL is set).
 leftovers() {
   { kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts \
-      -n money-out -o name 2>/dev/null
+      -n money-out -l 'istio.io/config!=true' -o name 2>/dev/null
     kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,serviceaccounts \
-      -n partners -o name 2>/dev/null
+      -n partners -l 'istio.io/config!=true' -o name 2>/dev/null
   } | grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)'
 }
 runtime_money_out() { kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null; }
@@ -140,8 +145,8 @@ payouts() {
   kubectl -n edge wait --for=condition=Programmed gateway/partner --timeout=3m >/dev/null 2>&1
   url=$(kubectl -n money-out get configmap bank-middleware-c -o jsonpath='{.data.BANK_C_CALLBACK_BASE_URL}')
   host=${url#http://}; host=${host%%/*}
-  name=$(docker ps --filter "label=io.x-k8s.cloud-provider-kind.gateway.name=$CLUSTER/edge/partner" --format '{{.Names}}' | head -1)
-  check "Gateway edge/partner runs as container $name, the host of BANK_C_CALLBACK_BASE_URL ($url)" '[ -n "$name" ] && [ "$name" = "$host" ]'
+  name=$(gateway_container edge/partner)
+  check "Gateway edge/partner's load balancer runs as container $name, the host of BANK_C_CALLBACK_BASE_URL ($url)" '[ -n "$name" ] && [ "$name" = "$host" ]'
   kubectl -n partners create configmap money-out-check-gateway --from-file=gateway.js=/dev/stdin --dry-run=client -o yaml <<'JS' | kubectl apply -f - >/dev/null
 import http from 'k6/http';
 export const options = { iterations: 1 };
@@ -297,7 +302,8 @@ off() {
   until { gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out &&
           [ -z "$(leftovers)" ]; } || [ "$SECONDS" -gt 600 ]; do sleep 5; done
   check "Kustomizations partners and apps-money-out deleted (${SECONDS}s)" 'gone -n partners kustomization partners && gone -n money-out kustomization apps-money-out'
-  check "nothing of the component left in money-out and partners${leftover:+: $leftover}" 'leftover=$(leftovers); [ -z "$leftover" ]'
+  leftover=$(leftovers | xargs)
+  check "nothing of the component left in money-out and partners${leftover:+: $leftover}" '[ -z "$leftover" ]'
   check "the tenants stay: namespaces money-out and partners with their deployer" \
     'kubectl -n money-out get serviceaccount deployer >/dev/null 2>&1 && kubectl -n partners get serviceaccount deployer >/dev/null 2>&1'
   check "apps-core still Ready" '[ "$(ready apps-core)" = True ]'

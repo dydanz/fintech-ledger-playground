@@ -1,0 +1,12 @@
+# Mesh-wide mutual TLS (TRD §12.1, plan task K5.1): a meshed pod accepts only
+# HBONE from another mesh identity, so a plaintext connection from outside
+# the mesh is refused even where a NetworkPolicy lets it through. In
+# istio-system, so it holds for every namespace. make k8s-ambient checks it.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: istio-system
+spec:
+  mtls:
+    mode: STRICT

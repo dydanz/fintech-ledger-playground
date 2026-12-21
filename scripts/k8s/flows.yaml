@@ -8,19 +8,35 @@
 # wildcards) they don't allow. Each side is also judged alone: a zone's
 # ingress or egress rule that would admit an unlisted flow fails the check
 # even when the other end's policy blocks it.
+#
+# Between meshed pods (core, money-out and the Gateways' Envoy pods, K5.1) a
+# flow travels as HBONE on the callee's port 15008; it is listed here under
+# the service's port, and netpol.py judges it on 15008 (so a meshed callee
+# with several ports is reached on all of them, until K5.2's
+# AuthorizationPolicies narrow that).
+#
+# The namespaces in the mesh (istio.io/dataplane-mode: ambient on the tenant
+# Namespaces); netpol.py fails when the labels say otherwise.
+mesh: [core, money-out]
 allow:
 # Every pod: cluster DNS.
 - {from: "*", to: kube-system/kube-dns, ports: 53, each: true}
 
-# The Gateways (on kind: from a node, deploy/k8s/components/kind-node-network).
-- {from: node, to: core/iam-api, ports: 8080}             # public
-- {from: node, to: core/ledger-console, ports: 8090}      # ops
-- {from: node, to: money-out/bank-middleware-c, ports: 8086}  # partner (/callbacks/bank-c)
-# Elsewhere the Gateways' proxies run in namespace edge, whose egress
-# (default-deny, DNS) holds them until a cloud environment opens it.
-- {from: edge/*, to: core/iam-api, ports: 8080}
-- {from: edge/*, to: core/ledger-console, ports: 8090}
-- {from: edge/*, to: money-out/bank-middleware-c, ports: 8086}
+# The Gateways (TRD §5.4): Envoy pods <gateway>-istio in edge (GatewayClass
+# istio, K5.1), each to its own backend over the mesh. On kind the load
+# balancers (cloud-provider-kind's containers) and the nodes reach them from
+# the kind network.
+- {from: node, to: "edge/*-istio", ports: [80, 15021]}
+- {from: edge/public-istio, to: core/iam-api, ports: 8080}
+- {from: edge/ops-istio, to: core/ledger-console, ports: 8090}
+- {from: edge/partner-istio, to: money-out/bank-middleware-c, ports: 8086}  # /callbacks/bank-c
+
+# Istio (K5.1): configuration and certificates from istiod to ztunnel and
+# the Gateways; the API server's webhook calls; istiod's and istio-cni's
+# watches.
+- {from: [istio-system/ztunnel, "edge/*-istio"], to: istio-system/istiod, ports: 15012}
+- {from: node, to: istio-system/istiod, ports: 15017}
+- {from: [istio-system/istiod, istio-system/istio-cni-node], to: api-server, ports: 6443}
 
 # core
 - {from: core/ledger-console, to: core/iam-api, ports: 8080}
@@ -84,3 +100,7 @@ deny:
 - row: Gateway public -> ledger-api (on kind, from a node)
   from: [node]
   to: [core/ledger-api, core/fraud-engine, core/ledger-worker, money-out/payout-adapter, money-out/money-out-middleware]
+- row: a Gateway -> anything but its own backend (K5.1)
+  from: [edge/public-istio, edge/ops-istio, edge/partner-istio]
+  to: [core/ledger-api, core/fraud-engine, money-out/payout-adapter, money-out/money-out-middleware,
+       data/ledger-pg, data/redis, partners/bank-sim-a, internet]

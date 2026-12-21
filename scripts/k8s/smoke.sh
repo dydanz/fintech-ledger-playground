@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # make k8s-smoke: the compose smokes against the kind cluster (plan task K1.4).
 #   - iam-api through the `public` Gateway (its localhost port, read from
-#     cloud-provider-kind's proxy container);
+#     cloud-provider-kind's load balancer container, scripts/lib/gateway.sh);
 #   - ledger-api and ledger-console through kubectl port-forward on the
 #     compose ports (8081, 8090): ledger-api has no route by design, and the
 #     console answers only on its allowed hosts (see base/routes);
@@ -33,17 +33,9 @@ if kubectl -n flux-system get kustomization observability >/dev/null 2>&1; then
   echo "ok   observability Ready: smoke-console requires the console's activity signals"
 fi
 
-gateway_url() { # namespace/name -> http://127.0.0.1:<published port of listener 80>
-  local id port
-  kubectl -n "${1%/*}" wait --for=condition=Programmed "gateway/${1#*/}" --timeout=120s >/dev/null || return 1
-  for _ in $(seq 1 30); do
-    id=$(docker ps -q --filter "label=io.x-k8s.cloud-provider-kind.gateway.name=$CLUSTER/$1" | head -1)
-    [ -n "$id" ] && port=$(docker port "$id" 80/tcp 2>/dev/null | head -1 | sed 's/.*://') && [ -n "$port" ] && break
-    sleep 2
-  done
-  [ -n "${port:-}" ] || return 1
-  echo "http://127.0.0.1:$port"
-}
+# gateway_url: scripts/lib/gateway.sh (K5.1: Istio's Gateways).
+# shellcheck source=scripts/lib/gateway.sh
+. scripts/lib/gateway.sh
 
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }
