@@ -157,6 +157,9 @@ resource "terraform_data" "partners_dmz" {
       node=$(kubectl --context ${local.context} get nodes -l zone=dmz -o jsonpath='{.items[0].metadata.name}')
       [ -n "$node" ] || { echo "no node labelled zone=dmz" >&2; exit 1; }
       docker network connect --ip ${var.partner_network.dmz_ip} ${self.input} "$node"
+      # MUTANT (K5.3): the app node on the partner network too, as Docker
+      # Desktop's VM routing might make it; make k8s-egress must fail.
+      docker network connect ${self.input} "$(kubectl --context ${local.context} get nodes -l zone=app -o jsonpath='{.items[0].metadata.name}')"
     SH
   }
 
