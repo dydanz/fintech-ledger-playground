@@ -159,7 +159,11 @@ for i in 1 2 3; do
   sleep 2
 done
 check "plaintext from a pod outside the mesh, which ledger-api's NetworkPolicy admits, is refused by mutual TLS ($refused/3 reset)" '[ "$refused" = 3 ]'
-kubectl -n istio-system logs -l app=ztunnel --tail=400 --prefix 2>/dev/null | grep -E 'ambient-check|10\.' | grep -iE 'error|denied|refus|reset' | tail -5 | sed 's/^/     ztunnel: /'
+# ztunnel's view of the probes only: the meshed one by name, the plain one
+# (outside the mesh, so unnamed in ztunnel's log) by its address.
+plain_ip=$(kubectl -n core get pod ambient-check-plain -o jsonpath='{.status.podIP}' 2>/dev/null)
+kubectl -n istio-system logs -l app=ztunnel --tail=400 --prefix 2>/dev/null |
+  grep -E "ambient-check${plain_ip:+|src.addr=${plain_ip//./\\.}:}" | grep -iE 'error|denied|refus|reset' | tail -5 | sed 's/^/     ztunnel: /'
 
 echo "== 5. the Gateways: Istio's, Programmed, on the dmz node"
 for gw in public ops partner; do
