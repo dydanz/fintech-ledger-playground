@@ -10,11 +10,15 @@
 #      (istioctl ztunnel-config workloads), but the pods that opt out
 #      (istio.io/dataplane-mode=none, such as the negative tests' probes);
 #   4. mutual TLS refuses what the NetworkPolicies let through: two probe
-#      pods in core labelled as fraud-engine, whose policies allow it to
-#      call ledger-api (8081). The one in the mesh gets ledger-api's answer;
-#      the one out of the mesh is let through by the policies (its
-#      connection is reset, not dropped: a NetworkPolicy drop would time
-#      out) and refused by ledger-api's ztunnel;
+#      pods in core labelled as fraud-engine. The one in the mesh calls
+#      ledger-api's Service, through core's waypoint (K5.2), and gets an
+#      answer over mutual TLS: the waypoint's 403 (the probe's identity is
+#      the namespace's default, which no AuthorizationPolicy allows) or
+#      ledger-api's own. The one out of the mesh is let through to
+#      ledger-api's port 8081 by a NetworkPolicy this script adds for the
+#      run (ledger-api admits only its waypoint, K5.2): its connection is
+#      reset, not dropped (a NetworkPolicy drop would time out), refused by
+#      ledger-api's ztunnel;
 #   5. the Gateways are Istio's (GatewayClass istio), Programmed, and their
 #      Envoy pods run in edge on the dmz node.
 # The probes call from inside the pod with agnhost netexec's /dial (through
@@ -42,6 +46,7 @@ pids=()
 cleanup() {
   for p in "${pids[@]+"${pids[@]}"}"; do kill "$p" 2>/dev/null; done
   kubectl -n core delete pod -l ambient-check=probe --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl -n core delete networkpolicy -l ambient-check=policy --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -124,6 +129,42 @@ Y
 }
 probe ambient-check-meshed ""
 probe ambient-check-plain "    istio.io/dataplane-mode: none"
+# The plaintext probe's path to ledger-api:8081, for this run only.
+cat <<Y | kubectl apply -f - >/dev/null || { echo "FAIL NetworkPolicies core/ambient-check-*"; fail=1; }
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ambient-check-out
+  namespace: core
+  labels: {ambient-check: policy}
+spec:
+  podSelector:
+    matchLabels: {ambient-check: probe}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: ledger-api}
+    ports:
+    - {port: 8081, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ambient-check-in
+  namespace: core
+  labels: {ambient-check: policy}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: ledger-api}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: {ambient-check: probe}
+    ports:
+    - {port: 8081, protocol: TCP}
+Y
 for p in ambient-check-meshed ambient-check-plain; do
   kubectl -n core wait --for=condition=Ready "pod/$p" --timeout=120s >/dev/null || { echo "FAIL core/$p not Ready"; fail=1; }
 done
@@ -148,7 +189,7 @@ for i in 1 2 3 4 5 6; do
   dial ambient-check-meshed; m=$out; answered "$m" && break; sleep 5
 done
 echo "     core/ambient-check-meshed -> ledger-api:8081/readyz: ${m:0:200}"
-check "a meshed pod's call reaches ledger-api (try $i)" 'answered "$m"'
+check "a meshed pod's call is answered over mutual TLS, by core's waypoint or ledger-api (try $i)" 'answered "$m"'
 # The plaintext probe must be refused every time, and refused by a reset
 # (ztunnel closing the connection), not a timeout.
 refused=0
@@ -158,7 +199,7 @@ for i in 1 2 3; do
   if ! answered "$pl" && printf '%s' "$pl" | grep -Eqi 'reset by peer|EOF'; then refused=$((refused + 1)); fi
   sleep 2
 done
-check "plaintext from a pod outside the mesh, which ledger-api's NetworkPolicy admits, is refused by mutual TLS ($refused/3 reset)" '[ "$refused" = 3 ]'
+check "plaintext from a pod outside the mesh, which the NetworkPolicies admit, is refused by mutual TLS ($refused/3 reset)" '[ "$refused" = 3 ]'
 # ztunnel's view of the probes only: the meshed one by name, the plain one
 # (outside the mesh, so unnamed in ztunnel's log) by its address.
 plain_ip=$(kubectl -n core get pod ambient-check-plain -o jsonpath='{.status.podIP}' 2>/dev/null)

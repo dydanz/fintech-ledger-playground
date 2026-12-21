@@ -6,9 +6,11 @@
 #   cloud-provider-kind's load balancer containers and the nodes are
 #   (kind_node_cidr, from Terraform; Flux substitutes it);
 # - out: DNS, istiod (configuration and certificates, 15012), and each
-#   Gateway to its own backend only, over the mesh: HBONE on port 15008 (the
-#   app's port stays listed with it; the zone on the other side admits the
-#   same pair).
+#   Gateway to the waypoint of its backend's namespace, over the mesh: HBONE
+#   on port 15008 (K5.2). The backends' Services carry
+#   istio.io/ingress-use-waypoint, so a Gateway sends their traffic to the
+#   waypoint, which applies their AuthorizationPolicies; the backends admit
+#   only their waypoint.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -67,7 +69,7 @@ spec:
     ports:
     - {port: 15012, protocol: TCP}
 ---
-# Gateway public -> iam-api.
+# Gateway public -> iam-api, through core's waypoint (K5.2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -81,12 +83,11 @@ spec:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: core}
       podSelector:
-        matchLabels: {app.kubernetes.io/name: iam-api}
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8080, protocol: TCP}
     - {port: 15008, protocol: TCP}
 ---
-# Gateway ops -> ledger-console.
+# Gateway ops -> ledger-console, through core's waypoint (K5.2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -100,13 +101,13 @@ spec:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: core}
       podSelector:
-        matchLabels: {app.kubernetes.io/name: ledger-console}
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8090, protocol: TCP}
     - {port: 15008, protocol: TCP}
 ---
-# Gateway partner -> bank-middleware-c (the route allows /callbacks/bank-c
-# only).
+# Gateway partner -> bank-middleware-c, through money-out's waypoint (K5.2;
+# the route allows /callbacks/bank-c only, and so does bank-middleware-c's
+# AuthorizationPolicy).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -120,7 +121,6 @@ spec:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: money-out}
       podSelector:
-        matchLabels: {app.kubernetes.io/name: bank-middleware-c}
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8086, protocol: TCP}
     - {port: 15008, protocol: TCP}

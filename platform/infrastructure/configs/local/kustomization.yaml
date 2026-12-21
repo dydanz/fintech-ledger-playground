@@ -3,10 +3,13 @@
 # - edge/: the Gateways;
 # - secret-store.yaml: the ClusterSecretStore every ExternalSecret reads
 #   (K3.3). Cluster-scoped, so it stays out of edge/'s namespace;
-# - mesh.yaml: mutual TLS for the whole mesh, STRICT (K5.1).
+# - mesh.yaml: mutual TLS for the whole mesh, STRICT (K5.1);
+# - waypoints.yaml: the waypoints of core and money-out, which enforce the
+#   AuthorizationPolicies, and what no call may go around (K5.2).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
 - edge
 - secret-store.yaml
 - mesh.yaml
+- waypoints.yaml

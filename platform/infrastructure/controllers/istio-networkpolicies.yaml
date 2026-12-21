@@ -47,7 +47,8 @@ spec:
     matchLabels: {app: istiod}
   policyTypes: [Ingress]
   ingress:
-  # xDS and certificates: ztunnel on every node, the Gateways' Envoy pods.
+  # xDS and certificates: ztunnel on every node, the Gateways' Envoy pods,
+  # the waypoints of core and money-out (K5.2).
   - from:
     - podSelector:
         matchLabels: {app: ztunnel}
@@ -55,6 +56,11 @@ spec:
         matchLabels: {kubernetes.io/metadata.name: edge}
       podSelector:
         matchLabels: {gateway.istio.io/managed: istio.io-gateway-controller}
+    - namespaceSelector:
+        matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: In, values: [core, money-out]}
+      podSelector:
+        matchLabels: {gateway.networking.k8s.io/gateway-class-name: istio-waypoint}
     ports:
     - {port: 15012, protocol: TCP}
   # The validating webhook, called by the API server.

@@ -1,0 +1,62 @@
+# Who may call the money-out services (TRD §12.3, plan task K5.2), by the
+# caller's identity (deploy/k8s/base/authorizationpolicies.yaml says how).
+# The waypoint of namespace money-out applies them.
+#
+# The bank middlewares: money-out-middleware only (both of its instances run
+# as its ServiceAccount). With only MOM's identity able to reach a bank
+# middleware, a request replayed to another replica needs MOM's identity
+# too (ADR-002, TRD R7). bank-middleware-c also takes the bank's callbacks,
+# through the Gateway partner (its Envoy's account partner-istio, namespace
+# edge), on /callbacks/bank-c only, as its HTTPRoute.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bank-middlewares
+  labels:
+    app.kubernetes.io/name: bank-middleware
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: bank-middleware-a}
+  - {kind: Service, group: "", name: bank-middleware-b}
+  - {kind: Service, group: "", name: bank-middleware-c}
+  - {kind: Service, group: "", name: bank-middleware-d}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/money-out-middleware]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bank-middleware-c-callbacks
+  labels:
+    app.kubernetes.io/name: bank-middleware-c
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: bank-middleware-c}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/edge/sa/partner-istio]
+    to:
+    - operation:
+        paths: ["/callbacks/bank-c", "/callbacks/bank-c/*"]
+---
+# payout-adapter and money-out-middleware: no caller in the cluster. A
+# payments client of payout-adapter's API gets its own rule (the local
+# overlay's load client, deploy/k8s/overlays/local); MOM's ops API is read
+# through kubectl port-forward, which doesn't pass through the mesh. An
+# ALLOW policy with no rules refuses every call.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: no-callers
+  labels:
+    app.kubernetes.io/name: money-out
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: payout-adapter}
+  - {kind: Service, group: "", name: money-out-middleware}
+  action: ALLOW

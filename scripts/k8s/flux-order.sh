@@ -21,7 +21,8 @@
 #   3. every migration Job completed before apps-core's first object (K3.4);
 #      a Job Flux replaced after migrations was first Ready (a new image)
 #      must have completed;
-#   4. prints the times, and `flux get kustomizations`.
+#   4. the waypoints of core (and money-out) are Available (K5.2);
+#   5. prints the times, and `flux get kustomizations`.
 # Run against .local/kubeconfig (make k8s-up); refuses any context but kind-ledger.
 # shellcheck disable=SC2016  # check() evals its condition later
 set -uo pipefail
@@ -59,6 +60,17 @@ flux get kustomizations -A
 chain=(infra-controllers policies infra-configs data migrations apps-core)
 [ "$last" = apps-money-out ] && chain+=(partners apps-money-out)
 for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
+
+# The waypoints (K5.2): istiod deploys their Envoy for infra-configs'
+# Gateways, so no Kustomization waits for it, and every call to a service of
+# core or money-out passes one. The steps after this one start from here.
+waypoints=(core)
+[ "$last" = apps-money-out ] && waypoints+=(money-out)
+for ns in "${waypoints[@]}"; do
+  SECONDS=0
+  until kubectl -n "$ns" get deployment waypoint >/dev/null 2>&1 || [ "$SECONDS" -gt 120 ]; do sleep 5; done
+  check "waypoint $ns Available" 'kubectl -n "$ns" wait --for=condition=Available deployment/waypoint --timeout=5m >/dev/null 2>&1'
+done
 
 # step, the step before it, the step's first object. The zone namespaces are
 # the platform's (tenants, K4.4), there from the start: a zone's first object

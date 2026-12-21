@@ -517,6 +517,8 @@ Istio in ambient mode: a ztunnel on each node gives every workload mTLS and a SP
 
 These sit under the controls that already exist: `LEDGER_CLIENTS` per-operation tokens, MOM's `MOM_CLIENTS`, and the Redis ACL users. The same least privilege, enforced again one layer down.
 
+*(plan, K5.2)* The waypoints are `waypoint` in `core` and `money-out` (platform-owned), and a namespace-wide policy applied by ztunnel admits only the waypoint's identity to the pods, so the rules can't be gone around. ledger-console's demo actions (open, credit, debit) are allowed while they are on; payout-adapter has no reads, as its code makes none; ledger-console takes calls only from the `ops` Gateway; payout-adapter and MOM take none in the cluster.
+
 It also narrows a gap ADR-002 records: a request replayed to a different bank-middleware replica passes that replica's nonce cache. With only MOM's identity able to reach a bank middleware, a replay needs MOM's identity too. Bank middlewares stay at one replica until Q8 is decided.
 
 ### 12.4 Service → cloud

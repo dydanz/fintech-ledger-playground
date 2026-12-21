@@ -39,6 +39,7 @@ on:
     - deploy/k8s/**
     - config/money-out/**
     - scripts/k8s/**
+    - scripts/lib/**
     - platform/mise.toml
     - Makefile
     - docker-compose.yml
@@ -195,6 +196,9 @@ jobs:
     - name: Istio ambient (TRD §12.1, every app pod on HBONE, STRICT mutual TLS refuses plaintext)
       run: make k8s-ambient
 
+    - name: Who may call what (TRD §12.3, AuthorizationPolicies on the waypoints; a wrong identity gets 403)
+      run: make k8s-authz
+
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
 
@@ -236,7 +240,7 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/k8s-authz .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out partners observability; do
           echo "::group::$ns: pods and events"

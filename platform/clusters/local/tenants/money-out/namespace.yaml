@@ -12,3 +12,6 @@ metadata:
     # In the mesh (K5.1): its pods talk to each other over mutual TLS
     # (Istio ambient). Here, not set by hand: Flux would remove it.
     istio.io/dataplane-mode: ambient
+    # Calls to its Services go through its waypoint (K5.2), the Envoy that
+    # enforces the AuthorizationPolicies on methods and paths.
+    istio.io/use-waypoint: waypoint

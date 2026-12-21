@@ -7,6 +7,9 @@ metadata:
   labels:
     app.kubernetes.io/name: bank-middleware-c
     app.kubernetes.io/part-of: fintech-ledger
+    # Calls from the Gateway partner go through the namespace's waypoint too, which
+    # applies this Service's AuthorizationPolicy (K5.2).
+    istio.io/ingress-use-waypoint: "true"
 spec:
   selector:
     app.kubernetes.io/name: bank-middleware-c

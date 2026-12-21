@@ -36,7 +36,9 @@ The mesh (Istio ambient, K5.1): a pod is meshed when its namespace is
 labelled istio.io/dataplane-mode: ambient in platform/clusters/local/tenants
 (or the pod itself, ambient) and the pod doesn't opt out (none). A meshed
 pod, or a Gateway's Envoy pod (GatewayClass istio, modelled from the
-rendered Gateways), reaches a meshed pod over HBONE: on the wire that is
+rendered Gateways), or a waypoint (GatewayClass istio-waypoint, K5.2: a
+caller reaches it on 15008, as it dials), reaches a meshed pod over HBONE:
+on the wire that is
 the callee's port 15008, whatever the service port, so such a flow is
 judged on 15008 and listed under the service's port. A caller outside the
 mesh is judged on the port it dials, and a meshed callee's 15008 is one of
@@ -260,6 +262,16 @@ def operator_pods(objs):
             labels.update({"gateway.networking.k8s.io/gateway-name": n, "gateway.networking.k8s.io/gateway-class-name": "istio",
                            "gateway.istio.io/managed": "istio.io-gateway-controller"})
             pods.append(Pod(ns, f"{n}-istio", labels, [x["port"] for x in o["spec"]["listeners"]] + [15021], gateway=True))
+        elif k == "Gateway" and o["spec"].get("gatewayClassName") == "istio-waypoint":
+            # istiod's waypoint Deployment <name> (K5.2): HBONE on 15008 and
+            # Envoy's ports, out of ztunnel's capture (dataplane-mode none),
+            # a mesh caller of the pods behind it.
+            n = o["metadata"]["name"]
+            pods.append(Pod(ns, n, {"gateway.networking.k8s.io/gateway-name": n,
+                                    "gateway.networking.k8s.io/gateway-class-name": "istio-waypoint",
+                                    "gateway.istio.io/managed": "istio.io-mesh-controller",
+                                    "istio.io/dataplane-mode": "none"},
+                            [HBONE, 15020, 15021, 15090], gateway=True))
         elif k == "HelmRelease" and o["metadata"]["name"] == "kube-prometheus-stack":
             pods.append(Pod(ns, "prometheus", {"app.kubernetes.io/name": "prometheus"}, [9090]))
             pods.append(Pod(ns, "kube-state-metrics", {"app.kubernetes.io/name": "kube-state-metrics"}, [8080]))

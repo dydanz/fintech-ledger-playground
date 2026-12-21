@@ -38,6 +38,7 @@ PLURAL = {
     "ExternalSecret": "externalsecrets", "HTTPRoute": "httproutes", "Cluster": "clusters",
     "Database": "databases", "Kafka": "kafkas", "KafkaNodePool": "kafkanodepools",
     "KafkaTopic": "kafkatopics", "Role": "roles", "RoleBinding": "rolebindings",
+    "AuthorizationPolicy": "authorizationpolicies",
 }
 CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
                  "PriorityClass", "StorageClass", "ValidatingWebhookConfiguration",

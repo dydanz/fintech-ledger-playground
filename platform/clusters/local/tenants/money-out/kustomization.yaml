@@ -15,3 +15,9 @@ patches:
         apiGroups: [gateway.networking.k8s.io]
         resources: [httproutes]
         verbs: [get, list, watch, create, update, patch, delete]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [security.istio.io]
+        resources: [authorizationpolicies]
+        verbs: [get, list, watch, create, update, patch, delete]

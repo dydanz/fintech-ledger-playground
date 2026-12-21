@@ -1,0 +1,32 @@
+# scripts/k8s/money-out-check.sh's load pod (money-out-check-load) runs as
+# this ServiceAccount, the identity the AuthorizationPolicies know it by
+# (plan task K5.2): on this cluster only, it may post payouts to
+# payout-adapter, and register and fund users in core
+# (overlays/local/core/load-client.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: money-out-check
+  labels:
+    app.kubernetes.io/name: money-out-check
+    app.kubernetes.io/part-of: fintech-ledger
+automountServiceAccountToken: false
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: payout-adapter-load-client
+  labels:
+    app.kubernetes.io/name: payout-adapter
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: payout-adapter}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/money-out-check]
+    to:
+    - operation:
+        methods: [POST]
+        paths: ["/internal/v1/payouts"]

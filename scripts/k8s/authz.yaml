@@ -1,0 +1,73 @@
+# Who may call what (TRD §12.3, plan task K5.2): calls by identity, each
+# allowed or denied. scripts/k8s/authz.py evaluates them against the rendered
+# AuthorizationPolicies (make k8s-lint), and scripts/k8s/authz-check.sh makes
+# each call on the kind cluster from a pod running as that ServiceAccount
+# (make k8s-authz): denied is the waypoint's 403 "RBAC: access denied";
+# allowed is any other HTTP answer, the service's own (most of these calls
+# carry no token, so the service refuses them itself: 400, 401 or 404).
+#
+#   as:   <namespace>/<ServiceAccount> of the caller
+#   to:   <namespace>/<Service>:<port>
+#   via:  service (default: the Service's name, so through the waypoint), or
+#         pod: straight to a pod's address, around the waypoint (refused by
+#         ztunnel, policy waypoint-only: the connection is reset, no HTTP
+#         answer). authz.py checks pod rows against waypoint-only.
+#   want: allow | deny
+# A row whose caller or Service the cluster doesn't have (money-out off, the
+# ci overlay) is skipped, and says so. The ids in paths are made up.
+rows:
+# ledger-api: fraud-engine freezes, and nothing else.
+- {as: core/fraud-engine, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/freeze, want: allow}
+- {as: core/fraud-engine, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/debits, want: deny}
+- {as: core/fraud-engine, to: core/ledger-api:8081, method: GET, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001, want: deny}
+# ledger-api: payout-adapter debits and voids.
+- {as: money-out/payout-adapter, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/debits, want: allow}
+- {as: money-out/payout-adapter, to: core/ledger-api:8081, method: POST, path: /internal/v1/transactions/8f6c1a52-0000-4000-8000-000000000002/void, want: allow}
+- {as: money-out/payout-adapter, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/freeze, want: deny}
+- {as: money-out/payout-adapter, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/credits, want: deny}
+# ledger-api: money-out-middleware reads a transaction.
+- {as: money-out/money-out-middleware, to: core/ledger-api:8081, method: GET, path: /internal/v1/transactions/8f6c1a52-0000-4000-8000-000000000002, want: allow}
+- {as: money-out/money-out-middleware, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/debits, want: deny}
+# ledger-api: ledger-console reads, and the demo's writes; no freeze.
+- {as: core/ledger-console, to: core/ledger-api:8081, method: GET, path: /internal/v1/stats, want: allow}
+- {as: core/ledger-console, to: core/ledger-api:8081, method: GET, path: /api/v1/ledger/account, want: allow}
+- {as: core/ledger-console, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/credits, want: allow}
+- {as: core/ledger-console, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/freeze, want: deny}
+- {as: core/ledger-console, to: core/ledger-api:8081, method: POST, path: /internal/v1/transactions/8f6c1a52-0000-4000-8000-000000000002/void, want: deny}
+# ledger-api: no one else.
+- {as: core/ledger-worker, to: core/ledger-api:8081, method: GET, path: /internal/v1/stats, want: deny}
+- {as: core/iam-api, to: core/ledger-api:8081, method: GET, path: /internal/v1/stats, want: deny}
+- {as: money-out/bank-middleware-a, to: core/ledger-api:8081, method: GET, path: /internal/v1/transactions/8f6c1a52-0000-4000-8000-000000000002, want: deny}
+- {as: core/default, to: core/ledger-api:8081, method: GET, path: /internal/v1/stats, want: deny}
+# iam-api: the Gateway public and ledger-console.
+- {as: edge/public-istio, to: core/iam-api:8080, method: POST, path: /api/v1/auth/login, want: allow}
+- {as: core/ledger-console, to: core/iam-api:8080, method: GET, path: /api/v1/iam/me, want: allow}
+- {as: core/fraud-engine, to: core/iam-api:8080, method: GET, path: /api/v1/users/profile, want: deny}
+- {as: edge/ops-istio, to: core/iam-api:8080, method: GET, path: /api/v1/users/profile, want: deny}
+# ledger-console: the Gateway ops.
+- {as: edge/ops-istio, to: core/ledger-console:8090, method: GET, path: /healthz, want: allow}
+- {as: edge/public-istio, to: core/ledger-console:8090, method: GET, path: /healthz, want: deny}
+- {as: core/iam-api, to: core/ledger-console:8090, method: GET, path: /healthz, want: deny}
+# The bank middlewares: money-out-middleware; bank-middleware-c's callbacks
+# from the Gateway partner.
+- {as: money-out/money-out-middleware, to: money-out/bank-middleware-a:8086, method: POST, path: /internal/v1/transfers, want: allow}
+- {as: money-out/money-out-middleware, to: money-out/bank-middleware-d:8086, method: POST, path: /internal/v1/transfers/status, want: allow}
+- {as: core/ledger-console, to: money-out/bank-middleware-a:8086, method: POST, path: /internal/v1/transfers, want: deny}
+- {as: money-out/payout-adapter, to: money-out/bank-middleware-b:8086, method: POST, path: /internal/v1/transfers, want: deny}
+- {as: edge/partner-istio, to: money-out/bank-middleware-c:8086, method: POST, path: /callbacks/bank-c/ack-1, want: allow}
+- {as: edge/partner-istio, to: money-out/bank-middleware-c:8086, method: POST, path: /internal/v1/transfers, want: deny}
+- {as: edge/partner-istio, to: money-out/bank-middleware-a:8086, method: POST, path: /callbacks/bank-c/ack-1, want: deny}
+# payout-adapter and money-out-middleware: no caller in the cluster but the
+# local overlay's load client.
+- {as: money-out/money-out-middleware, to: money-out/payout-adapter:8087, method: POST, path: /internal/v1/payouts, want: deny}
+- {as: core/ledger-console, to: money-out/payout-adapter:8087, method: POST, path: /internal/v1/payouts, want: deny}
+- {as: money-out/payout-adapter, to: money-out/money-out-middleware:8085, method: GET, path: /transfers/8f6c1a52-0000-4000-8000-000000000003, want: deny}
+# The load client (overlays/local): what scripts/load/money-out.js calls.
+- {as: money-out/money-out-check, to: money-out/payout-adapter:8087, method: POST, path: /internal/v1/payouts, want: allow}
+- {as: money-out/money-out-check, to: core/iam-api:8080, method: POST, path: /api/v1/auth/register, want: allow}
+- {as: money-out/money-out-check, to: core/iam-api:8080, method: POST, path: /api/v1/auth/login, want: deny}
+- {as: money-out/money-out-check, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts, want: allow}
+- {as: money-out/money-out-check, to: core/ledger-api:8081, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/debits, want: deny}
+# Around the waypoint: an allowed caller straight to the pod.
+- {as: core/fraud-engine, to: core/ledger-api:8081, via: pod, method: POST, path: /internal/v1/accounts/8f6c1a52-0000-4000-8000-000000000001/freeze, want: deny}
+- {as: money-out/money-out-middleware, to: money-out/bank-middleware-a:8086, via: pod, method: POST, path: /internal/v1/transfers, want: deny}

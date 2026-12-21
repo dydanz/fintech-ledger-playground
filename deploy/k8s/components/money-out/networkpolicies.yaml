@@ -5,10 +5,13 @@
 # instance (overlays/ci/money-out); money-out-check-load is
 # scripts/k8s/money-out-check.sh's load pod, a payments client.
 #
-# The namespace is in the mesh (Istio ambient, K5.1), like core: rules
-# between meshed pods (this zone, core, the Gateways in edge) list HBONE's
-# port 15008 with the app's, for the same pods (deploy/k8s/base/
-# networkpolicies.yaml says why). Calls to data and partners keep their port.
+# The namespace is in the mesh (Istio ambient, K5.1), like core, and its
+# Services are reached through its waypoint (K5.2): callers reach the
+# waypoint on HBONE's port 15008, the waypoint applies the Service's
+# AuthorizationPolicies (authorizationpolicies.yaml) and reaches the pods on
+# 15008, and the pods admit only the waypoint (deploy/k8s/base/
+# networkpolicies.yaml says why). A call to ledger-api goes to core's
+# waypoint. Calls to data and partners keep their port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -34,67 +37,74 @@ spec:
     - {port: 53, protocol: UDP}
     - {port: 53, protocol: TCP}
 ---
-# money-out-middleware -> the bank middlewares.
+# Who may reach the waypoint: money-out-middleware (the bank middlewares),
+# the Gateway partner (bank-middleware-c's callbacks), money-out-check's load
+# pod (payout-adapter).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: bank-middlewares-from-mom
+  name: waypoint-ingress
 spec:
   podSelector:
-    matchExpressions:
-    - key: app.kubernetes.io/name
-      operator: In
-      values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d]
+    matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
   policyTypes: [Ingress]
   ingress:
   - from:
     - podSelector:
         matchExpressions:
-        - {key: app.kubernetes.io/name, operator: In, values: [money-out-middleware, money-out-middleware-2]}
-    ports:
-    - {port: 8086, protocol: TCP}
-    - {port: 15008, protocol: TCP}
----
-# Gateway partner -> bank-middleware-c (the route allows /callbacks/bank-c
-# only).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: bank-middleware-c-from-gateway
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/name: bank-middleware-c}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [money-out-middleware, money-out-middleware-2, money-out-check-load]
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: edge}
       podSelector:
         matchLabels: {gateway.networking.k8s.io/gateway-name: partner}
     ports:
-    - {port: 8086, protocol: TCP}
+    - {port: 15008, protocol: TCP}
+---
+# The waypoint -> the services it fronts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waypoint-egress
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d, payout-adapter]
+    ports:
     - {port: 15008, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: payout-adapter-ingress
+  name: from-waypoint
 spec:
   podSelector:
-    matchLabels: {app.kubernetes.io/name: payout-adapter}
+    matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d, payout-adapter]
   policyTypes: [Ingress]
   ingress:
   - from:
     - podSelector:
-        matchLabels: {app.kubernetes.io/name: money-out-check-load}
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8087, protocol: TCP}
     - {port: 15008, protocol: TCP}
 ---
+# payout-adapter, money-out-middleware and money-out-check's load pod ->
+# core's waypoint (ledger-api; the load pod: iam-api too).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: to-ledger-api
+  name: to-core-waypoint
 spec:
   podSelector:
     matchExpressions:
@@ -107,9 +117,8 @@ spec:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: core}
       podSelector:
-        matchLabels: {app.kubernetes.io/name: ledger-api}
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8081, protocol: TCP}
     - {port: 15008, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
@@ -152,24 +161,24 @@ spec:
     ports:
     - {port: 9092, protocol: TCP}
 ---
+# money-out-middleware (the bank middlewares) and money-out-check's load
+# pod (payout-adapter) -> this namespace's waypoint.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: mom-to-bank-middlewares
+  name: to-waypoint
 spec:
   podSelector:
     matchExpressions:
-    - {key: app.kubernetes.io/name, operator: In, values: [money-out-middleware, money-out-middleware-2]}
+    - key: app.kubernetes.io/name
+      operator: In
+      values: [money-out-middleware, money-out-middleware-2, money-out-check-load]
   policyTypes: [Egress]
   egress:
   - to:
     - podSelector:
-        matchExpressions:
-        - key: app.kubernetes.io/name
-          operator: In
-          values: [bank-middleware-a, bank-middleware-b, bank-middleware-c, bank-middleware-d]
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8086, protocol: TCP}
     - {port: 15008, protocol: TCP}
 ---
 # The only way out (TRD §11.4): the bank middlewares -> the banks, which are
@@ -191,29 +200,3 @@ spec:
         matchLabels: {kubernetes.io/metadata.name: partners}
     ports:
     - {port: 8090, protocol: TCP}
----
-# money-out-check's load pod: logs in, opens and credits accounts, posts
-# payouts.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: load-client-egress
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/name: money-out-check-load}
-  policyTypes: [Egress]
-  egress:
-  - to:
-    - namespaceSelector:
-        matchLabels: {kubernetes.io/metadata.name: core}
-      podSelector:
-        matchLabels: {app.kubernetes.io/name: iam-api}
-    ports:
-    - {port: 8080, protocol: TCP}
-    - {port: 15008, protocol: TCP}
-  - to:
-    - podSelector:
-        matchLabels: {app.kubernetes.io/name: payout-adapter}
-    ports:
-    - {port: 8087, protocol: TCP}
-    - {port: 15008, protocol: TCP}

@@ -1,0 +1,98 @@
+# Who may call the core services (TRD §12.3, plan task K5.2), by identity:
+# the caller's ServiceAccount, which Istio ambient's mutual TLS proves (K5.1)
+# as the principal cluster.local/ns/<namespace>/sa/<account>. The waypoint
+# of namespace core (platform/infrastructure/configs/local/waypoints.yaml)
+# applies them to every call to the Service it targets; a call that matches
+# no rule is refused with 403 "RBAC: access denied" before it reaches the
+# pod, whatever its token. They sit under the controls that already exist:
+# ledger-api's LEDGER_CLIENTS per-operation tokens, iam-api's sessions.
+#
+# Paths without the query string; {*} is one path segment, a trailing * any
+# rest. Each Service of the zone has a policy: one without would let every
+# caller that reaches the waypoint through (scripts/k8s/authz.py checks it).
+#
+# ledger-api: the TRD's callers, each to what its code calls.
+# - fraud-engine: the freeze (internal/fraud/freezer.go), nothing else.
+# - payout-adapter: the debit and its void (internal/payout/ledger.go). The
+#   TRD also names reads; payout-adapter makes none, so none is allowed.
+# - money-out-middleware: reads a transaction (internal/moneyout/recon).
+# - ledger-console: its reads (internal/console/ops.go, the user routes it
+#   proxies), and the demo actions of My account (open an account, credit,
+#   debit: internal/console/me.go, on while CONSOLE_DEMO_ACTIONS is true in
+#   ledger-console's ConfigMap). The TRD says reads; the demo writes are a
+#   deviation for as long as the demo is on.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ledger-api
+  labels:
+    app.kubernetes.io/name: ledger-api
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: ledger-api}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/core/sa/fraud-engine]
+    to:
+    - operation:
+        methods: [POST]
+        paths: ["/internal/v1/accounts/{*}/freeze"]
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/payout-adapter]
+    to:
+    - operation:
+        methods: [POST]
+        paths: ["/internal/v1/accounts/{*}/debits", "/internal/v1/transactions/{*}/void"]
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/money-out-middleware]
+    to:
+    - operation:
+        methods: [GET]
+        paths: ["/internal/v1/transactions/{*}"]
+  - from:
+    - source:
+        principals: [cluster.local/ns/core/sa/ledger-console]
+    to:
+    - operation:
+        methods: [GET]
+        paths: ["/internal/v1/*", "/api/v1/ledger/*"]
+    - operation:
+        methods: [POST]
+        paths: ["/internal/v1/accounts", "/internal/v1/accounts/{*}/credits", "/internal/v1/accounts/{*}/debits"]
+---
+# iam-api: the Gateway public (its Envoy's account public-istio, namespace
+# edge) and ledger-console, which relays the console's IAM screens.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: iam-api
+  labels:
+    app.kubernetes.io/name: iam-api
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: iam-api}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/edge/sa/public-istio, cluster.local/ns/core/sa/ledger-console]
+---
+# ledger-console: the Gateway ops only.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ledger-console
+  labels:
+    app.kubernetes.io/name: ledger-console
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: ledger-console}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/edge/sa/ops-istio]

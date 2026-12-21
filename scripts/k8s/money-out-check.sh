@@ -46,13 +46,15 @@ cd "$(dirname "$0")/../.." || exit 1
 # gateway_container: the Gateway partner's load balancer (K5.1)
 # shellcheck source=scripts/lib/gateway.sh
 . scripts/lib/gateway.sh
+# k6_pod: k6 in a pod of the cluster
+# shellcheck source=scripts/lib/k6.sh
+. scripts/lib/k6.sh
 MODE=${1:-payouts}
 CLUSTER=ledger
 RATE=${RATE:-1}
 DURATION=${DURATION:-30s}
 WAIT_FINAL=${WAIT_FINAL:-300}   # seconds for every payout to become final
 OPS_TOKEN=${OPS_TOKEN:-dev-ops-token}   # MOM_CLIENTS' dev caller (.env.example)
-K6_IMAGE=grafana/k6:1.3.0@sha256:3ddc8b1a33a2c3d8edc6e99b6a762ae36cba08788463458f5e6a7703e14eb77d
 K6_TIMEOUT=${K6_TIMEOUT:-600}  # seconds for a k6 pod to finish (setup may take 5 min)
 dir=.local/money-out-check
 mkdir -p "$dir"
@@ -68,13 +70,16 @@ gone() { ! kubectl get "$@" >/dev/null 2>&1; }
 # tenant (ServiceAccounts deployer and default, the Role and RoleBinding
 # deployer) and what the cluster puts in every namespace: kube-root-ca.crt,
 # and since K5.1 istiod's ConfigMaps labelled istio.io/config=true
-# (istio-ca-root-cert, and the CRL one when a CRL is set).
+# (istio-ca-root-cert, and the CRL one when a CRL is set); and the platform's
+# waypoint (K5.2: infra-configs' Gateway, its policies waypoint-only and
+# waypoint-control-plane, and what istiod deploys for it, labelled
+# gateway.networking.k8s.io/gateway-name=waypoint).
 leftovers() {
-  { kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts \
-      -n money-out -l 'istio.io/config!=true' -o name 2>/dev/null
+  { kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,httproutes,serviceaccounts,authorizationpolicies \
+      -n money-out -l 'istio.io/config!=true,gateway.networking.k8s.io/gateway-name!=waypoint' -o name 2>/dev/null
     kubectl get pods,deployments,services,configmaps,externalsecrets,networkpolicies,serviceaccounts \
       -n partners -l 'istio.io/config!=true' -o name 2>/dev/null
-  } | grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)'
+  } | grep -vxE 'configmap/kube-root-ca\.crt|serviceaccount/(default|deployer)|(networkpolicy\.networking\.k8s\.io/waypoint-control-plane|authorizationpolicy\.security\.istio\.io/waypoint-only)'
 }
 runtime_money_out() { kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null; }
 psql_db() { # database, then psql args: the CNPG primary as the local superuser
@@ -86,43 +91,6 @@ reconcile_flux() { # pick up flux-runtime-info now rather than at the next inter
   flux reconcile kustomization flux-system --with-source --timeout=5m >/dev/null 2>&1 || true
   kubectl -n flux-system annotate resourceset apps --overwrite "reconcile.fluxcd.io/requestedAt=$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))')" >/dev/null 2>&1 || true
 }
-k6_pod() { # namespace name configmap script [KEY=VALUE...]: run k6 in a pod, print its output, return its exit code
-  local ns=$1 name=$2 cm=$3 script=$4; shift 4
-  local env='' kv
-  for kv in "$@"; do env+="{\"name\":\"${kv%%=*}\",\"value\":\"${kv#*=}\"},"; done
-  local overrides
-  overrides=$(cat <<JSON
-{"apiVersion":"v1","spec":{
-  "automountServiceAccountToken":false,"enableServiceLinks":false,
-  "securityContext":{"runAsNonRoot":true,"runAsUser":12345,"runAsGroup":12345,"seccompProfile":{"type":"RuntimeDefault"}},
-  "containers":[{"name":"$name","image":"$K6_IMAGE","args":["run","--quiet","--no-color","/scripts/$script"],
-    "env":[${env%,}],
-    "volumeMounts":[{"name":"scripts","mountPath":"/scripts","readOnly":true},{"name":"tmp","mountPath":"/tmp"}],
-    "resources":{"requests":{"cpu":"100m","memory":"64Mi"},"limits":{"cpu":"1","memory":"512Mi"}},
-    "securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}}],
-  "volumes":[{"name":"scripts","configMap":{"name":"$cm"}},{"name":"tmp","emptyDir":{"sizeLimit":"64Mi"}}]}}
-JSON
-)
-  # Not `kubectl run -i`: attach starts after the container does, so a short
-  # run's first lines (the gateway probe's console.log) can be lost. The pod
-  # runs to the end, then its whole log is read.
-  local phase="" code started
-  kubectl -n "$ns" delete pod "$name" --ignore-not-found >/dev/null 2>&1
-  # The label is the name the NetworkPolicies allow (K4.2: money-out-check-load
-  # is a payments client; partners has no policies).
-  kubectl -n "$ns" run "$name" --quiet --restart=Never --image="$K6_IMAGE" --labels="app.kubernetes.io/name=$name" --overrides="$overrides" >/dev/null || return 1
-  started=$SECONDS
-  until [ "$phase" = Succeeded ] || [ "$phase" = Failed ] || [ $((SECONDS - started)) -gt "$K6_TIMEOUT" ]; do
-    sleep 2
-    phase=$(kubectl -n "$ns" get pod "$name" -o jsonpath='{.status.phase}' 2>/dev/null)
-  done
-  kubectl -n "$ns" logs "$name" 2>&1
-  code=$(kubectl -n "$ns" get pod "$name" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null)
-  [ -n "$code" ] || echo "k6 pod $name: phase '${phase:-unknown}' after $((SECONDS - started))s, no exit code"
-  kubectl -n "$ns" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1
-  return "${code:-1}"
-}
-
 payouts() {
   echo "== 1. the component is up"
   check "money_out is enabled in flux-runtime-info" '[ "$(runtime_money_out)" != disabled ]'
@@ -173,7 +141,9 @@ JS
   start=$(psql_db auth -c 'SELECT now()' | head -1)
   kubectl -n money-out create configmap money-out-check-load --from-file=money-out.js=scripts/load/money-out.js --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   SECONDS=0
-  k6_pod money-out money-out-check-load money-out-check-load money-out.js K6_NO_THRESHOLDS=true \
+  # As money-out-check, the identity overlays/local's load-client
+  # AuthorizationPolicies allow (K5.2).
+  K6_SA=money-out-check k6_pod money-out money-out-check-load money-out-check-load money-out.js K6_NO_THRESHOLDS=true \
     "RATE=$RATE" "DURATION=$DURATION" ACCOUNTS=2 FUND=100000000000 "RUN=k8s-$(date +%s)" \
     AUTH_URL=http://iam-api.core.svc.cluster.local:8080 \
     LEDGER_URL=http://ledger-api.core.svc.cluster.local:8081 \

@@ -17,7 +17,10 @@
 #      overlay (kyverno apply of deploy/k8s/policies/kyverno, K4.5; step 2
 #      runs their unit tests, and the signed-image rule's, which reads GHCR);
 #   9. scripts/k8s/netpol.py (the NetworkPolicies allow exactly the flows in
-#      scripts/k8s/flows.yaml and refuse the negative rows, K4.2).
+#      scripts/k8s/flows.yaml and refuse the negative rows, K4.2);
+#  10. scripts/k8s/authz.py (every Service of a meshed zone has
+#      AuthorizationPolicies naming its callers, and the calls of
+#      scripts/k8s/authz.yaml are allowed or denied as it says, K5.2).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # platform/mise.toml pins them (`mise -C platform bin-paths`), and
 # .github/workflows/k8s-manifests.yml installs the same versions.
@@ -123,6 +126,9 @@ done
 
 echo "== NetworkPolicies (K4.2)"
 python3 scripts/k8s/netpol.py || fail=1
+
+echo "== AuthorizationPolicies (K5.2)"
+python3 scripts/k8s/authz.py || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"

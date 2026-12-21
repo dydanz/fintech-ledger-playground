@@ -86,6 +86,7 @@ spec:
     # The Envoy pods istiod deploys for each Gateway of GatewayClass istio
     # (namespace edge, Pod Security restricted: it refuses a pod without a
     # seccomp profile, probe run 2).
+    # The waypoints too (core and money-out, K5.2): the same template value.
     gateways:
       seccompProfile: {type: RuntimeDefault}
     global:
@@ -93,6 +94,15 @@ spec:
         resources:
           requests: {cpu: 50m, memory: 64Mi}
           limits: {cpu: 500m, memory: 256Mi}
+      # The waypoints (one Envoy per namespace that enforces the
+      # AuthorizationPolicies, K5.2) are pods of core and money-out: on the
+      # app nodes like the rest of those zones, and as small as the other
+      # Envoys (the chart asks for 100m / 128Mi, up to 2 CPUs and 1 GiB).
+      waypoint:
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        nodeSelector: {zone: app}
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
