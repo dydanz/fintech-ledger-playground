@@ -293,6 +293,14 @@ a meshed pod reaches them in plaintext on their own ports.
   ledger-api's ztunnel, while the same probe in the mesh gets an answer; the
   Gateways Programmed, on the dmz node. `istioctl` is pinned in
   `platform/mise.toml`.
+- istio-cni takes a pod out of ztunnel when its API object is deleted. A
+  normal delete keeps the object until the containers have stopped, but a
+  force delete (`--grace-period=0 --force`, as `leader-once.sh` kills a
+  leader) removes it first: for its last moments the process finds its
+  connections reset and DNS failing, and may log so (ledger-worker's
+  `outbox.publish` warn `pg_error`; `observability-events-diff.py`
+  `MAY_ONE_SIDE`). istiod also writes the ConfigMap `istio-ca-root-cert`
+  (label `istio.io/config: "true"`) into every namespace.
 - Inspect: `istioctl ztunnel-config workloads`;
   `kubectl -n istio-system logs -l app=ztunnel` (one access line per
   connection, with both identities).
