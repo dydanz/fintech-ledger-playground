@@ -184,6 +184,11 @@ jobs:
     - name: Kyverno admission (TRD §12.5, signed images, limits, no latest tag, default-deny for new namespaces)
       run: make k8s-admission
 
+    - name: Istio ambient probe (throwaway, K5.1)
+      continue-on-error: true
+      timeout-minutes: 40
+      run: scripts/k8s/ambient-probe.sh
+
     - name: Diagnostics
       if: failure()
       run: |
