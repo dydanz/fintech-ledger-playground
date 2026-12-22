@@ -167,6 +167,12 @@ func (r *Relay) Drain(ctx context.Context) (reason string, err error) {
 		err = r.pub.Publish(pctx, recs)
 		cancel()
 		if err != nil {
+			// MUTANT (K5.5): a batch Kafka refused is marked published anyway,
+			// so its events never reach the topic. The Kafka drill must fail
+			// "every outbox event on Kafka".
+			if merr := r.store.MarkPublished(ctx, ids); merr != nil {
+				return "pg_error", merr
+			}
 			return kafkaReason(err), fmt.Errorf("publish %d records: %w", len(recs), err)
 		}
 		// A crash here re-publishes the batch: consumers deduplicate on event_id.
