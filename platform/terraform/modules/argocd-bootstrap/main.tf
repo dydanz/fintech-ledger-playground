@@ -29,7 +29,6 @@ locals {
     configs = {
       cm = {
         "application.sync.impersonation.enabled"                 = "true"
-        "resource.customizations.health.argoproj.io_Application" = file("${path.module}/application-health.lua")
       }
       cmp = {
         create = true
