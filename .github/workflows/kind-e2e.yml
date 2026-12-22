@@ -820,6 +820,81 @@ jobs:
       working-directory: platform
       run: mise bin-paths | tee -a "$GITHUB_PATH"
 
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build iam-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=iam-api
+        platforms: linux/amd64
+        load: true
+        tags: fintech-ledger:local
+        cache-from: type=gha,scope=kind-iam-api
+        cache-to: type=gha,mode=max,scope=kind-iam-api
+
+    - name: Build ledger-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-api
+        platforms: linux/amd64
+        load: true
+        tags: ledger-api:local
+        cache-from: type=gha,scope=kind-ledger-api
+        cache-to: type=gha,mode=max,scope=kind-ledger-api
+
+    - name: Build ledger-worker
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-worker
+        platforms: linux/amd64
+        load: true
+        tags: ledger-worker:local
+        cache-from: type=gha,scope=kind-ledger-worker
+        cache-to: type=gha,mode=max,scope=kind-ledger-worker
+
+    - name: Build fraud-engine
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=fraud-engine
+        platforms: linux/amd64
+        load: true
+        tags: fraud-engine:local
+        cache-from: type=gha,scope=kind-fraud-engine
+        cache-to: type=gha,mode=max,scope=kind-fraud-engine
+
+    - name: Build ledger-console
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.console
+        platforms: linux/amd64
+        load: true
+        tags: ledger-console:local
+        cache-from: type=gha,scope=kind-ledger-console
+        cache-to: type=gha,mode=max,scope=kind-ledger-console
+
+    - name: Build ledger-migrations
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.migrate
+        platforms: linux/amd64
+        load: true
+        tags: ledger-migrations:local
+        cache-from: type=gha,scope=kind-ledger-migrations
+        cache-to: type=gha,mode=max,scope=kind-ledger-migrations
+
+    # The images load while Flux installs the operators: migrations, the
+    # first to use them, waits for the data stores, minutes later.
+
     # The images load while Argo CD installs the operators: migrations, the
     # first to use them, waits for the data stores, minutes later.
     - name: Cluster (make k8s-argo-up, Argo CD on the dispatched ref, overlays/ci, images loaded as :ci)
