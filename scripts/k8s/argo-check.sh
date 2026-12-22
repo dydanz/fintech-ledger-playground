@@ -40,13 +40,14 @@ echo "== 1. the root and its Applications Synced and Healthy (up to ${WAIT}s)"
 start=$SECONDS
 while :; do
   children=$(app root '{range .status.resources[?(@.kind=="Application")]}{.name}{"\n"}{end}' | sort)
-  kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.argocd\.argoproj\.io/sync-wave}{" "}{.status.sync.status}{" "}{.status.health.status}{"\n"}{end}' > "$DIR/apps.txt" 2>/dev/null
-  pending=$(awk '$3 != "Synced" || $4 != "Healthy"' "$DIR/apps.txt")
+  # name sync health wave: the wave last, as the root has none.
+  kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.sync.status}{" "}{.status.health.status}{" "}{.metadata.annotations.argocd\.argoproj\.io/sync-wave}{"\n"}{end}' > "$DIR/apps.txt" 2>/dev/null
+  pending=$(awk '$2 != "Synced" || $3 != "Healthy"' "$DIR/apps.txt")
   if [ -n "$children" ] && [ -z "$pending" ] && [ "$(app root '{.status.health.status}')" = Healthy ]; then break; fi
   if [ $((SECONDS - start)) -ge "$WAIT" ]; then
     echo "FAIL not all Synced and Healthy after ${WAIT}s:"
-    awk '{printf "     %-24s wave %-3s %-10s %s\n", $1, ($2 == "" ? "-" : $2), $3, $4}' "$DIR/apps.txt"
-    awk '$3 != "Synced" || $4 != "Healthy" {print $1}' "$DIR/apps.txt" | while read -r a; do
+    awk '{printf "     %-24s wave %-3s %-10s %s\n", $1, ($4 == "" ? "-" : $4), $2, $3}' "$DIR/apps.txt"
+    awk '$2 != "Synced" || $3 != "Healthy" {print $1}' "$DIR/apps.txt" | while read -r a; do
       echo "     $a: $(app "$a" '{.status.operationState.phase} {.status.operationState.message} {range .status.conditions[*]}{.type}: {.message} {end}' | cut -c1-400)"
       app "$a" '{range .status.resources[?(@.health.status!="Healthy")]}{"       "}{.kind}/{.namespace}/{.name}: {.status} {.health.status} {.health.message}{"\n"}{end}' | head -10
     done
@@ -56,7 +57,7 @@ while :; do
 done
 n=$(echo "$children" | grep -c .)
 echo "ok   root Synced and Healthy on $REF@$(app root '{.status.sync.revision}' | cut -c1-12), with $n Applications, each Synced and Healthy after $((SECONDS - start)) s:"
-awk '{printf "     %-24s wave %-3s %s %s\n", $1, ($2 == "" ? "-" : $2), $3, $4}' "$DIR/apps.txt" | sort -k3,3n -k1,1
+awk '{printf "     %-24s wave %-3s %s %s\n", $1, ($4 == "" ? "-" : $4), $2, $3}' "$DIR/apps.txt" | sort -k3,3n -k1,1
 
 echo "== 2. the order"
 # name wave first-deploy-start first-healthy, sorted by wave.

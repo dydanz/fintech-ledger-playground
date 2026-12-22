@@ -905,10 +905,13 @@ jobs:
 
     - name: Argo CD deploys operators, data, migrations and core in Flux's order, tenants confined
       run: |
+        set -o pipefail
         SECONDS=0
-        make k8s-argo-check | tee .local/argo-check.txt
+        rc=0
+        make k8s-argo-check | tee .local/argo-check.txt || rc=$?
         echo "k8s-argo-check: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
         grep -E '^(ok|FAIL) ' .local/argo-check.txt >> "$GITHUB_STEP_SUMMARY" || true
+        exit "$rc"
 
     - name: The smokes against the Argo CD cluster, without the leader test (Argo CD would undo its scaling)
       run: K8S_CLUSTER=ledger-argo LEADER=0 scripts/k8s/smoke.sh
