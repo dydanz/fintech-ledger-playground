@@ -127,10 +127,22 @@ for n in "${IMAGES[@]}"; do
 done
 
 echo "== 2. Kustomizations and workloads on main@digest"
+# When main moved while the providers were held (a merge during the run), step
+# 1's scan gives a new digest; the ResourceSet then writes it into the
+# Kustomization at once, but kustomize-controller applies it a little later
+# (seen on #272: three workloads still on the old digest 1 s after their
+# Kustomization pinned the new one). So wait, at most 5 min per image, for the
+# Kustomization and its workload to both carry main's digest.
 for n in "${IMAGES[@]}"; do
-  k=$(ks_of "$n"); ref=$(ks_image "$k" "$n"); img=$(workload_image "$n")
+  k=$(ks_of "$n"); waited=0
+  while :; do
+    ref=$(ks_image "$k" "$n"); img=$(workload_image "$n")
+    if [ "$ref" = "main@$(digest "$n")" ] && [ "$img" = "ghcr.io/dydanz/$n:main@$(digest "$n")" ]; then break; fi
+    [ "$waited" -lt 300 ] || break
+    sleep 5; waited=$((waited + 5))
+  done
   if [ "$ref" = "main@$(digest "$n")" ] && [ "$img" = "ghcr.io/dydanz/$n:main@$(digest "$n")" ]; then
-    ok "$k pins $n; its workload runs $n:main@$(digest "$n" | cut -c1-19)…"
+    ok "$k pins $n; its workload runs $n:main@$(digest "$n" | cut -c1-19)…$([ "$waited" -eq 0 ] || echo " (applied after ${waited} s)")"
   else
     bad "$n: $k has '$ref', workload runs '$img', want main@$(digest "$n")"
   fi
