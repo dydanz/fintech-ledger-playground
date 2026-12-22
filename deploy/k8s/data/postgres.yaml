@@ -55,7 +55,7 @@ spec:
   # and takes the base backups, into the ObjectStore ledger-pg-backups.
   plugins:
   - name: barman-cloud.cloudnative-pg.io
-    isWALArchiver: true
+    isWALArchiver: false
     parameters:
       barmanObjectName: ledger-pg-backups
   storage:
