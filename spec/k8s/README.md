@@ -31,7 +31,7 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2, and the partner network, K5.3), the secret store (module `local-secrets`, K3.3), the bank simulators as containers on the partner network (module `partner-banks`, K5.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `restore-drill.sh` (`make k8s-restore-drill`, K5.4); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `restore-drill.sh` (`make k8s-restore-drill`, K5.4); `scripts/chaos/run-k8s.sh` (`make k8s-chaos`, K5.5); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `deploy/k8s/overlays/ci/money-out/` | The same for the money-out component, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`); Terraform gives bank C the e2e timings. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
@@ -441,6 +441,24 @@ whatever a NetworkPolicy says.
   jsonpath='{.status.conditions}'`; `kubectl -n cnpg-system logs
   deployment/plugin-barman-cloud`.
 
+### Chaos drills (K5.5, TRD §13.5)
+
+- The Chaos Runbook's drills run on this cluster with the same client
+  (`scripts/load/ledger-chaos.js`) and checks as on compose:
+  `RUNTIME=k8s make chaos FAULT=redis|kafka|postgres|worker|drain`, or
+  `make k8s-chaos` for all five. They kill pods and drain a node: use a
+  throwaway cluster.
+- The faults: Redis scaled to 0; the Kafka broker pod gone (Strimzi paused,
+  its StrimziPodSet deleted); the CNPG primary's `postgres` container
+  killed (SIGKILL through `crictl` on its node; the kubelet restarts it);
+  the `outbox_relay` leader of two ledger-worker replicas killed the same
+  way; the app node drained (its pods deleted) and uncordoned.
+- For the run the runner suspends Flux on `apps-core` (and `data` for Redis
+  and Kafka) and raises fraud-engine's thresholds; it puts both back on
+  exit. k6 runs in Docker on the host, through a port-forward to ledger-api.
+- Results in `chaos-results/k8s-<run>-<fault>/`; how to read them, and the
+  recorded runs, in the Chaos Runbook (§3, §5).
+
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 
 Nothing is written to Git when an image changes. A merge to `main` runs
@@ -699,7 +717,9 @@ the data stores' resources, every pod's logs, the smoke logs) is the
 GHCR's images every night and on PRs that change the environment, and adds
 `make k8s-test-integration` and `prune-keeps-state.sh`. `kind-e2e.yml`'s
 `money-out` job (nightly, dispatch) builds the money-out images too and runs
-`make k8s-e2e-money-out` (above).
+`make k8s-e2e-money-out` (above). Its `chaos` job (dispatch with
+`job=chaos` only) runs `make k8s-chaos` on a core cluster and uploads the
+results as the `kind-chaos-results` artifact.
 
 ### Differences from compose
 

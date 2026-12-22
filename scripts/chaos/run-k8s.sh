@@ -77,8 +77,17 @@ sql() { # the primary, as its local superuser, database auth
 }
 drained() { [ "$(sql "SELECT count(*) FROM ledger.outbox WHERE published_at IS NULL")" = 0 ]; }
 settled() { [ "$(sql "SELECT count(*) FROM ledger.transactions WHERE status IN ('PENDING', 'PROCESSING')")" = 0 ]; }
-kafka_sh() { # a Kafka CLI tool in the broker's pod, without the broker's JVM options
-  kubectl -n data exec -i "$KAFKA_POD" -c kafka -- env -u KAFKA_OPTS -u KAFKA_JMX_OPTS -u JMX_PORT "/opt/kafka/bin/$1" "${@:2}"
+kafka_sh() { # a Kafka CLI tool in the broker's pod, without the broker's JVM options; its errors in kafka-cli.log
+  echo "$(now) $*" >> "$OUT/kafka-cli.log"
+  kubectl -n data exec -i "$KAFKA_POD" -c kafka -- env -u KAFKA_OPTS -u KAFKA_JMX_OPTS -u JMX_PORT "/opt/kafka/bin/$1" "${@:2}" 2>>"$OUT/kafka-cli.log"
+}
+# What the drill depends on, for the timeline: Flux's suspends, Strimzi's
+# pause and the broker pod.
+state() {
+  local k s
+  s=""
+  for k in $suspended; do s="$s $k suspend=$(kubectl -n "$(ks_ns "$k")" get kustomization "$k" -o jsonpath='{.spec.suspend}' 2>/dev/null)"; done
+  echo "flux:${s:- none suspended} (data last handled $(kubectl -n data get kustomization data -o jsonpath='{.status.lastAttemptedRevision} {.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null)); kafka pause=$(kubectl -n data get kafka ledger -o jsonpath='{.metadata.annotations.strimzi\.io/pause-reconciliation}' 2>/dev/null); broker pod: $(kubectl -n data get pod "$KAFKA_POD" -o jsonpath='{.metadata.creationTimestamp} {.status.phase}' 2>/dev/null || true)"
 }
 # kill_container NS POD CONTAINER: SIGKILL, as `docker kill` does on compose.
 # crictl on the pod's node (a kind node is a container of that name) stops
@@ -117,14 +126,27 @@ cleanup() {
   # Kustomizations takes back any field kubectl set (K4.4).
   for k in $suspended; do
     kubectl -n "$(ks_ns "$k")" patch kustomization "$k" --type=json -p '[{"op":"remove","path":"/spec/suspend"}]' >/dev/null 2>&1
-    kubectl -n "$(ks_ns "$k")" annotate kustomization "$k" fluxcd.controlplane.io/reconcile- >/dev/null 2>&1
+    kubectl -n "$(ks_ns "$k")" annotate kustomization "$k" fluxcd.controlplane.io/reconcile- kustomize.toolkit.fluxcd.io/reconcile- >/dev/null 2>&1
   done
-  [ -n "$suspended" ] && echo "Flux resumed on$suspended; fraud-engine's thresholds put back"
+  # The next drill starts on a settled cluster: each resumed Kustomization
+  # Ready at its new generation (a reconcile still running would go on
+  # applying after the next drill suspends it).
+  for k in $suspended; do
+    g=$(kubectl -n "$(ks_ns "$k")" get kustomization "$k" -o jsonpath='{.metadata.generation}' 2>/dev/null)
+    w=$(wait_for 600 "kubectl -n $(ks_ns "$k") wait kustomization/$k --for=jsonpath='{.status.observedGeneration}'=$g --timeout=5s && kubectl -n $(ks_ns "$k") wait kustomization/$k --for=condition=Ready --timeout=5s")
+    echo "Flux resumed on $k: Ready at generation $g after ${w}s"
+  done
+  [ "$fraud_set" = 1 ] && echo "fraud-engine's thresholds put back"
   rm -f "$OUT/.done"
 }
 trap cleanup EXIT
+# A Kustomization the ResourceSet apps renders (apps-core) keeps its suspend
+# only while flux-operator skips it; one that flux-system applies (data) only
+# while kustomize-controller skips it (first kind run: data reconciled in the
+# middle of the Kafka drill, and Strimzi brought the broker back). Both
+# annotations, then the suspend.
 suspend() {
-  kubectl -n "$(ks_ns "$1")" annotate kustomization "$1" --overwrite fluxcd.controlplane.io/reconcile=disabled >/dev/null &&
+  kubectl -n "$(ks_ns "$1")" annotate kustomization "$1" --overwrite fluxcd.controlplane.io/reconcile=disabled kustomize.toolkit.fluxcd.io/reconcile=disabled >/dev/null &&
     kubectl -n "$(ks_ns "$1")" patch kustomization "$1" --type=merge -p '{"spec":{"suspend":true}}' >/dev/null &&
     suspended="$suspended $1"
 }
@@ -147,8 +169,19 @@ if [ "$FAULT" = worker ]; then
 fi
 
 # ledger-api on 127.0.0.1:$PORT for k6, the port-forward restarted when it drops.
+# A port-forward whose pod went away can stay up and refuse every connection
+# (first kind run: the drain's 5 minutes of status 0), so a watchdog restarts
+# it after 3 failed health checks in a row.
 ( while [ ! -e "$OUT/.done" ]; do
-    kubectl -n core port-forward svc/ledger-api "$PORT:8081" >>"$OUT/port-forward.log" 2>&1
+    kubectl -n core port-forward svc/ledger-api "$PORT:8081" >>"$OUT/port-forward.log" 2>&1 &
+    k=$!; bad=0
+    sleep 2
+    while [ ! -e "$OUT/.done" ] && kill -0 "$k" 2>/dev/null; do
+      if curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then bad=0; else bad=$((bad + 1)); fi
+      [ "$bad" -ge 3 ] && { echo "$(now) restarting the port-forward" >>"$OUT/port-forward.log"; kill "$k" 2>/dev/null; break; }
+      sleep 1
+    done
+    wait "$k" 2>/dev/null
     sleep 1
   done ) &
 pf=$!
@@ -195,19 +228,21 @@ redis)
   mark "redis Ready after $(wait_for 120 "kubectl -n data rollout status statefulset/redis --timeout=5s")s"
   ;;
 kafka)
+  mark "before the fault: $(state)"
   mark "FAULT kafka: reconciliation paused, StrimziPodSet ledger-dual-role deleted"
   kubectl -n data annotate kafka ledger --overwrite strimzi.io/pause-reconciliation=true >/dev/null
   kubectl -n data delete strimzipodset ledger-dual-role --wait=false >/dev/null
-  mark "broker pod gone after $(wait_for 120 "! kubectl -n data get pod $KAFKA_POD")s"
+  mark "broker pod gone after $(wait_for 120 "! kubectl -n data get pod $KAFKA_POD")s; $(state)"
   s=30
   while [ "$s" -le "$HOLD" ]; do
     sleep 30
-    mark "kafka down ${s}s: outbox pending $(sql "SELECT count(*) FROM ledger.outbox WHERE published_at IS NULL")"
+    mark "kafka down ${s}s: outbox pending $(sql "SELECT count(*) FROM ledger.outbox WHERE published_at IS NULL"); $(state)"
     s=$(( s + 30 ))
   done
   mark "RECOVER kafka: reconciliation resumed"
   kubectl -n data annotate kafka ledger strimzi.io/pause-reconciliation- >/dev/null
-  mark "broker Ready after $(wait_for 300 "kubectl -n data wait --for=condition=Ready pod/$KAFKA_POD --timeout=5s")s"
+  mark "broker Ready after $(wait_for 300 "kubectl -n data wait --for=condition=Ready pod/$KAFKA_POD --timeout=5s")s; $(state)"
+  mark "Kafka ledger Ready after $(wait_for 300 "kubectl -n data wait --for=condition=Ready kafka/ledger --timeout=5s")s"
   mark "outbox drained $(wait_for 600 drained)s after the broker was Ready"
   ;;
 postgres)
@@ -226,22 +261,27 @@ worker)
     case "$last" in *'"state":"acquired"'*) leader=$p ;; esac
   done
   [ -n "$leader" ] || { mark "no outbox_relay leader found"; exit 1; }
-  follower=$(worker_pods | grep -v "^$leader$" | head -1)
   held=$(kubectl -n core logs "$leader" --tail=-1 2>/dev/null | grep '"state":"acquired"' | sed -E 's/.*"job":"([a-z_]+)".*/\1/' | sort -u | tr '\n' ' ')
   mark "leader $leader holds: $held; outbox pending $(sql "SELECT count(*) FROM ledger.outbox WHERE published_at IS NULL")"
   killed_ms=$(python3 -c 'import time; print(int(time.time()*1000))')
   mark "FAULT SIGKILL $leader (crictl stop -t 0)"; kill_container core "$leader" ledger-worker || { mark "could not kill $leader"; exit 1; }
   sleep 15
-  kubectl -n core logs "$follower" --tail=-1 2>/dev/null | grep '"state":"acquired"' | python3 -c '
+  # The other replica, or the killed one's new container (the kubelet starts
+  # it again at once, unlike compose): whichever acquires first.
+  for p in $(worker_pods); do kubectl -n core logs "$p" --tail=-1 2>/dev/null | sed "s/^/$p /"; done | grep '"state":"acquired"' | python3 -c '
 import json,sys,datetime
 killed=int(sys.argv[1])/1000
+first={}
 for l in sys.stdin:
+    pod=l.split(" ",1)[0]
     r=json.loads(l[l.index("{"):])
     ts=r["timestamp"].rstrip("Z")
     t=datetime.datetime.strptime(ts[:19],"%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp()+float("0"+ts[19:26])
-    if t >= killed - 1:
-        job=r.get("job")
-        print(f"takeover job={job} after {t-killed:.1f}s")' "$killed_ms" | tee -a "$OUT/timeline.txt"
+    job=r.get("job")
+    if t >= killed - 1 and (job not in first or t-killed < first[job][0]):
+        first[job]=(t-killed,pod)
+for job,(d,pod) in sorted(first.items()):
+    print(f"takeover job={job} after {d:.1f}s by {pod}")' "$killed_ms" | tee -a "$OUT/timeline.txt"
   mark "killed replica $leader: $(kubectl -n core get pod "$leader" -o jsonpath='restarts={.status.containerStatuses[0].restartCount}' 2>/dev/null)"
   ;;
 drain)
@@ -253,7 +293,7 @@ drain)
   # drain until its timeout.
   kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --force --disable-eviction --timeout=300s >"$OUT/drain.txt" 2>&1 ||
     { mark "drain failed: $(tail -3 "$OUT/drain.txt" | tr '\n' ' ')"; echo fail >> "$OUT/.failed"; }
-  mark "drained: $(grep -cE '^pod/.* (evicted|deleted)$' "$OUT/drain.txt") pods deleted; ledger-api ready replicas $(kubectl -n core get deployment ledger-api -o jsonpath='{.status.readyReplicas}')"
+  mark "drained: $(grep -cE '^pod/.* (evicted|deleted)$' "$OUT/drain.txt") pods deleted; ledger-api ready replicas $(kubectl -n core get deployment ledger-api -o jsonpath='{.status.readyReplicas}' | sed 's/^$/0/')"
   sleep "$HOLD"
   mark "RECOVER uncordon $node"; kubectl uncordon "$node" >/dev/null
   mark "ledger-api, ledger-worker, fraud-engine Ready after $(wait_for 600 "rolled_out ledger-api ledger-worker fraud-engine")s"
@@ -275,7 +315,7 @@ sql "SELECT a.id || '|' || l.balance FROM ledger.ledgers l JOIN ledger.accounts 
      JOIN users u ON u.id = a.user_id WHERE u.email LIKE 'chaos-$RUN-%' AND l.currency = 'IDR'" > "$OUT/balances.txt"
 sql "SELECT event_id FROM ledger.outbox WHERE created_at >= '$t0'" > "$OUT/outbox.txt"
 kafka_sh kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic "$TOPIC" \
-  --from-beginning --timeout-ms 20000 2>/dev/null | python3 -c '
+  --from-beginning --timeout-ms 20000 | python3 -c '
 import json,sys
 for l in sys.stdin:
     try: print(json.loads(l)["event_id"])
@@ -311,9 +351,13 @@ for l in sys.stdin:
     c[(r.get("service"),e,r.get("outcome","-"),r.get("reason") or r.get("dependency") or str(r.get("status","")) or "-")]+=1
 for k,n in sorted(c.items()): print(" ".join(map(str,k))+":",n)'
 echo
+echo "== Kafka CLI errors (kafka-cli.log, last 10 lines)"
+grep -v '^20[0-9][0-9]-.*Z [a-z-]*\.sh ' "$OUT/kafka-cli.log" 2>/dev/null | tail -10 | grep . || echo none
+echo
 echo "== fraud-engine consumer lag after the run"
-kafka_sh kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups 2>/dev/null |
-  awk '$6 ~ /^[0-9]+$/ {lag[$1]+=$6} END {for (g in lag) print g, "lag", lag[g]}'
+lag=$(kafka_sh kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups |
+  awk '$6 ~ /^[0-9]+$/ {lag[$1]+=$6} END {for (g in lag) print g, "lag", lag[g]}')
+if [ -n "$lag" ]; then echo "$lag"; else echo "none read; the Kafka CLI's last errors:"; tail -5 "$OUT/kafka-cli.log"; fi
 } 2>&1 | tee "$OUT/report.txt"
 
 # A full reconciler sweep: the ledger-worker that gains leadership sweeps everything.

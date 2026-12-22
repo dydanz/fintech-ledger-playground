@@ -154,7 +154,7 @@ if fault == "worker":
     for l in lines("timeline.txt"):
         if "takeover job=" in l:
             job, secs = l.split("takeover job=")[1].split(" after ")
-            takeovers[job] = float(secs.rstrip("s"))
+            takeovers[job] = float(secs.split()[0].rstrip("s"))  # "2.3s", or on kind "2.3s by <pod>"
     slow = {j: t for j, t in takeovers.items() if t > 10}
     report("worker: a new leader within 10 s", bool(takeovers) and not slow,
            f"{len(takeovers)} jobs taken over, slowest {max(takeovers.values(), default=0):.1f} s"

@@ -79,6 +79,29 @@ COMPOSE_PROJECT_NAME=chaos docker compose down -v       # remove it afterwards
 | `postgres` | `docker compose kill -s SIGKILL postgres`: a crash, not a clean shutdown | `start postgres` after `HOLD` (30 s); records when it accepts queries and when nothing is PENDING |
 | `worker` | Scales `ledger-worker` to 2 replicas, finds the one holding the `outbox_relay` lock, and runs `docker kill -s KILL` on it | Records when the other replica logs `app.leader state=acquired` for each job; scales back to 1 at the end |
 
+### On the kind cluster (plan K5.5)
+
+The same drills run on the kind cluster of `make k8s-up`, through the same client and checks. Use a throwaway cluster: they kill pods and drain a node.
+
+```bash
+make k8s-up                                   # or APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci, as CI does
+export KUBECONFIG=$PWD/.local/kubeconfig      # the runner refuses any context but kind-ledger
+RUNTIME=k8s make chaos FAULT=redis            # one drill
+make k8s-chaos                                # all five, one after another (FAULTS=... for some)
+```
+
+Results go to `chaos-results/k8s-<run>-<fault>/`, with the same files as on compose. The kind-e2e workflow runs all five when it's dispatched with `job=chaos`, and uploads them as the artifact `kind-chaos-results`.
+
+| `FAULT` | Injection | Recovery |
+| :--- | :--- | :--- |
+| `redis` | StatefulSet `redis` scaled to 0 | Scaled to 1 after `HOLD` (60 s) |
+| `kafka` | Strimzi reconciliation paused and StrimziPodSet `ledger-dual-role` deleted: the broker pod is gone | Reconciliation resumed after `HOLD` (300 s); Strimzi recreates the pod |
+| `postgres` | The CNPG primary's `postgres` container gets SIGKILL (`crictl stop -t 0` on its node) | The kubelet restarts it at once: no `HOLD`. One instance, so a restart, not a failover |
+| `worker` | `ledger-worker` scaled to 2; the replica leading `outbox_relay` gets SIGKILL the same way | The other replica's `app.leader acquired` lines; scaled back to 1 |
+| `drain` | `kubectl drain` of the app node (`zone=app`), deleting its pods (`--disable-eviction`, as when a node is lost) | Uncordoned after `HOLD` (30 s); records when ledger-api, ledger-worker and fraud-engine are rolled out again |
+
+During a drill the runner suspends Flux on the Kustomizations it changes (`apps-core`, and `data` for redis and kafka), raises fraud-engine's thresholds with `kubectl set env`, and puts both back on exit. k6 runs in Docker on the host, through a `kubectl port-forward` to ledger-api that restarts itself when it drops. The drain's expectation in `check.py`: while the node is out, a failed attempt is only a refused connection, a 5xx or `409 request_in_progress`.
+
 ### Running a drill by hand
 
 The steps for a shared or production-like environment are the same as in the table: inject, hold, recover. Watch the signals in §4 while the fault is active.
