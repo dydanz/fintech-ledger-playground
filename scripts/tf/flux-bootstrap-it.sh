@@ -118,20 +118,34 @@ fs get fluxinstance flux -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
 
 echo "== flux get all -A"
 # A Kustomization reads Ready=Unknown ("Reconciliation in progress") for the
-# few seconds of each routine reconcile (every interval, and on each event of
-# what it applies): wait for the bootstrap's own objects to settle before
-# reading the table, so a snapshot mid-reconcile isn't counted as not Ready
-# (K3.6's dry run hit one). A real failure stays not Ready and fails below.
-fs wait --for=condition=Ready kustomization/flux-system gitrepository/flux-system gitrepository/ledger-app --timeout=300s >/dev/null 2>&1 || true
-flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
-cat "$work/flux-get-all.log"
+# few seconds of each reconcile. Besides the routine ones (every interval, each
+# event of what it applies), the upgrade above brings one more that a single
+# wait can't catch: Git's FluxInstance rolls kustomize-controller, the new pod
+# is Ready before it leads (the old one holds the leader lease until it stops),
+# and once it takes the lease it reconciles every Kustomization again. A wait
+# that returns while the old leader's Ready=True still stands is followed by
+# that pass (#274's first run read flux-system mid-reconcile 0.5 s after the
+# wait). So read the table until the bootstrap's own objects are Ready, at most
+# 5 min: a real failure stays not Ready and fails below. The leader leases are
+# printed to show when each new controller took over.
 # READY is the fifth tab-separated column (SUSPENDED, the fourth, says False too).
 # Only the bootstrap's own objects (the sync source and Kustomization
 # flux-system, the ledger-app source): what platform/clusters/local deploys
 # next (operators, the app, K3.1) is nightly-local.yml's test, not this one's.
 own='$1 !~ /^NAMESPACE/ && NF >= 5 && $2 ~ /\/(flux-system|ledger-app) *$/'
-notready=$(awk -F'\t' "$own"' { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ' -)
-objs=$(awk -F'\t' "$own" "$work/flux-get-all.log" | wc -l)
+reads=0
+for _ in $(seq 1 60); do
+  reads=$((reads + 1))
+  flux --context "$ctx" get all -A >"$work/flux-get-all.log" 2>&1 || true
+  notready=$(awk -F'\t' "$own"' { r=$5; gsub(/ /, "", r); if (r != "True") print $2 }' "$work/flux-get-all.log" | paste -sd' ' -)
+  objs=$(awk -F'\t' "$own" "$work/flux-get-all.log" | wc -l)
+  if [ "$objs" -ge 3 ] && [ -z "$notready" ]; then break; fi
+  [ "$reads" -gt 1 ] || echo "not Ready yet: '$notready'; reading again every 5 s (at most 5 min)"
+  sleep 5
+done
+cat "$work/flux-get-all.log"
+fs get lease -o custom-columns=LEASE:.metadata.name,HOLDER:.spec.holderIdentity,ACQUIRED:.spec.acquireTime --no-headers 2>/dev/null | grep -- '-controller' || true
+echo "table read $reads time(s); now $(date -u +%H:%M:%S) UTC"
 check "Flux's own objects Ready ($objs objects, not ready: '$notready')" '[ "$objs" -ge 3 ] && [ -z "$notready" ]'
 
 echo "== plan again"
