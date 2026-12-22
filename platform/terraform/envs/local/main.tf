@@ -103,8 +103,9 @@ module "flux" {
   source = "../../modules/flux-bootstrap"
   count  = var.flux ? 1 : 0
 
-  instance_yaml = file("${local.repo}/platform/clusters/local/flux-system/flux-instance.yaml")
-  sync_ref      = var.sync_ref
+  instance_yaml        = file("${local.repo}/platform/clusters/local/flux-system/flux-instance.yaml")
+  distribution_version = var.flux_version
+  sync_ref             = var.sync_ref
   runtime_vars = merge(
     var.apps_overlay == null ? {} : { apps_overlay = var.apps_overlay },
     # Images follow GHCR's main digests unless they were loaded into kind

@@ -727,11 +727,17 @@ jobs:
         cache-from: type=gha,scope=kind-ledger-migrations
         cache-to: type=gha,mode=max,scope=kind-ledger-migrations
 
+    # The bootstrap installs the Flux of this checkout's flux-instance.yaml
+    # unless told otherwise; Git's older ref would then ask Flux to downgrade
+    # (first run: refused, CRD storedVersions). So: the older ref's version.
     - name: Cluster on the older ref (make k8s-up, overlays/ci, images loaded as :ci)
       run: |
         SECONDS=0
+        git fetch --depth 1 origin "$UPGRADE_FROM"
+        flux_from=$(git show FETCH_HEAD:platform/clusters/local/flux-system/flux-instance.yaml | sed -n 's/^ *version: "\(.*\)"/\1/p' | head -1)
+        echo "starting on $UPGRADE_FROM ($(git rev-parse --short FETCH_HEAD)): Flux $flux_from, node image ${NODE_IMAGE_FROM:-the default}"
         # shellcheck disable=SC2086 # K8S_UP_ARGS is a list of make variables
-        make k8s-up $K8S_UP_ARGS SYNC_REF="$UPGRADE_FROM" ${NODE_IMAGE_FROM:+NODE_IMAGE="$NODE_IMAGE_FROM"}
+        make k8s-up $K8S_UP_ARGS SYNC_REF="$UPGRADE_FROM" FLUX_VERSION="$flux_from" ${NODE_IMAGE_FROM:+NODE_IMAGE="$NODE_IMAGE_FROM"}
         echo "k8s-up: ${SECONDS}s"
 
     - name: Flux deploys operators, data, migrations and core in order

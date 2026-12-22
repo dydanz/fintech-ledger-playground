@@ -198,8 +198,8 @@ k8s-leader-once: ## one leader per job across 2 replicas, one takeover when it's
 #   STATUS_TOKEN_FILE=<path outside the repo>  a GitHub token: Flux posts each
 #                  Kustomization's rollout as a commit status local/<name> (K3.5)
 K8S_ENV := platform/terraform/envs/local
-K8S_VARS = $(if $(NODE_IMAGE),-var node_image=$(NODE_IMAGE)) $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false) $(if $(filter 0,$(MONEY_OUT)),-var money_out=false) $(if $(STATUS_TOKEN_FILE),-var github_status_token_file=$(STATUS_TOKEN_FILE))
-k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, NODE_IMAGE=, APPS_OVERLAY=ci, LOAD_IMAGES=1, MONEY_OUT=0, STATUS_TOKEN_FILE=)
+K8S_VARS = $(if $(NODE_IMAGE),-var node_image=$(NODE_IMAGE)) $(if $(FLUX_VERSION),-var flux_version=$(FLUX_VERSION)) $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false) $(if $(filter 0,$(MONEY_OUT)),-var money_out=false) $(if $(STATUS_TOKEN_FILE),-var github_status_token_file=$(STATUS_TOKEN_FILE))
+k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, NODE_IMAGE=, FLUX_VERSION=, APPS_OVERLAY=ci, LOAD_IMAGES=1, MONEY_OUT=0, STATUS_TOKEN_FILE=)
 	terraform -chdir=$(K8S_ENV) init -input=false -no-color >/dev/null
 	scripts/tf/apply.sh $(K8S_ENV) $(K8S_VARS)
 	KUBECONFIG=$(CURDIR)/.local/kubeconfig kubectl config use-context kind-ledger >/dev/null
