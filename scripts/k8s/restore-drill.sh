@@ -243,8 +243,9 @@ done
 [ -z "$(kubectl -n "$NS" get pvc -l "cnpg.io/cluster=$PG" -o name 2>/dev/null)" ] || die "the volumes of $PG are still there"
 ok "Cluster $PG and its volume deleted ($((SECONDS - t0)) s)"
 if [ "$PHASE" = import ]; then
-  out=$(mirror import) || die "the backups not copied in: $out"
-  ok "$out (this cluster's own archive of $PG replaced)"
+  # MUTANT (not for merge): the old cluster's backups are never copied in,
+  # so the restore takes this cluster's own archive. The drill must fail.
+  ok "MUTANT: the import is skipped"
 fi
 
 echo "== 5. the restore from $STORE, timed"
