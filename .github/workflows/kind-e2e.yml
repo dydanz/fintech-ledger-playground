@@ -52,6 +52,10 @@ on:
         type: choice
         options: [both, core, money-out, chaos]
         default: both
+      faults:
+        description: With job=chaos, the drills to run
+        type: string
+        default: redis kafka postgres worker drain
 
 permissions:
   contents: read
@@ -573,8 +577,10 @@ jobs:
     - name: The chaos drills (Chaos Runbook, TRD §13.5) on kind, one after another
       run: |
         SECONDS=0
-        make k8s-chaos
+        make k8s-chaos FAULTS="$FAULTS"
         echo "chaos: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+      env:
+        FAULTS: ${{ inputs.faults }}
 
     - name: Each drill's report
       if: always()

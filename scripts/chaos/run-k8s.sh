@@ -353,6 +353,25 @@ for l in sys.stdin:
     c[(r.get("service"),e,r.get("outcome","-"),r.get("reason") or r.get("dependency") or str(r.get("status","")) or "-")]+=1
 for k,n in sorted(c.items()): print(" ".join(map(str,k))+":",n)'
 echo
+echo "== every 10 s from the fault: outbox pending, oldest unpublished ms, PENDING/PROCESSING"
+fault_at=$(sed -n 's/^[0-9-]*T\([0-9:]*\)Z FAULT.*/\1/p' "$OUT/timeline.txt" | head -1)
+awk -v from="${fault_at:-00:00:00}" 'NR>1 && $1>=from && (n++ % 10 == 0)' "$OUT/samples.txt" | tr '\n' ';' | sed 's/;/; /g'; echo
+echo
+echo "== failures by error text (ledger-api, ledger-worker; first 120 characters)"
+kubectl -n core logs -l 'app.kubernetes.io/name in (ledger-api,ledger-worker)' --since-time="$t0" --tail=-1 --max-log-requests=10 2>/dev/null | python3 -c '
+import collections,json,sys
+c=collections.Counter()
+for l in sys.stdin:
+    try: r=json.loads(l)
+    except ValueError: continue
+    if r.get("error") and r.get("outcome") in ("failure","partial"):
+        c[(r.get("service"),r.get("event"),r.get("reason"),str(r["error"])[:120])]+=1
+for k,n in c.most_common(12): print(n, " | ".join(map(str,k)))
+if not c: print("none")'
+echo
+echo "== app containers' restarts (last termination reason)"
+kubectl -n core get pods -l 'app.kubernetes.io/name in (ledger-api,ledger-worker,fraud-engine)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason}{"\n"}{end}' 2>/dev/null
+echo
 echo "== Kafka reader errors (kafkaread.log)"
 grep -v '^20[0-9][0-9]-.*Z kafkaread ' "$OUT/kafkaread.log" 2>/dev/null | tail -10 | grep . || echo none
 echo
