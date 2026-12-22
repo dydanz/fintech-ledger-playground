@@ -62,12 +62,20 @@ awk '{printf "     %-24s wave %-3s %s %s\n", $1, ($4 == "" ? "-" : $4), $2, $3}'
 echo "== 2. the order"
 # name wave first-deploy-start first-healthy, sorted by wave.
 : > "$DIR/order.txt"
+events() { # application reason -> "<time> <message>" lines
+  kubectl -n argocd get events --field-selector "involvedObject.kind=Application,involvedObject.name=$1,reason=$2" \
+    -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{" "}{.message}{"\n"}{end}' 2>/dev/null
+}
 for a in $children; do
   w=$(app "$a" '{.metadata.annotations.argocd\.argoproj\.io/sync-wave}'); w=${w:-0}
-  started=$(app "$a" '{.status.history[0].deployStartedAt}')
-  healthy=$(kubectl -n argocd get events --field-selector "involvedObject.kind=Application,involvedObject.name=$a,reason=ResourceUpdated" \
-    -o jsonpath='{range .items[*]}{.firstTimestamp}{.eventTime}{" "}{.message}{"\n"}{end}' 2>/dev/null |
-    grep -- '-> Healthy' | cut -c1-20 | sort | head -1)
+  # The first sync attempt: the first OperationStarted event (a failed
+  # attempt that started early is early too). status.history only lists
+  # syncs that succeeded (controller/sync.go), so it is the fallback: on
+  # the mutant's run (#284) kyverno was Synced and Healthy with none.
+  started=$(events "$a" OperationStarted | cut -c1-20 | sort | head -1)
+  [ -n "$started" ] || started=$(app "$a" '{.status.history[0].deployStartedAt}')
+  healthy=$(events "$a" ResourceUpdated | grep -- '-> Healthy' | cut -c1-20 | sort | head -1)
+  [ -n "$started" ] || echo "     $a: no OperationStarted event and no history; operation $(app "$a" '{.status.operationState.phase} started {.status.operationState.startedAt}: {.status.operationState.message}' | cut -c1-300)"
   echo "$a $w ${started:--} ${healthy:--}" >> "$DIR/order.txt"
 done
 sort -k2,2n -k1,1 "$DIR/order.txt" -o "$DIR/order.txt"
@@ -109,7 +117,10 @@ spec:
   project: core
   source: {repoURL: $REPO, targetRevision: $REF, path: $2, plugin: {name: kustomize-envsubst}}
   destination: {server: https://kubernetes.default.svc, namespace: $3}
-  syncPolicy: {automated: {}, retry: {limit: 0}}
+  # The zone Applications' sync options: server-side apply. A client-side
+  # apply of RBAC objects goes through kubectl auth reconcile, which crashed
+  # under impersonation on Argo CD v3.6.7 (nil pointer) instead of answering.
+  syncPolicy: {automated: {}, retry: {limit: 0}, syncOptions: [ServerSideApply=true]}
 EOF
 }
 # shellcheck disable=SC2329  # run by the trap
