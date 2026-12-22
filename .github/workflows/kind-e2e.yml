@@ -20,6 +20,9 @@
 # of the app node), on the core build (MONEY_OUT=0). Each drill's report is
 # in the log and the job summary; the results are an artifact. Budget: under
 # 90 minutes.
+#
+# upgrade (plan K5.6) and argo (plan K5.7, Argo CD on a second cluster): on
+# dispatch only; see each job.
 name: kind-e2e
 
 on:
@@ -48,9 +51,9 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: Which job (core, money-out or both; chaos runs only when asked)
+        description: Which job (core, money-out or both; chaos, upgrade and argo run only when asked)
         type: choice
-        options: [both, core, money-out, chaos, upgrade]
+        options: [both, core, money-out, chaos, upgrade, argo]
         default: both
       faults:
         description: With job=chaos, the drills to run
@@ -783,4 +786,86 @@ jobs:
           .local/k8s-restore-drill/*.txt
           .local/k8s-restore-drill/*.log
           ${{ runner.temp }}/k8s-dump
+        retention-days: 14
+
+  # Argo CD on a second cluster (plan K5.7): the core build on the Argo CD
+  # cluster (make k8s-argo-up, platform/terraform/envs/local-argo, following
+  # the dispatched ref, overlays/ci, images loaded as :ci), then
+  # make k8s-argo-check (every Application Synced and Healthy, Flux's order,
+  # the zone tenants confined), the smokes against it, and make
+  # k8s-argo-down (nothing left). Dispatch only.
+  argo:
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'argo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+      # The Argo CD cluster's own kubeconfig (envs/local-argo writes it; the
+      # scripts refuse any context but kind-ledger-argo).
+      KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig-argo
+      SYNC_REF: ${{ github.ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl kind
+
+    - name: Put the pinned tools on PATH for every step
+      working-directory: platform
+      run: mise bin-paths | tee -a "$GITHUB_PATH"
+
+    # The images load while Argo CD installs the operators: migrations, the
+    # first to use them, waits for the data stores, minutes later.
+    - name: Cluster (make k8s-argo-up, Argo CD on the dispatched ref, overlays/ci, images loaded as :ci)
+      run: |
+        SECONDS=0
+        make k8s-argo-up SYNC_REF="$SYNC_REF" APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci
+        echo "k8s-argo-up: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Argo CD deploys operators, data, migrations and core in Flux's order, tenants confined
+      run: |
+        SECONDS=0
+        make k8s-argo-check | tee .local/argo-check.txt
+        echo "k8s-argo-check: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+        grep -E '^(ok|FAIL) ' .local/argo-check.txt >> "$GITHUB_STEP_SUMMARY" || true
+
+    - name: The smokes against the Argo CD cluster, without the leader test (Argo CD would undo its scaling)
+      run: K8S_CLUSTER=ledger-argo LEADER=0 scripts/k8s/smoke.sh
+
+    - name: Diagnostics
+      if: failure()
+      run: |
+        set +e
+        d="$RUNNER_TEMP/argo-dump"; mkdir -p "$d"
+        kubectl -n argocd get applications -o wide > "$d/applications.txt" 2>&1
+        kubectl -n argocd get applications -o yaml > "$d/applications.yaml" 2>&1
+        kubectl get pods -A -o wide > "$d/pods.txt" 2>&1
+        kubectl get events -A --sort-by=.lastTimestamp > "$d/events.txt" 2>&1
+        for c in argocd-application-controller argocd-repo-server; do
+          kubectl -n argocd logs "$(kubectl -n argocd get pods -o name | grep "$c" | head -1)" --all-containers --tail=300 > "$d/$c.log" 2>&1
+        done
+        cat "$d/applications.txt"
+        cat "$d/pods.txt"
+        tail -n 60 "$d/events.txt"
+        grep -iE 'error|fail' "$d/argocd-application-controller.log" | tail -n 40
+
+    - name: Destroy it (make k8s-argo-down, nothing left)
+      if: always()
+      run: make k8s-argo-down
+
+    - name: Upload the diagnostics
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: kind-argo-diagnostics
+        path: |
+          .local/argo-check
+          .local/k8s-smoke
+          ${{ runner.temp }}/argo-dump
         retention-days: 14

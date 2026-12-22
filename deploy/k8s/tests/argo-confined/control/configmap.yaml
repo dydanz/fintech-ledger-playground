@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argo-confined-control
+  labels:
+    app.kubernetes.io/name: argo-confined
+data:
+  written-by: a zone Application, as its deployer

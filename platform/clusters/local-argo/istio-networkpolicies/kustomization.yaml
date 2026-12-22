@@ -1,0 +1,8 @@
+# istio-system's NetworkPolicies, Flux's (in infra-controllers there): the
+# one file of platform/infrastructure/controllers that isn't a chart, so
+# argo-apps.py doesn't generate it. The plugin's kustomize build may read
+# files outside this directory (as Flux's may).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../infrastructure/controllers/istio-networkpolicies.yaml

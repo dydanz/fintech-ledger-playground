@@ -1,0 +1,47 @@
+# The zone tenants (TRD §7.4, Flux's since K4.4), for Argo CD. An AppProject
+# per app zone limits where its Applications may write (destinations: its
+# own namespace only; no cluster-scoped kinds, since none are whitelisted),
+# and sync impersonation applies them as the zone's ServiceAccount deployer
+# (platform/clusters/local/tenants, the one Flux's zone Kustomizations run
+# as), so its Role decides what they may create there: no RBAC objects, no
+# Secrets. Two locks: the project refuses another namespace before anything
+# is sent, the API server refuses a kind the Role lacks
+# (scripts/k8s/argo-check.sh shows both). The AppProject platform, the
+# root's own, is Terraform's (module argocd-bootstrap).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Zone data (the data stores), as its deployer.
+  sourceRepos:
+  - https://github.com/dydanz/fintech-ledger-playground.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: data
+  destinationServiceAccounts:
+  - server: https://kubernetes.default.svc
+    namespace: data
+    defaultServiceAccount: deployer
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: core
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Zone core (the migrations and the core services), as its deployer.
+  sourceRepos:
+  - https://github.com/dydanz/fintech-ledger-playground.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: core
+  destinationServiceAccounts:
+  - server: https://kubernetes.default.svc
+    namespace: core
+    defaultServiceAccount: deployer

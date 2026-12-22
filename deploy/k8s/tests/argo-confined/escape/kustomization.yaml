@@ -1,0 +1,8 @@
+# Test fixture for scripts/k8s/argo-check.sh (plan K5.7): a zone's
+# Application that grants itself more in its own namespace, a RoleBinding.
+# Its AppProject allows the kind; its deployer's Role doesn't, so the
+# sync must fail as forbidden for that ServiceAccount (sync impersonation).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- rolebinding.yaml

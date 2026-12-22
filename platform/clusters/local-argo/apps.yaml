@@ -1,0 +1,179 @@
+# The Applications that aren't charts: Flux's Kustomizations tenants (part
+# of flux-system there), policies, infra-configs, data, migrations and
+# apps-core, on the same paths. Each renders its path with the plugin
+# kustomize-envsubst and passes on the runtime values it reads, which the
+# root's render fills in here (Flux: postBuild.substitute). Sync waves: see
+# kustomization.yaml. Automated sync with prune and self-heal, as Flux
+# reconciles; server-side apply, as Flux applies.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tenants
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: platform/clusters/local/tenants
+    plugin:
+      name: kustomize-envsubst
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio-networkpolicies
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: platform/clusters/local-argo/istio-networkpolicies
+    plugin:
+      name: kustomize-envsubst
+      env:
+      - name: kind_node_cidr
+        value: ${kind_node_cidr:=127.0.0.1/32}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: policies
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    # Kyverno fills in its policies' defaults: compare against what the API
+    # server would make of Git's version, not the raw file.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: platform/clusters/local-argo/policies
+    plugin:
+      name: kustomize-envsubst
+      env:
+      - name: image_verification
+        value: ${image_verification:=Deny}
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: infra-configs
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: platform/infrastructure/configs/local
+    plugin:
+      name: kustomize-envsubst
+      env:
+      - name: kind_node_cidr
+        value: ${kind_node_cidr:=127.0.0.1/32}
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: data
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: deploy/k8s/overlays/local/data
+    plugin:
+      name: kustomize-envsubst
+      env:
+      - name: kind_node_cidr
+        value: ${kind_node_cidr:=127.0.0.1/32}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: migrations
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  project: core
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: deploy/k8s/overlays/${apps_overlay:=local}/migrations
+    plugin:
+      name: kustomize-envsubst
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: core
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: apps-core
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "7"
+spec:
+  project: core
+  source:
+    repoURL: https://github.com/dydanz/fintech-ledger-playground.git
+    targetRevision: ${sync_ref:=refs/heads/main}
+    path: deploy/k8s/overlays/${apps_overlay:=local}/core
+    plugin:
+      name: kustomize-envsubst
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: core
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [ServerSideApply=true]
+    retry: {limit: 5, backoff: {duration: 10s, factor: 2, maxDuration: 3m}}

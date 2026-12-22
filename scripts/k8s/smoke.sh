@@ -17,7 +17,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 
-CLUSTER=ledger
+# K8S_CLUSTER=ledger-argo: the Argo CD cluster (K5.7, make k8s-argo-up).
+CLUSTER=${K8S_CLUSTER:-ledger}
 SMOKES="${SMOKES:-smoke smoke-ledger smoke-iam smoke-console smoke-fraud}"
 export SMOKE_RUNTIME=k8s
 LOGS=.local/k8s-smoke

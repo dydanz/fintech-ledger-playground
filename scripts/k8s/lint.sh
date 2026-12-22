@@ -20,7 +20,10 @@
 #      scripts/k8s/flows.yaml and refuse the negative rows, K4.2);
 #  10. scripts/k8s/authz.py (every Service of a meshed zone has
 #      AuthorizationPolicies naming its callers, and the calls of
-#      scripts/k8s/authz.yaml are allowed or denied as it says, K5.2).
+#      scripts/k8s/authz.yaml are allowed or denied as it says, K5.2);
+#  11. scripts/k8s/argo-render.py (the Argo CD cluster's Applications: Flux's
+#      operators and chain, rendered through the plugin kustomize-envsubst,
+#      the zone projects confined, K5.7).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # platform/mise.toml pins them (`mise -C platform bin-paths`), and
 # .github/workflows/k8s-manifests.yml installs the same versions.
@@ -51,7 +54,9 @@ echo "== kubeconform (Kubernetes $K8S_VERSION)"
 # (A read loop and dirname, not mapfile and find -printf: the Mac's bash 3.2
 # and BSD find have neither.)
 overlays=()
-while IFS= read -r o; do overlays+=("$o"); done < <(find deploy/k8s/overlays deploy/k8s/tests deploy/k8s/policies platform/clusters platform/infrastructure -name kustomization.yaml 2>/dev/null | sed 's#/kustomization\.yaml$##' | sort)
+# The Argo CD cluster's own folders (platform/clusters/local-argo/*, K5.7)
+# need its plugin's substitution and files outside them: step 11 renders them.
+while IFS= read -r o; do overlays+=("$o"); done < <(find deploy/k8s/overlays deploy/k8s/tests deploy/k8s/policies platform/clusters platform/infrastructure -name kustomization.yaml 2>/dev/null | sed 's#/kustomization\.yaml$##' | grep -v '^platform/clusters/local-argo/' | sort)
 for o in "${overlays[@]}"; do
   if out=$(kustomize build "$o" | kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" -schema-location default -schema-location "$CRD_SCHEMAS" 2>&1); then
     echo "ok   $o: ${out##*$'\n'}"
@@ -138,6 +143,9 @@ python3 scripts/k8s/netpol.py || fail=1
 
 echo "== AuthorizationPolicies (K5.2)"
 python3 scripts/k8s/authz.py || fail=1
+
+echo "== The Argo CD cluster (K5.7)"
+CRD_SCHEMAS="$CRD_SCHEMAS" K8S_VERSION="$K8S_VERSION" python3 scripts/k8s/argo-render.py || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"
