@@ -20,7 +20,7 @@ metadata:
 spec:
   retentionPolicy: 7d
   configuration:
-    destinationPath: s3://pg-backup/
+    destinationPath: s3://pg-backups/
     endpointURL: http://archive-store.data.svc.cluster.local:7070
     s3AddressingStyle: path
     s3Credentials:
@@ -29,7 +29,7 @@ spec:
         key: ACCESS
       secretAccessKey:
         name: archive-store
-        key: SECRET
+        key: ACCESS
     wal:
       compression: gzip
     data:
