@@ -75,7 +75,8 @@ for a in $children; do
   started=$(events "$a" OperationStarted | cut -c1-20 | sort | head -1)
   [ -n "$started" ] || started=$(app "$a" '{.status.history[0].deployStartedAt}')
   healthy=$(events "$a" ResourceUpdated | grep -- '-> Healthy' | cut -c1-20 | sort | head -1)
-  [ -n "$started" ] || echo "     $a: no OperationStarted event and no history; operation $(app "$a" '{.status.operationState.phase} started {.status.operationState.startedAt}: {.status.operationState.message}' | cut -c1-300)"
+  [ -n "$(app "$a" '{.status.history[0].id}')" ] ||
+    echo "     $a: no successful sync in its history; last operation $(app "$a" '{.status.operationState.phase} (started {.status.operationState.startedAt}, retries {.status.operationState.retryCount}): {.status.operationState.message}' | cut -c1-400)"
   echo "$a $w ${started:--} ${healthy:--}" >> "$DIR/order.txt"
 done
 sort -k2,2n -k1,1 "$DIR/order.txt" -o "$DIR/order.txt"
