@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -168,6 +168,9 @@ k8s-authz: ## Who may call what on the kind cluster: each call of scripts/k8s/au
 
 k8s-egress: ## The way to the banks on the kind cluster: only the dmz node on the partner network, each bank middleware to its own bank through the egress gateway, a wrong identity refused (403), no way around it (scripts/k8s/egress-check.sh, K5.3)
 	scripts/k8s/egress-check.sh
+
+k8s-restore-drill: ## Postgres lost and restored from its backups, timed: a base backup and the WAL archive in versitygw, the Cluster deleted, a new one bootstrapped from them, the same data and a clean full reconcile (scripts/k8s/restore-drill.sh, K5.4)
+	scripts/k8s/restore-drill.sh
 
 k8s-smoke: ## the five smokes against the kind cluster, then the leader test (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh

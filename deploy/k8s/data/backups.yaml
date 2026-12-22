@@ -1,0 +1,62 @@
+# ledger-pg's backups (TRD §9, plan task K5.4): base backups and the WAL
+# archive in the bucket `pg-backups` of versitygw (archive-store.yaml),
+# through CloudNativePG's Barman Cloud plugin (platform/infrastructure/
+# controllers/barman-cloud.yaml). The Cluster names the plugin as its WAL
+# archiver (postgres.yaml), so every WAL segment is archived as it fills (or
+# after archive_timeout); a base backup runs daily and once when the
+# ScheduledBackup is created. Restoring is scripts/k8s/restore-drill.sh
+# (make k8s-restore-drill): a new Cluster bootstraps from this ObjectStore.
+#
+# The bucket holds backups for 7 days (retentionPolicy: the plugin deletes
+# older base backups and the WAL they no longer need). In the cloud the same
+# ObjectStore points at the cloud bucket, with the instance's cloud identity
+# instead of keys (K6).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: ledger-pg-backups
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  retentionPolicy: 7d
+  configuration:
+    destinationPath: s3://pg-backups/
+    endpointURL: http://archive-store.data.svc.cluster.local:7070
+    s3AddressingStyle: path
+    s3Credentials:
+      accessKeyId:
+        name: archive-store
+        key: ACCESS
+      secretAccessKey:
+        name: archive-store
+        key: SECRET
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  # The sidecar the plugin injects into each instance pod (Pod Security
+  # restricted in data; Kyverno's limits rule doesn't cover data, but the
+  # node is small).
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: "1"
+        memory: 256Mi
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: ledger-pg-daily
+spec:
+  # Six fields, seconds first: 03:00 UTC (10:00 WIB) every day.
+  schedule: "0 0 3 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: ledger-pg
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

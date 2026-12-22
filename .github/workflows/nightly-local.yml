@@ -202,6 +202,11 @@ jobs:
     - name: The way to the banks (TRD §11.4, §11.5; egress gateway, partner network)
       run: make k8s-egress
 
+    - name: Postgres lost and restored from its backups, timed (TRD §9; a new cluster from the base backup and the WAL archive)
+      run: |
+        make k8s-restore-drill
+        echo "restore of ledger-pg: $(sed -n 's/^restore_seconds=//p' .local/k8s-restore-drill/restore-time.txt)s" | tee -a "$GITHUB_STEP_SUMMARY"
+
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
 
@@ -243,7 +248,7 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/k8s-authz .local/k8s-egress .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/k8s-authz .local/k8s-egress .local/k8s-restore-drill .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
         for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out edge observability; do
           echo "::group::$ns: pods and events"

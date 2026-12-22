@@ -10,6 +10,7 @@ kind: Kustomization
 resources:
 - cert-manager.yaml
 - cloudnative-pg.yaml
+- barman-cloud.yaml
 - strimzi.yaml
 - external-secrets.yaml
 - kyverno.yaml

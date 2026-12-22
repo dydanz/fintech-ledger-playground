@@ -16,7 +16,7 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | :--- | :--- |
 | `deploy/k8s/base/<service>/` | One directory per core service (`iam-api`, `ledger-api`, `ledger-worker`, `fraud-engine`, `ledger-console`): Deployment, ConfigMap, ServiceAccount, and a Service (the three with an API) and a PodDisruptionBudget (those with 2 replicas), and an `ExternalSecret` for its Secret (K3.3). No namespace or image tag. |
 | `deploy/k8s/migrations/` | The schema step, outside `base` since K3.4: Job `migrate-core` (init containers `baseline`, compose's `migrate-baseline`, and `migrate`, then container `migrate-payout`) and Job `migrate-money-out`, on the `ledger-migrations` image; their ServiceAccount and `ExternalSecret`. |
-| `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images; their Secrets as `ExternalSecret`s (`externalsecrets.yaml`: `postgres-app`, CNPG's basic-auth Secret for `auth`; `redis` and `redis-acl`, Redis's `users.acl` rendered from the four passwords; `archive-store`, versitygw's keys). The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). |
+| `deploy/k8s/data/` | The data stores, all on the data node (K3.2, TRD §9): Postgres 17 as the CNPG `Cluster` `ledger-pg` (database `auth`, owner `auth` with CREATEDB) and the `Database` `money_out`; Kafka 4.4.0 as the Strimzi `Kafka` `ledger` with one dual-role KRaft node pool, and a `KafkaTopic` per topic (`ledger.events.v1` and the five `money-out.*`, compose's settings); Redis 7.4 and versitygw as StatefulSets with compose's images; their Secrets as `ExternalSecret`s (`externalsecrets.yaml`: `postgres-app`, CNPG's basic-auth Secret for `auth`; `redis` and `redis-acl`, Redis's `users.acl` rendered from the four passwords; `archive-store`, versitygw's keys). The stateful objects carry `kustomize.toolkit.fluxcd.io/prune: disabled` (TRD §7.6). Backups (`backups.yaml`, K5.4): the `ObjectStore` `ledger-pg-backups` (bucket `pg-backups` in versitygw) and the `ScheduledBackup` `ledger-pg-daily`. |
 | `deploy/k8s/components/money-out/` | The money-out component (K3.6, TRD §8.4), compose's profile `money-out`: `money-out-middleware` and `payout-adapter` (2 replicas, PDBs) and `bank-middleware-a…d` (1 each, TRD §16 R7), each with its ConfigMap, Service, ServiceAccount and `ExternalSecret`s (its tokens; the generated keys it reads as files under `/keys`); `routes/`: bank-middleware-c's callback path on Gateway `partner`; and `config/money-out` (MOM's `routing.yaml` as the ConfigMap `money-out-routing`). A Kustomize `Component`, without namespace or image tags. |
 | `deploy/k8s/tests/prune-keeps-state/` | Test fixture: the local data overlay without the `Cluster`, the `Database` and the topics, for `scripts/k8s/prune-keeps-state.sh`. |
 | `deploy/k8s/overlays/local/migrations/` | Namespace `core` (created by this step, the first in it) and the migrations image tag. |
@@ -27,11 +27,11 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `istio` since K5.1; on kind their Envoy pods run on the dmz node): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). The mesh's `PeerAuthentication` STRICT (K5.1). The waypoints of `core` and `money-out`, the policy `waypoint-only` and the waypoints' own NetworkPolicies (`waypoints.yaml`, K5.2). The egress gateway: edge's waypoint `egress` on the dmz node, a `ServiceEntry` and an `AuthorizationPolicy` per bank (`edge/egress.yaml`, K5.3), and the Gateway `partner`'s pinned NodePort (`edge/gateway-partner.yaml`). |
 | `platform/infrastructure/controllers/istio*.yaml` | Istio 1.32.2 in ambient mode (K5.1): HelmReleases `istio-base`, `istiod`, `istio-cni`, `ztunnel` from Istio's Helm repository, and `istio-system`'s NetworkPolicies. |
 | `platform/infrastructure/observability/` | Namespace `observability` (K3.8, TRD §14): Loki (StatefulSet), Alloy (DaemonSet), Grafana, with compose's images and their configuration from `deploy/loki`, `deploy/alloy` and `deploy/grafana` (each folder's `kustomization.yaml` makes the ConfigMaps); kube-prometheus-stack (Prometheus, its operator, kube-state-metrics) as a HelmRelease, with PodMonitors for Flux and CloudNativePG. The Flux Kustomization `observability`, after `infra-configs`. |
-| `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
+| `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). CloudNativePG's Barman Cloud plugin (`barman-cloud.yaml`, K5.4). |
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2, and the partner network, K5.3), the secret store (module `local-secrets`, K3.3), the bank simulators as containers on the partner network (module `partner-banks`, K5.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `restore-drill.sh` (`make k8s-restore-drill`, K5.4); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `deploy/k8s/overlays/ci/money-out/` | The same for the money-out component, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`); Terraform gives bank C the e2e timings. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
@@ -195,7 +195,7 @@ namespace only (`platform/clusters/local/tenants`):
 
 | Namespace | Kustomizations | The Role adds to the common kinds |
 | :--- | :--- | :--- |
-| `data` | `data` | CNPG `clusters`, `databases`; Strimzi `kafkas`, `kafkanodepools`, `kafkatopics` |
+| `data` | `data` | CNPG `clusters`, `databases`, `scheduledbackups`; Barman Cloud `objectstores`; Strimzi `kafkas`, `kafkanodepools`, `kafkatopics` |
 | `core` | `migrations`, `apps-core` | `jobs`, `httproutes` |
 | `money-out` | `apps-money-out` | `httproutes` |
 
@@ -404,6 +404,42 @@ whatever a NetworkPolicy says.
 - Inspect: `docker network inspect partners`; `kubectl -n edge get
   gateways,serviceentries,authorizationpolicies`; `kubectl -n edge logs
   deployment/egress`; `docker logs ledger-bank-sim-a`.
+
+### Backups and the restore drill (K5.4, TRD §9)
+
+- ledger-pg is backed up by CloudNativePG's Barman Cloud plugin (CNPG-I),
+  chart 0.9.0 = plugin v0.16.0, in `cnpg-system` after the operator and
+  cert-manager (the plugin and the operator talk over mutual TLS).
+- The `ObjectStore` `ledger-pg-backups` is the bucket `pg-backups` in
+  versitygw (`archive-store`, path-style, gzip, 7 days' retention). versitygw
+  makes the bucket at start: in its posix backend a top-level directory is a
+  bucket. The Cluster names the plugin as its WAL archiver, with
+  `archive_timeout: 60s`, so at most about a minute of commits is only on
+  the primary's disk. The `ScheduledBackup` `ledger-pg-daily` takes a base
+  backup at 03:00 UTC and one when it is created.
+- `make k8s-restore-drill` (`scripts/k8s/restore-drill.sh`, nightly-local
+  after `k8s-egress`):
+  1. archiving on and a completed backup;
+  2. `smoke-ledger` (an account and its balance), an on-demand `Backup`,
+     `smoke-ledger` again: that second account is only in the WAL archive;
+  3. the state (row count, sum and md5 of the rows of the ledger tables,
+     users, payouts and transfers) read twice around a WAL switch, once that
+     segment is archived;
+  4. the loss: Flux's `data` suspended (it would recreate an empty
+     ledger-pg), the Cluster and its volume deleted;
+  5. timed: the Cluster from Git with a `recovery` bootstrap from the
+     `ObjectStore`, until Ready. It restores under the same name and the
+     same archive place, on a new timeline, so CNPG's empty-archive check is
+     skipped (`cnpg.io/skipEmptyWalArchiveCheck`);
+  6. the state the same, both accounts with their balances, and
+     ledger-worker's new leader running a full reconcile with 0 mismatches;
+  7. Git's Cluster applied back over it (the recovery fields go), Flux
+     resumed and its reconcile handled, archiving on again.
+  The restore time goes to the job summary.
+- Inspect: `kubectl -n data get backups,scheduledbackups,objectstores`;
+  `kubectl -n data get cluster ledger-pg -o
+  jsonpath='{.status.conditions}'`; `kubectl -n cnpg-system logs
+  deployment/plugin-barman-cloud`.
 
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 

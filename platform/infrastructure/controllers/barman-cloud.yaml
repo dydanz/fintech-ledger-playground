@@ -1,0 +1,47 @@
+# CloudNativePG's Barman Cloud plugin (TRD §9 backups, plan task K5.4): base
+# backups and WAL archiving of ledger-pg to an S3 bucket through CNPG-I, the
+# operator's plugin interface (the in-tree barmanObjectStore is deprecated).
+# It runs next to the operator in cnpg-system, which reaches it over mutual
+# TLS with certificates from cert-manager (the chart's own Issuer), and
+# injects its sidecar into each instance pod that names the plugin. Chart
+# 0.9.0 runs plugin v0.16.0 (CNPG >= 1.26).
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: plugin-barman-cloud
+  namespace: cnpg-system
+spec:
+  interval: 12h
+  url: oci://ghcr.io/cloudnative-pg/charts/plugin-barman-cloud
+  ref:
+    tag: "0.9.0"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: plugin-barman-cloud
+  namespace: cnpg-system
+spec:
+  dependsOn:
+  - name: cloudnative-pg
+  - name: cert-manager
+    namespace: cert-manager
+  interval: 1h
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: plugin-barman-cloud
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  values:
+    crds:
+      create: true

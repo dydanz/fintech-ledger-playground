@@ -367,7 +367,7 @@ Notes:
 - **Topic settings.** The `KafkaTopic` resources carry what `kafka-init` sets today (`ledger.events.v1`: 12 partitions, 7-day retention, `L§12.1`); auto-create stays off.
 - **Archive bucket.** In the cloud Terraform creates the bucket with its lock, so `ARCHIVE_CREATE_BUCKET=false` and `ARCHIVE_RETENTION_DAYS` keeps its default (compose sets `true` and `1` day). The archiver still checks the lock at each run (`ledger.archive` `bucket_not_worm`).
 - **Leader jobs.** ledger-worker, iam-api, payout-adapter and MOM connect to Postgres directly, never through a transaction-mode pooler (§16 R1).
-- **Backups.** CNPG backs up to versitygw locally. Phase 5 times a full restore.
+- **Backups.** CNPG backs up to versitygw locally. Phase 5 times a full restore. *(plan, K5.4: through CloudNativePG's Barman Cloud plugin, the CNPG-I successor of the in-tree `barmanObjectStore`: an `ObjectStore` for the bucket `pg-backups`, WAL archived continuously with `archive_timeout: 60s`, and a daily `ScheduledBackup`. `make k8s-restore-drill` deletes the Cluster and its volume and restores it from the bucket under the same name; its first run on kind took 26 s to Ready, with the state equal, an account written after the base backup back from the WAL, and the reconciler's full sweep at 0 mismatches. On a cloud, the same `ObjectStore` points at the cloud bucket with the workload identity of §12.4.)*
 - **Placement.** Data workloads tolerate the `zone=data` taint and select the data node; nothing else lands there.
 
 ## 10. Secrets

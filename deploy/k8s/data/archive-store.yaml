@@ -1,6 +1,11 @@
-# versitygw, the S3 gateway the archiver writes to (compose's `archive-store`).
-# The Secret `archive-store` (externalsecrets.yaml) holds ACCESS and SECRET. A
+# versitygw, the S3 gateway the archiver writes to (compose's `archive-store`),
+# and ledger-pg's backups (backups.yaml, plan task K5.4). The Secret
+# `archive-store` (externalsecrets.yaml) holds ACCESS and SECRET. A
 # StatefulSet on the data node (TRD §9).
+#
+# The archiver creates its own bucket (with Object Lock). Barman Cloud creates
+# none, and with the posix backend a bucket is a top-level directory, so
+# `pg-backups` is made at start.
 apiVersion: v1
 kind: Service
 metadata:
@@ -53,7 +58,7 @@ spec:
       containers:
       - name: archive-store
         image: versity/versitygw:v1.10.0
-        command: ["sh", "-c", "mkdir -p /data/objects /data/versions && exec versitygw --access \"$ACCESS\" --secret \"$SECRET\" posix --versioning-dir /data/versions /data/objects"]
+        command: ["sh", "-c", "mkdir -p /data/objects/pg-backups /data/versions && exec versitygw --access \"$ACCESS\" --secret \"$SECRET\" posix --versioning-dir /data/versions /data/objects"]
         envFrom:
         - secretRef:
             name: archive-store
