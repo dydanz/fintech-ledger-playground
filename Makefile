@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-chaos k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -68,6 +68,9 @@ load-money-out: ## orchestrator O1.5 baseline: payouts at RATE/s (5) for DURATIO
 
 chaos: ## TRD §13.5 fault drill, FAULT=redis|kafka|postgres|worker. It stops and kills containers: use a throwaway COMPOSE_PROJECT_NAME started with make load-up
 	FAULT=$(FAULT) ./scripts/chaos/run.sh
+
+k8s-chaos: ## K5.5: the chaos drills on the kind cluster, one after another (FAULTS, default redis kafka postgres worker drain; RUNTIME=k8s make chaos FAULT=... for one). It kills pods and drains a node: a throwaway cluster only
+	@rc=0; for f in $${FAULTS:-redis kafka postgres worker drain}; do RUNTIME=k8s FAULT=$$f ./scripts/chaos/run.sh || rc=1; done; exit $$rc
 
 load-credits: ## k6 credits at RATE/s for DURATION; prints the max outbox lag (needs make up)
 	./scripts/load/outbox-lag.sh 60 & docker compose --profile load run --rm k6 run /scripts/ledger-credits.js; wait

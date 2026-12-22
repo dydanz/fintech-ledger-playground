@@ -30,9 +30,9 @@ def run_dir(failed_attempts):
     return d
 
 
-def check(failed_attempts):
-    out = subprocess.run([sys.executable, CHECK, run_dir(failed_attempts), "postgres"], capture_output=True, text=True)
-    line = next(l for l in out.stdout.splitlines() if "postgres: failures" in l)
+def check(failed_attempts, fault="postgres"):
+    out = subprocess.run([sys.executable, CHECK, run_dir(failed_attempts), fault], capture_output=True, text=True)
+    line = next(l for l in out.stdout.splitlines() if f"{fault}: failures" in l)
     return out.returncode, line
 
 
@@ -51,6 +51,26 @@ class PostgresDrill(unittest.TestCase):
 
     def test_no_failures_at_all_fails(self):
         rc, line = check([])
+        self.assertEqual(rc, 1, line)
+        self.assertIn("did the fault happen?", line)
+
+
+class DrainDrill(unittest.TestCase):
+    def test_refused_and_5xx_while_out_are_expected(self):
+        rc, line = check([{"status": 0, "code": "", "at": "06:00:01"},
+                          {"status": 503, "code": "ledger_unavailable", "at": "06:00:02"},
+                          {"status": 502, "code": "", "at": "06:00:03"},
+                          {"status": 409, "code": "request_in_progress", "at": "06:00:04"}], "drain")
+        self.assertEqual(rc, 0, line)
+        self.assertTrue(line.startswith("PASS"), line)
+
+    def test_a_4xx_fails(self):
+        rc, line = check([{"status": 403, "code": "", "at": "06:00:02"}], "drain")
+        self.assertEqual(rc, 1, line)
+        self.assertIn("1 of another kind", line)
+
+    def test_no_failures_at_all_fails(self):
+        rc, line = check([], "drain")
         self.assertEqual(rc, 1, line)
         self.assertIn("did the fault happen?", line)
 
