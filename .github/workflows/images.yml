@@ -12,6 +12,10 @@
 #
 # Tags on one digest: main-<sha7>-<commit unix time> (sortable, TRD §13.3),
 # sha-<sha7>, and the moving tag `main` (local image automation, plan K3.5).
+# `main` moves last, after the scans and the signature: a cluster following it
+# with signature verification on Deny (K4.5) would otherwise be refused the
+# digest until it is signed, and a digest that fails its scan would stay on
+# `main`.
 #
 # Third-party actions are pinned by commit SHA (the trivy-action tags were
 # force-pushed to malicious commits in March 2026, GHSA-69fq-xp46-6x23).
@@ -137,7 +141,6 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ needs.meta.outputs.tag }}
             ${{ env.IMAGE }}:sha-${{ needs.meta.outputs.sha7 }}
-            ${{ env.IMAGE }}:main
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -189,7 +192,20 @@ jobs:
         if: env.PUBLISH == 'true'
         run: cosign sign --yes "${{ steps.ref.outputs.ref }}"
 
+      # Only a scanned and signed digest becomes `main`. With one source that
+      # is an index, imagetools pushes it unchanged under the new tag (same
+      # digest); the check below fails the job if it ever doesn't.
+      - name: Move main to the signed digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:main" "$IMAGE@$DIGEST"
+          got=$(docker buildx imagetools inspect "$IMAGE:main" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "$IMAGE:main = $got"
+          [ "$got" = "$DIGEST" ] || { echo "::error::$IMAGE:main is $got, want $DIGEST"; exit 1; }
+
       - name: Summary
         if: env.PUBLISH == 'true'
         run: |
-          echo "- ${{ matrix.name }}: \`${{ env.IMAGE }}:${{ needs.meta.outputs.tag }}\` = \`${{ steps.push.outputs.digest }}\`, scanned and signed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ${{ matrix.name }}: \`${{ env.IMAGE }}:${{ needs.meta.outputs.tag }}\` = \`${{ steps.push.outputs.digest }}\`, scanned, signed, then tagged main" >> "$GITHUB_STEP_SUMMARY"

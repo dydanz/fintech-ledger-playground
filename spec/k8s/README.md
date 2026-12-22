@@ -363,7 +363,8 @@ istiod deploys it on an app node), and their Namespaces carry
 
 Nothing is written to Git when an image changes. A merge to `main` runs
 `images.yml`, which moves GHCR's `main` tag of each image it rebuilt to a new
-digest. On the cluster, `platform/clusters/local/image-automation/images.yaml`
+digest, once that digest is scanned and signed (so `verify-ledger-images` on
+`Deny` never meets an unsigned `main`). On the cluster, `platform/clusters/local/image-automation/images.yaml`
 has one Flux Operator `ResourceSetInputProvider` per image
 (`OCIArtifactTag`, only the tag `main`, checked every 3 minutes), and the
 `ResourceSet` `apps` (`platform/clusters/local/apps.yaml`) renders the
