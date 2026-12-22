@@ -252,9 +252,21 @@ kubectl -n "$NS" apply --server-side --force-conflicts --field-manager=restore-d
 left=$(kubectl -n "$NS" get cluster "$PG" -o jsonpath='{.spec.bootstrap.recovery.source}{.spec.externalClusters}{.metadata.annotations.cnpg\.io/skipEmptyWalArchiveCheck}')
 if [ -z "$left" ]; then ok "the recovery bootstrap, its source and the skipped check are gone from the spec"; else bad "still in the spec: $left"; fi
 resume
-if kubectl -n "$data_ns" wait --for=condition=Ready kustomization/data --timeout=300s >/dev/null; then
-  ok "Kustomization data Ready on $(kubectl -n "$data_ns" get kustomization data -o jsonpath='{.status.lastAppliedRevision}')"
-else bad "Kustomization data not Ready: $(kubectl -n "$data_ns" get kustomization data -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"; fi
+# Ready=True from before the suspend still stands right after the resume:
+# request a reconcile and wait until Flux has handled it, so Ready is about
+# Flux applying Git's data over the restored Cluster.
+t=$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))')
+kubectl -n "$data_ns" annotate kustomization data --overwrite "reconcile.fluxcd.io/requestedAt=$t" >/dev/null
+handled=
+for _ in $(seq 1 150); do
+  handled=$(kubectl -n "$data_ns" get kustomization data -o jsonpath='{.status.lastHandledReconcileAt}')
+  [ "$handled" = "$t" ] && break
+  sleep 2
+done
+ks=$(kubectl -n "$data_ns" get kustomization data -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.lastAppliedRevision}')
+if [ "$handled" = "$t" ] && [ "${ks%% *}" = True ]; then
+  ok "Flux reconciled data over the restored Cluster (requested $t, handled), Ready on ${ks#* }"
+else bad "Kustomization data: reconcile requested $t, handled '$handled', Ready '${ks%% *}': $(kubectl -n "$data_ns" get kustomization data -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"; fi
 arch=
 for _ in $(seq 1 36); do arch=$(cond ContinuousArchiving); [ "$arch" = True ] && break; sleep 5; done
 if [ "$arch" = True ]; then ok "the restored $PG archives its WAL again (ContinuousArchiving True)"

@@ -77,7 +77,7 @@ The start of the reconciliation order (TRD §7.3), as Flux Kustomizations in `pl
 
 | Step | Path | What |
 | :--- | :--- | :--- |
-| `infra-controllers` | `infrastructure/controllers/` | cert-manager v1.21.3, CloudNativePG (chart 0.30.0), Strimzi 1.4.0, External Secrets 2.15.0: an `OCIRepository` (the chart from its OCI registry) and a `HelmRelease` each, CRDs installed and upgraded by the chart |
+| `infra-controllers` | `infrastructure/controllers/` | cert-manager v1.21.3, CloudNativePG (chart 0.30.0) and its Barman Cloud plugin (chart 0.9.0, K5.4), Strimzi 1.4.0, External Secrets 2.15.0: an `OCIRepository` (the chart from its OCI registry) and a `HelmRelease` each, CRDs installed and upgraded by the chart |
 | `infra-configs` | `infrastructure/configs/local/` (on `configs/base/`) | namespace `edge` and the Gateways `public`, `ops`; the `ClusterSecretStore` `app-secrets` (K3.3: External Secrets' `kubernetes` provider on namespace `local-secrets`, which `envs/local` seeds) |
 
 Then `platform/clusters/local/apps.yaml`: `data` (`deploy/k8s/overlays/local/data`) and `apps-core` (`deploy/k8s/overlays/local/core`). Every step has `wait: true`, so it is Ready only when everything it applied is, and the next one starts only then.
