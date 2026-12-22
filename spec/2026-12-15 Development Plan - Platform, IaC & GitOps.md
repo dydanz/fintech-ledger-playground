@@ -487,6 +487,22 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 - [ ] **Step 3:** An operator upgrade (CNPG minor) through Renovate's PR, with the instance's rolling restart observed.
 - [ ] **Step 4:** Commit `docs(k8s): upgrade drills and results`.
 
+*(plan, K5.6: one drill, `make k8s-upgrade-drill` (`scripts/k8s/upgrade-drill.sh`), in kind-e2e's dispatch-only `upgrade` job.
+
+**How it works.** The cluster is built from an older Git ref: `upgrade_from`, with that ref's Flux version as the bootstrap's (`make k8s-up FLUX_VERSION=`), and `node_image_from`. The drill then moves Flux's ref (`flux-runtime-info`'s `sync_ref`) to the dispatched one, as a merge moves `main`. The recorded run starts on the branch `test/k5-6-upgrade-from`, whose only change is the two older pins.
+
+**The steps run 1, 3, 2:**
+- **Flux.** The CloudNativePG chart's `OCIRepository` is held with kustomize-controller's skip annotation: a suspended Kustomization holds every Kustomization that depends on it.
+- **CloudNativePG.** The chart is released.
+- **The node image.** kind can't upgrade nodes in place, so this is a new cluster. `restore-drill.sh` gets `PHASE=export|import`, and `scripts/k8s/s3mirror` carries the bucket's backups across, because archive-store's volume goes with the old cluster.
+
+**No Renovate PR.** The Renovate app isn't installed on the repository (no Renovate PR exists), so step 3's upgrade is the same change Renovate makes, the chart's `OCIRepository` tag. The drill takes any ref, so a Renovate PR can be drilled once the app is installed (`upgrade_from=refs/heads/main`).
+
+**Run [51077223718](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51077223718):**
+- **Flux** v2.9.6 → v2.10.2 in 27 s, every Kustomization Ready in 92 s, no app pod restarted.
+- **CloudNativePG** 1.30.2 → 1.31.0: ledger-pg's instance restarted by the operator, Ready in 207 s, archiving, `smoke-ledger` fine, no app pod restarted. Of those 207 s, 183 s are the old instance's smart shutdown: 180 s by default before CNPG 1.31, 0 from 1.31 on (`smartShutdownTimeout`).
+- **kind node** v1.36.4 → v1.37.0 in 544 s: export 52 s, down 38 s, up 150 s, Flux's chain 222 s, then restore and checks 82 s (restore 38 s). The state was the same, both accounts were there, the full reconcile found 0 mismatches, and the smokes passed.)*
+
 #### Task K5.7: Argo CD on a second cluster (learning)
 
 **Files:** `platform/terraform/envs/local-argo/` (a second kind cluster, no Flux); Argo CD from its Helm chart; one `Application` per app overlay (§7.1); a short comparison in `platform/docs/argo-vs-flux.md` (sync model, tenancy, image automation, what we'd lose).
