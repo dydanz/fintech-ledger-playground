@@ -127,7 +127,9 @@ if [ "$arch" = True ]; then ok "Cluster $NS/$PG archives its WAL (ContinuousArch
 else die "Cluster $NS/$PG: ContinuousArchiving is '$arch', want True: $(kubectl -n "$NS" get cluster "$PG" -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].message}')"; fi
 if [ "$done_backups" -ge 1 ]; then ok "$done_backups completed backup(s) of $PG (ScheduledBackup ledger-pg-daily takes one at creation)"
 else die "no completed Backup in $NS: $(kubectl -n "$NS" get backups.postgresql.cnpg.io 2>&1 | tail -3)"; fi
+fi
 
+# Used by every phase (an import compares with the export's state).
 smoke() { # label: smoke-ledger through the usual port-forwards; prints the newest account
   SMOKES=smoke-ledger LEADER=0 OBS_WAIT=1s scripts/k8s/smoke.sh >"$DIR/smoke-$1.log" 2>&1 || return 1
   psql_db auth -c "SELECT id FROM ledger.accounts ORDER BY created_at DESC LIMIT 1"
@@ -153,6 +155,7 @@ balance() { # account id: its IDR ledger's balance
   psql_db auth -c "SELECT balance FROM ledger.ledgers WHERE account_id = '$1' AND currency = 'IDR'"
 }
 
+if [ "$PHASE" != import ]; then
 echo "== 2. known transactions, a base backup between them"
 acct_a=$(smoke a) || die "$(smoke_failed a)"
 ok "smoke-ledger before the backup: account $acct_a, balance $(balance "$acct_a")"
