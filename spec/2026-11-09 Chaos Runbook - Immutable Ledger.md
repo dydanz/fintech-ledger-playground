@@ -161,6 +161,41 @@ The full sweep's counts grow from run to run because the drills share one databa
   | 22:27:51 | Leader killed, holding all 7 jobs, outbox pending 2 |
   | 22:27:53 | All 7 jobs acquired by the other replica (2.2 s after the kill) |
 
+### Recorded runs on the kind cluster (plan K5.5)
+
+All on commit `a9a937b`, kind-e2e run [51028207249](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51028207249) (job `chaos`, dispatched): a GitHub-hosted `ubuntu-24.04` runner, kind with the `ci` overlay (images built from the commit), Postgres 17 on CloudNativePG (one instance), Kafka 4.4.0 on Strimzi (one broker), Redis 7.4, one ledger-api, one ledger-worker (two in the worker drill) and fraud-engine, all in the Istio ambient mesh. k6 on the runner, through a port-forward to ledger-api. Every drill: **PASS** (every check, and a full sweep with 0 mismatches). The five drills took 1,309 s together.
+
+| Fault | Run | Writes | Retried | Time to answer p50 / p99 before → during → after | Outbox peak | Full sweep | Compose (above) |
+| :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- |
+| redis | `1797934036` | 9,100 | 0 | 8 / 47 → 7 / 39 → 7 / 37 ms | 6 rows, 44 ms | clean, 9,100 tx | 191 / 235 ms during (before §6.2's fix) |
+| kafka | `1797934263` | 21,101 | 0 | 7 / 32 → 7 / 26 → 12 / 191 ms | 49,539 rows, 330 s | clean, 30,201 tx | 46,320 rows, 309 s |
+| postgres | `1797934712` | 5,816 | 326 (max 13 tries, 13.0 s) | 9 / 29 → 9 / 24 → 9 / 12,491 ms ¹ | 1,380 rows, 15 s | clean, 36,017 tx | 866 retried, max 34.6 s |
+| worker | `1797934856` | 6,101 | 0 | 9 / 32 → 10 / 97 → 9 / 30 ms | 9 rows, 60 ms | clean, 42,118 tx | 196 rows, 1.3 s |
+| drain | `1797935016` | 13,721 | 1,404 (max 47 tries, 65.7 s) | 9 / 67 → 20 / 303 → 9 / 60,214 ms ¹ | 104 rows, 50 s | clean, 55,839 tx | not on compose |
+
+¹ As above: answers to requests that failed during the outage land in "after".
+
+**Timelines (UTC):**
+
+- **Kafka:** broker pod gone at 10:11:46, 2 s after the fault. The timeline confirms that Flux stayed suspended and Strimzi stayed paused for the whole hold. Reconciliation resumed at 10:16:51, the broker was Ready at 10:17:18 (26 s), and the outbox drained at 10:17:40 (20 s later). 31 events reached the topic twice (at-least-once delivery; consumers deduplicate on `event_id`).
+- **Postgres:** killed at 10:19:12; it accepted queries again at 10:19:17, and the last failed attempt was at 10:19:24.
+- **Worker:** the leader, holding all 7 jobs, was killed at 10:21:52. The other replica acquired all 7 within 1.2 to 1.3 s.
+- **Drain:** drained at 10:24:15 (33 pods deleted), uncordoned at 10:24:57. ledger-api, ledger-worker and fraud-engine were rolled out again 11 s later. The client's failed attempts ran from 10:24:17 to 10:25:22.
+
+**Differences from compose, explained:**
+
+- **Postgres is a restart, not a promotion.** CloudNativePG has one instance here, so the kubelet restarted the killed container at once (4 s until queries) instead of compose's 30 s hold. The writes that failed are the same kind: `503 ledger_unavailable`, then retries to a final answer.
+- **Worker:** Kubernetes starts the killed container again within seconds, so the replica that takes over could be either. In this run it was the other replica, as on compose.
+- **Redis:** about 7 ms during the outage, against 191 ms on compose. The compose numbers predate §6.2's fix, which skips the cache while it is down.
+- **Kafka:** the alert `Ledger outbox lag above 5 s` isn't read: the drill doesn't query Grafana on kind. The `outbox.lag` events it fires on are in the report.
+- **Drain** has no compose equivalent. With one app node, every app pod is down until the node is back, so all clients get refused connections. Every write still got exactly one transaction: 0 missing, 0 extra, every balance right.
+
+**Found while building the runner on kind (not ledger bugs):**
+
+- Reading Kafka with its CLI inside the broker's container got the broker OOM-killed: both JVMs shared its 1 GiB limit. The runner now reads Kafka from outside the cluster (`scripts/chaos/kafkaread`).
+- A Kustomization that is suspended while its previous reconcile is still running still applies that reconcile. The runner waits for each resumed Kustomization to be Ready before the next drill.
+- A `kubectl port-forward` whose pod went away can stay up and refuse every connection, so a watchdog restarts it.
+
 ## 6. Findings
 
 ### 6.1 A Kafka outage blocked the outbox relay, hiding the lag (fixed)
@@ -277,4 +312,5 @@ During the outage, the probe adds about 100 ms to one write every 5 s, which sho
 - **Clean faults.** Containers were stopped or killed. Network partitions, packet loss, slow disks and clock skew weren't injected.
 - **One host.** Every service, k6 and the observability stack share one Docker Desktop VM.
 - **Log counts.** Docker keeps 3 × 10 MB of logs per container, so ledger-api's access log rotates within a few drills. The log event counts in each `report.txt` are taken right after its run. Counts read later can be smaller: of the Postgres run's 503s, only 4,751 were still in the log by the end. The client-side counts come from `k6-log.json`, which isn't rotated.
+- **kind (K5.5).** The Kubernetes drills share the same limits: one broker, one Postgres instance, one runner (Docker on a 4-CPU GitHub runner), and only clean faults. The drain covers a node going away, but not a node that stays up with a broken network.
 - **Host sleep.** An earlier attempt was invalidated when the Mac slept on battery mid-run (a 928 s gap). The runner now detects this and reports such a run `INVALID`.

@@ -300,7 +300,7 @@ drain)
   # drain until its timeout.
   kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --force --disable-eviction --timeout=300s >"$OUT/drain.txt" 2>&1 ||
     { mark "drain failed: $(tail -3 "$OUT/drain.txt" | tr '\n' ' ')"; echo fail >> "$OUT/.failed"; }
-  mark "drained: $(grep -cE '^pod/.* (evicted|deleted)$' "$OUT/drain.txt") pods deleted; ledger-api ready replicas $(kubectl -n core get deployment ledger-api -o jsonpath='{.status.readyReplicas}' | sed 's/^$/0/')"
+  mark "drained: $(grep -cE '^pod/.* (evicted|deleted)$' "$OUT/drain.txt") pods deleted; ledger-api ready replicas $(r=$(kubectl -n core get deployment ledger-api -o jsonpath='{.status.readyReplicas}'); echo "${r:-0}")"
   sleep "$HOLD"
   mark "RECOVER uncordon $node"; kubectl uncordon "$node" >/dev/null
   mark "ledger-api, ledger-worker, fraud-engine Ready after $(wait_for 600 "rolled_out ledger-api ledger-worker fraud-engine")s"
