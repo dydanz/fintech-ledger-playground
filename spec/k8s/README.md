@@ -456,6 +456,8 @@ whatever a NetworkPolicy says.
 - For the run the runner suspends Flux on `apps-core` (and `data` for Redis
   and Kafka) and raises fraud-engine's thresholds; it puts both back on
   exit. k6 runs in Docker on the host, through a port-forward to ledger-api.
+  Its retries back off (1 to 16 s, jittered), and every request is let
+  finish (Chaos Runbook §3, §6.5).
 - Results in `chaos-results/k8s-<run>-<fault>/`; how to read them, and the
   recorded runs, in the Chaos Runbook (§3, §5).
 
