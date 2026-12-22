@@ -5,11 +5,14 @@
 #
 #   1. Flux: Flux's Git ref moves to UPGRADE_TO (the ConfigMap
 #      flux-runtime-info's sync_ref, as a merge to main moves main), with
-#      infra-controllers held, so the only change that lands is Git's
-#      FluxInstance distribution. Flux's controllers are replaced; every
-#      Kustomization must be Ready at UPGRADE_TO's commit, and no app pod
-#      may restart or be replaced.
-#   2. An operator: infra-controllers resumes, so the CloudNativePG chart of
+#      the OCIRepository of the CloudNativePG chart held (kustomize-
+#      controller skips it: kustomize.toolkit.fluxcd.io/reconcile=disabled),
+#      so the change that lands is Git's FluxInstance distribution. A held
+#      Kustomization would hold its dependants too (a suspend changes its
+#      generation, so it isn't Ready for dependsOn: first run). Flux's
+#      controllers are replaced; every Kustomization must be Ready at
+#      UPGRADE_TO's commit, and no app pod may restart or be replaced.
+#   2. An operator: the OCIRepository is released, so the CloudNativePG chart of
 #      UPGRADE_TO is installed (the change Renovate's PR makes: Renovate
 #      isn't installed on the repository, plan amendment). The operator rolls
 #      out; ledger-pg's instance must be restarted by it (the instance
@@ -26,6 +29,9 @@
 #
 # UPGRADE_TO   Git ref to move to, refs/heads/<branch> (required; pushed).
 # NODE_IMAGE_TO  kind node image for step 3 (by digest); empty skips it.
+# NODE_IMAGE_FROM  the image the cluster was made with (k8s-down plans with
+#              it: another image makes the cluster's kubeconfig unknown to
+#              Terraform, first run: "dial tcp [::1]:80"); empty: the default.
 # K8S_UP_ARGS  make variables for step 3's k8s-down and k8s-up, as the
 #              cluster was made (e.g. "APPS_OVERLAY=ci LOAD_IMAGES=1
 #              IMAGE_TAG=ci MONEY_OUT=0").
@@ -38,6 +44,7 @@ cd "$(dirname "$0")/../.." || exit 1
 
 UPGRADE_TO=${UPGRADE_TO:?UPGRADE_TO: the Git ref to upgrade to, refs/heads/<branch>}
 NODE_IMAGE_TO=${NODE_IMAGE_TO:-}
+NODE_IMAGE_FROM=${NODE_IMAGE_FROM:-}
 K8S_UP_ARGS=${K8S_UP_ARGS:-}
 WAIT=${WAIT:-900}   # seconds for each step's rollout
 DIR=.local/k8s-upgrade-drill
@@ -89,13 +96,11 @@ smoke_ledger() { SMOKES=smoke-ledger LEADER=0 OBS_WAIT=1s scripts/k8s/smoke.sh >
 
 held=0
 hold() {
-  kubectl -n flux-system annotate kustomization infra-controllers --overwrite fluxcd.controlplane.io/reconcile=disabled kustomize.toolkit.fluxcd.io/reconcile=disabled >/dev/null &&
-    kubectl -n flux-system patch kustomization infra-controllers --type=merge -p '{"spec":{"suspend":true}}' >/dev/null && held=1
+  kubectl -n cnpg-system annotate ocirepository cloudnative-pg --overwrite kustomize.toolkit.fluxcd.io/reconcile=disabled >/dev/null && held=1
 }
 release() {
   [ "$held" = 1 ] || return 0
-  kubectl -n flux-system patch kustomization infra-controllers --type=json -p '[{"op":"remove","path":"/spec/suspend"}]' >/dev/null 2>&1
-  kubectl -n flux-system annotate kustomization infra-controllers fluxcd.controlplane.io/reconcile- kustomize.toolkit.fluxcd.io/reconcile- >/dev/null 2>&1
+  kubectl -n cnpg-system annotate ocirepository cloudnative-pg kustomize.toolkit.fluxcd.io/reconcile- >/dev/null 2>&1
   held=0
 }
 trap release EXIT
@@ -114,9 +119,9 @@ app_pods > "$DIR/pods-before.txt"
 [ "$(not_at "" "")" = "" ] || echo "     not Ready yet: $(not_at "" "")"
 flux_before=$(flux_version); ctl_before=$(controllers); pg_before=$(pg_pod); op_before=$(operator_image); chart_before=$(hr_chart)
 
-echo "== 1. Flux: the Git ref moves, infra-controllers held ($(now))"
-hold || die "could not hold infra-controllers"
-ok "infra-controllers held (suspended, both skip annotations)"
+echo "== 1. Flux: the Git ref moves, the CloudNativePG chart held ($(now))"
+hold || die "could not hold OCIRepository cnpg-system/cloudnative-pg"
+ok "OCIRepository cnpg-system/cloudnative-pg held (kustomize-controller skips it)"
 t1=$SECONDS
 kubectl -n flux-system patch configmap flux-runtime-info --type=merge -p "{\"data\":{\"sync_ref\":\"$UPGRADE_TO\"}}" >/dev/null ||
   die "flux-runtime-info not patched"
@@ -142,19 +147,22 @@ if [ "$fv" != "$flux_before" ] && [ "$ready" = True ]; then
 else bad "FluxInstance: '$fv' Ready '$ready', want a new version than $flux_before (Git asks for ${want_flux:-?})"; fi
 left=
 for _ in $(seq 1 $((WAIT / 5))); do
-  left=$(not_at "$sha" infra-controllers)
+  left=$(not_at "$sha" "")
   [ -z "$left" ] && break
   sleep 5
 done
-if [ -z "$left" ]; then ok "every Kustomization but infra-controllers Ready at ${sha:0:12} after $((SECONDS - t1)) s"
+if [ -z "$left" ]; then ok "every Kustomization Ready at ${sha:0:12} after $((SECONDS - t1)) s"
 else bad "Kustomizations not Ready at ${sha:0:12}: $left"; fi
 ctl_after=$(controllers)
 echo "     controllers now: $ctl_after"
 if [ "$ctl_after" != "$ctl_before" ]; then ok "Flux's controllers replaced"; else bad "Flux's controllers' images unchanged"; fi
 same_pods flux "$DIR/pods-before.txt"
+chart=$(hr_chart)
+if [ "${chart%%+*}" = "${chart_before%%+*}" ]; then ok "the CloudNativePG chart still ${chart%%+*} (held)"
+else bad "the CloudNativePG chart moved to $chart while held"; fi
 echo "     step 1: $((SECONDS - t1)) s"
 
-echo "== 2. CloudNativePG: infra-controllers resumed ($(now))"
+echo "== 2. CloudNativePG: the chart released ($(now))"
 want_chart=$(git show "${sha}:platform/infrastructure/controllers/cloudnative-pg.yaml" 2>/dev/null | sed -n 's/^ *tag: "\(.*\)"/\1/p' | head -1)
 app_pods > "$DIR/pods-before-cnpg.txt"
 t2=$SECONDS
@@ -166,13 +174,16 @@ for _ in $(seq 1 $((WAIT / 2))); do
   pg_now=$(pg_pod)
   p="$(kubectl -n data get cluster ledger-pg -o jsonpath='{.status.phase}' 2>/dev/null) | pod $(echo "$pg_now" | cut -d' ' -f1,3)"
   [ "$p" != "$last" ] && echo "$(now) +$((SECONDS - t2))s $p" >> "$DIR/cnpg-phases.txt" && last=$p
-  # Done: the chart Git asks for, a new instance pod, and the Cluster Ready.
-  [ "$chart" = "$want_chart" ] && [ "${pg_now#* }" != "${pg_before#* }" ] && [ -n "$pg_now" ] &&
+  # Done: the chart Git asks for (Helm adds +<digest>), a new instance pod
+  # (its uid: the operatorVersion annotation changes first, on the old pod),
+  # and the Cluster Ready.
+  [ "${chart%%+*}" = "$want_chart" ] && [ -n "$pg_now" ] &&
+    [ "$(echo "$pg_now" | cut -d' ' -f2)" != "$(echo "$pg_before" | cut -d' ' -f2)" ] &&
     [ "$(pg_cond Ready)" = True ] && break
   sleep 2
 done
 sed 's/^/     /' "$DIR/cnpg-phases.txt"
-if [ "$chart" = "$want_chart" ]; then ok "HelmRelease cloudnative-pg on chart $chart (was $chart_before); operator $(operator_image) (was $op_before)"
+if [ "${chart%%+*}" = "$want_chart" ]; then ok "HelmRelease cloudnative-pg on chart $chart (was $chart_before); operator $(operator_image) (was $op_before)"
 else bad "HelmRelease cloudnative-pg on chart '$chart', want $want_chart: $(kubectl -n cnpg-system get helmrelease cloudnative-pg -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"; fi
 if [ -n "$pg_now" ] && [ "$(echo "$pg_now" | cut -d' ' -f2)" != "$(echo "$pg_before" | cut -d' ' -f2)" ]; then
   ok "ledger-pg's instance restarted by the operator: $pg_before → $pg_now"
@@ -206,7 +217,7 @@ else
   fi
   td=$SECONDS
   # shellcheck disable=SC2086 # K8S_UP_ARGS is a list of make variables
-  make k8s-down $K8S_UP_ARGS SYNC_REF="$UPGRADE_TO" > "$DIR/k8s-down.log" 2>&1 || { tail -15 "$DIR/k8s-down.log"; die "make k8s-down failed"; }
+  make k8s-down $K8S_UP_ARGS SYNC_REF="$UPGRADE_TO" ${NODE_IMAGE_FROM:+NODE_IMAGE="$NODE_IMAGE_FROM"} > "$DIR/k8s-down.log" 2>&1 || { tail -15 "$DIR/k8s-down.log"; die "make k8s-down failed"; }
   ok "old cluster destroyed in $((SECONDS - td)) s (nothing left)"
   tu=$SECONDS
   # shellcheck disable=SC2086

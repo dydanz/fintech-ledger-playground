@@ -175,8 +175,8 @@ k8s-egress: ## The way to the banks on the kind cluster: only the dmz node on th
 k8s-restore-drill: ## Postgres lost and restored from its backups, timed: a base backup and the WAL archive in versitygw, the Cluster deleted, a new one bootstrapped from them, the same data and a clean full reconcile (scripts/k8s/restore-drill.sh, K5.4)
 	scripts/k8s/restore-drill.sh
 
-k8s-upgrade-drill: ## upgrades on a cluster built from an older ref: Flux, then CloudNativePG, then (NODE_IMAGE_TO) the node image by a new cluster and a restore, timed (UPGRADE_TO=refs/heads/<branch>, K8S_UP_ARGS=; scripts/k8s/upgrade-drill.sh, K5.6)
-	UPGRADE_TO='$(UPGRADE_TO)' NODE_IMAGE_TO='$(NODE_IMAGE_TO)' K8S_UP_ARGS='$(K8S_UP_ARGS)' scripts/k8s/upgrade-drill.sh
+k8s-upgrade-drill: ## upgrades on a cluster built from an older ref: Flux, then CloudNativePG, then (NODE_IMAGE_TO) the node image by a new cluster and a restore, timed (UPGRADE_TO=refs/heads/<branch>, NODE_IMAGE_FROM=, K8S_UP_ARGS=; scripts/k8s/upgrade-drill.sh, K5.6)
+	UPGRADE_TO='$(UPGRADE_TO)' NODE_IMAGE_FROM='$(NODE_IMAGE_FROM)' NODE_IMAGE_TO='$(NODE_IMAGE_TO)' K8S_UP_ARGS='$(K8S_UP_ARGS)' scripts/k8s/upgrade-drill.sh
 
 k8s-smoke: ## the five smokes against the kind cluster, then the leader test (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh
