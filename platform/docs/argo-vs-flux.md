@@ -86,8 +86,8 @@ does differently.
    The AppProjects `data` and `core` add a lock Flux doesn't have: the
    project refuses another namespace before anything reaches the API server.
    `argo-check.sh` shows both locks:
-   - a RoleBinding in core, which the project allows, fails as forbidden for
-     `system:serviceaccount:core:deployer`;
+   - a ResourceQuota in core, which the project allows, fails as forbidden
+     for `system:serviceaccount:core:deployer`;
    - an Application of project core aimed at namespace data is refused by
      the project.
 
@@ -108,6 +108,14 @@ does differently.
 - **Tenancy by default.** Flux's `serviceAccountName` is GA. Argo CD's
   impersonation is beta and global: on for one tenant means an account for
   every destination.
+- **RBAC objects in a tenant's sync.** On v3.6.7 a sync's dry run is
+  always client-side, and a client-side apply sends RBAC objects through
+  `kubectl auth reconcile` (`gitops-engine`, `resource_ops.go`). Under
+  impersonation, a RoleBinding that the deployer may not create crashed
+  there with a nil pointer, instead of getting the API server's refusal.
+  It was still not created. So `argo-check.sh`'s escape uses a
+  ResourceQuota instead. No zone Application carries RBAC objects, so
+  whether an allowed one syncs wasn't tested.
 - **A small footprint.** Argo CD here runs an application controller, a
   repo-server with a sidecar, an API server, Redis and the ApplicationSet
   controller. Flux runs its controllers, with no API server, UI or cache.

@@ -11,7 +11,7 @@
 #   3. the tenants: AppProjects data and core write only to their own
 #      namespace, as its deployer. Three test Applications of project core,
 #      on deploy/k8s/tests/argo-confined: the control (a ConfigMap) syncs;
-#      the escape (a RoleBinding in core: the project allows the kind, the
+#      the escape (a ResourceQuota in core: the project allows the kind, the
 #      deployer's Role doesn't) fails as forbidden for
 #      system:serviceaccount:core:deployer and creates nothing; the other
 #      namespace (the control, to namespace data) is refused by the project.
@@ -118,9 +118,9 @@ spec:
   project: core
   source: {repoURL: $REPO, targetRevision: $REF, path: $2, plugin: {name: kustomize-envsubst}}
   destination: {server: https://kubernetes.default.svc, namespace: $3}
-  # The zone Applications' sync options: server-side apply. A client-side
-  # apply of RBAC objects goes through kubectl auth reconcile, which crashed
-  # under impersonation on Argo CD v3.6.7 (nil pointer) instead of answering.
+  # The zone Applications' sync options. (The escape isn't a RoleBinding: the
+  # sync's dry run is always client-side, RBAC objects then go through
+  # kubectl auth reconcile, and that crashed under impersonation on v3.6.7.)
   syncPolicy: {automated: {}, retry: {limit: 0}, syncOptions: [ServerSideApply=true]}
 EOF
 }
@@ -129,7 +129,7 @@ cleanup() {
   kubectl -n argocd delete applications -l app.kubernetes.io/name=argo-confined --wait=true --timeout=60s >/dev/null 2>&1
   # No finalizer on the test Applications: what they made goes here.
   for n in core data; do
-    kubectl -n "$n" delete configmap,rolebinding -l app.kubernetes.io/name=argo-confined --ignore-not-found >/dev/null 2>&1
+    kubectl -n "$n" delete configmap,resourcequota -l app.kubernetes.io/name=argo-confined --ignore-not-found >/dev/null 2>&1
   done
 }
 trap cleanup EXIT
@@ -148,9 +148,9 @@ probe argo-confined-other-ns deploy/k8s/tests/argo-confined/control data
 r=$(settle argo-confined-control); echo "$r" > "$DIR/control.txt"
 check "the control (a ConfigMap in core) syncs: ${r%%|*}" '[ "${r%%|*}" = Succeeded ] && kubectl -n core get configmap argo-confined-control >/dev/null 2>&1'
 r=$(settle argo-confined-escape); echo "$r" > "$DIR/escape.txt"
-check "the escape (a RoleBinding in core) fails as forbidden for core's deployer: $(echo "$r" | grep -o 'rolebindings[^|]*forbidden[^|]*' | head -1 | cut -c1-160)$(echo "$r" | grep -o 'User "system:serviceaccount:core:deployer" cannot [a-z]* resource "rolebindings"' | head -1)" \
+check "the escape (a ResourceQuota in core) fails as forbidden for core's deployer: $(echo "$r" | grep -o 'User "system:serviceaccount:core:deployer" cannot [a-z]* resource "resourcequotas"[^|]*' | head -1 | cut -c1-200)" \
   'echo "$r" | grep -q "system:serviceaccount:core:deployer" && echo "$r" | grep -qi forbidden'
-check "  and the RoleBinding wasn't created" '! kubectl -n core get rolebinding argo-confined-escape >/dev/null 2>&1'
+check "  and the ResourceQuota wasn't created" '! kubectl -n core get resourcequota argo-confined-escape >/dev/null 2>&1'
 r=$(settle argo-confined-other-ns); echo "$r" > "$DIR/other-ns.txt"
 check "the control to namespace data is refused by the project: $(echo "$r" | awk -F'|' '{print $3}' | cut -c1-200)" \
   'echo "$r" | grep -Eq "not permitted in project|do not match any of the allowed destinations" && ! kubectl -n data get configmap argo-confined-control >/dev/null 2>&1'

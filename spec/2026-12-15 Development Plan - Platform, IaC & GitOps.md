@@ -532,7 +532,7 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
   - *every Application is Synced and Healthy;*
   - *no wave started before the waves before it were Healthy;*
   - *the migration Jobs finished before apps-core's first Deployment;*
-  - *a RoleBinding is refused for core's deployer, and another namespace is refused by the project.*
+  - *a ResourceQuota in core is refused for core's deployer, and another namespace is refused by the project.*
 - *Then the smokes with `LEADER=0`: Argo CD's self-heal would undo the leader test's scaling.*
 - *`make k8s-lint` renders the cluster offline (`scripts/k8s/argo-render.py`) and tests the plugin.*
 - *CI: kind-e2e's dispatch-only job `argo`.*

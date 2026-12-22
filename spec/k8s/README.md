@@ -483,7 +483,7 @@ whatever a NetworkPolicy says.
 - `scripts/k8s/argo-check.sh` checks:
   1. every Application is Synced and Healthy;
   2. the order: each wave's first sync came after the earlier waves were Healthy, and the migration Jobs finished before apps-core's first Deployment;
-  3. the tenants: a RoleBinding in core is refused as forbidden for `system:serviceaccount:core:deployer`, and an Application of project core aimed at namespace data is refused by the project.
+  3. the tenants: a ResourceQuota in core is refused as forbidden for `system:serviceaccount:core:deployer`, and an Application of project core aimed at namespace data is refused by the project.
 - `make k8s-lint` renders it offline (`scripts/k8s/argo-render.py`).
 - CI: kind-e2e dispatched with `job=argo`.
 - What it took and how the two compare: `platform/docs/argo-vs-flux.md`.

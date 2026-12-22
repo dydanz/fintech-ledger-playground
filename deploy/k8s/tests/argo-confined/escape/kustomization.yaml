@@ -1,8 +1,12 @@
 # Test fixture for scripts/k8s/argo-check.sh (plan K5.7): a zone's
-# Application that grants itself more in its own namespace, a RoleBinding.
-# Its AppProject allows the kind; its deployer's Role doesn't, so the
-# sync must fail as forbidden for that ServiceAccount (sync impersonation).
+# Application that writes what its namespace's deployer may not, a
+# ResourceQuota (a tenant changing its own limits). Its AppProject allows
+# the kind; the deployer's Role doesn't, so the sync must fail as forbidden
+# for that ServiceAccount (sync impersonation). Not a RoleBinding: Argo CD
+# v3.6.7 dry-runs every sync client-side, which sends RBAC objects through
+# kubectl auth reconcile, and that crashed under impersonation (nil pointer)
+# before the API server could answer.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- rolebinding.yaml
+- resourcequota.yaml
