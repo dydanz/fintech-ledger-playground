@@ -565,6 +565,11 @@ jobs:
     - name: Flux deploys operators, data, migrations and core in order
       run: scripts/k8s/flux-order.sh
 
+    # scripts/chaos/kafkaread (Go) reads Kafka from the runner.
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
     - name: The chaos drills (Chaos Runbook, TRD §13.5) on kind, one after another
       run: |
         SECONDS=0

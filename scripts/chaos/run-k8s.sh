@@ -77,9 +77,15 @@ sql() { # the primary, as its local superuser, database auth
 }
 drained() { [ "$(sql "SELECT count(*) FROM ledger.outbox WHERE published_at IS NULL")" = 0 ]; }
 settled() { [ "$(sql "SELECT count(*) FROM ledger.transactions WHERE status IN ('PENDING', 'PROCESSING')")" = 0 ]; }
-kafka_sh() { # a Kafka CLI tool in the broker's pod, without the broker's JVM options; its errors in kafka-cli.log
-  echo "$(now) $*" >> "$OUT/kafka-cli.log"
-  kubectl -n data exec -i "$KAFKA_POD" -c kafka -- env -u KAFKA_OPTS -u KAFKA_JMX_OPTS -u JMX_PORT "/opt/kafka/bin/$1" "${@:2}" 2>>"$OUT/kafka-cli.log"
+# Kafka is read from this machine through the data node's NodePort listener
+# `host` (127.0.0.1:19094), by scripts/chaos/kafkaread. Not with the Kafka CLI
+# inside the broker's container: its JVM shares the broker's memory limit, and
+# reading 100,000 events got the broker OOM-killed (second kind run). Its
+# errors go to kafkaread.log.
+KAFKAREAD=.local/chaos/kafkaread
+kafkaread() {
+  echo "$(now) kafkaread $*" >> "$OUT/kafkaread.log"
+  "$KAFKAREAD" -brokers "${KAFKA_HOST_BOOTSTRAP:-127.0.0.1:19094}" "$@" 2>>"$OUT/kafkaread.log"
 }
 # What the drill depends on, for the timeline: Flux's suspends, Strimzi's
 # pause and the broker pod.
@@ -152,6 +158,7 @@ suspend() {
 }
 
 : > "$OUT/timeline.txt"; rm -f "$OUT/.failed" "$OUT/.done"
+go build -o "$KAFKAREAD" ./scripts/chaos/kafkaread || { echo "could not build scripts/chaos/kafkaread" >&2; exit 1; }
 kubectl -n core get deployment ledger-api >/dev/null 2>&1 || { echo "ledger-api is not deployed (make k8s-up)" >&2; exit 1; }
 suspend apps-core || { echo "could not suspend Flux on apps-core" >&2; exit 1; }
 case "$FAULT" in redis|kafka) suspend data || { echo "could not suspend Flux on data" >&2; exit 1; } ;; esac
@@ -314,12 +321,7 @@ sql "SELECT t.id || '|' || t.account_id || '|' || t.status || '|' || coalesce(t.
 sql "SELECT a.id || '|' || l.balance FROM ledger.ledgers l JOIN ledger.accounts a ON a.id = l.account_id
      JOIN users u ON u.id = a.user_id WHERE u.email LIKE 'chaos-$RUN-%' AND l.currency = 'IDR'" > "$OUT/balances.txt"
 sql "SELECT event_id FROM ledger.outbox WHERE created_at >= '$t0'" > "$OUT/outbox.txt"
-kafka_sh kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic "$TOPIC" \
-  --from-beginning --timeout-ms 20000 | python3 -c '
-import json,sys
-for l in sys.stdin:
-    try: print(json.loads(l)["event_id"])
-    except ValueError: pass' > "$OUT/kafka.txt"
+kafkaread -topic "$TOPIC" events > "$OUT/kafka.txt" || echo "kafkaread events failed: see kafkaread.log" | tee -a "$OUT/timeline.txt"
 
 {
 echo "== run $RUN, fault $FAULT on kind, from $t0, k6 exit $k6_exit"
@@ -351,13 +353,14 @@ for l in sys.stdin:
     c[(r.get("service"),e,r.get("outcome","-"),r.get("reason") or r.get("dependency") or str(r.get("status","")) or "-")]+=1
 for k,n in sorted(c.items()): print(" ".join(map(str,k))+":",n)'
 echo
-echo "== Kafka CLI errors (kafka-cli.log, last 10 lines)"
-grep -v '^20[0-9][0-9]-.*Z [a-z-]*\.sh ' "$OUT/kafka-cli.log" 2>/dev/null | tail -10 | grep . || echo none
+echo "== Kafka reader errors (kafkaread.log)"
+grep -v '^20[0-9][0-9]-.*Z kafkaread ' "$OUT/kafkaread.log" 2>/dev/null | tail -10 | grep . || echo none
+echo
+echo "== the broker's container restarts (0 unless the drill killed it)"
+kubectl -n data get pod "$KAFKA_POD" -o jsonpath='{.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason}{"\n"}' 2>/dev/null
 echo
 echo "== fraud-engine consumer lag after the run"
-lag=$(kafka_sh kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups |
-  awk '$6 ~ /^[0-9]+$/ {lag[$1]+=$6} END {for (g in lag) print g, "lag", lag[g]}')
-if [ -n "$lag" ]; then echo "$lag"; else echo "none read; the Kafka CLI's last errors:"; tail -5 "$OUT/kafka-cli.log"; fi
+kafkaread lag || echo "not read: see kafkaread.log"
 } 2>&1 | tee "$OUT/report.txt"
 
 # A full reconciler sweep: the ledger-worker that gains leadership sweeps everything.
