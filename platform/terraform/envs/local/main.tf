@@ -46,6 +46,7 @@ module "cluster" {
   source = "../../modules/kind-cluster"
 
   name            = "ledger"
+  node_image      = var.node_image
   kubeconfig_path = "${local.repo}/.local/kubeconfig"
   work_dir        = "${local.repo}/.local/kind"
 

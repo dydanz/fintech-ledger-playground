@@ -186,6 +186,38 @@ run "node_image_pinned_by_digest" {
   expect_failures = [var.node_image]
 }
 
+# K5.6: envs/local passes null unless NODE_IMAGE is set; null is the default.
+run "node_image_null_is_the_default" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    node_image = null
+  }
+
+  assert {
+    condition     = kind_cluster.this.node_image == "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+    error_message = "node_image = null must give the module's default"
+  }
+}
+
+# K5.6: the upgrade drill's older node image (kind v0.33.0's v1.36 build).
+run "node_image_set" {
+  command = plan
+  module {
+    source = "./modules/kind-cluster"
+  }
+  variables {
+    node_image = "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
+  }
+
+  assert {
+    condition     = kind_cluster.this.node_image == "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed"
+    error_message = "the node image given is the one used"
+  }
+}
+
 # K5.3: the partner network, only the dmz node on it.
 run "partner_network_dmz_only" {
   command = plan

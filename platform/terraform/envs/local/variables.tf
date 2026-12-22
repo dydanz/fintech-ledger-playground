@@ -4,6 +4,12 @@ variable "flux" {
   default     = true
 }
 
+variable "node_image" {
+  description = "kind node image, pinned by digest; null keeps the kind-cluster module's default. A new one is a new cluster (plan K5.6: scripts/k8s/upgrade-drill.sh). make k8s-up NODE_IMAGE=..."
+  type        = string
+  default     = null
+}
+
 variable "sync_ref" {
   description = "Git ref Flux follows instead of main (refs/heads/<branch>, pushed to GitHub). make k8s-up SYNC_REF=..."
   type        = string

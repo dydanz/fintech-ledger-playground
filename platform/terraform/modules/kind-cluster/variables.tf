@@ -28,6 +28,8 @@ variable "node_image" {
   description = "kind node image, by version and digest (TRD Appendix B). The default is kind v0.33.0's own."
   type        = string
   default     = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+  # null (envs/local without NODE_IMAGE) means the default.
+  nullable = false
 
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.node_image))
