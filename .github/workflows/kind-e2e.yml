@@ -181,6 +181,9 @@ jobs:
     - name: Istio ambient (TRD §12.1, every app pod on HBONE, STRICT mutual TLS refuses plaintext)
       run: make k8s-ambient
 
+    - name: Who may call what (TRD §12.3, AuthorizationPolicies on the waypoints; a wrong identity gets 403)
+      run: make k8s-authz
+
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
 
@@ -196,6 +199,7 @@ jobs:
         cp -r .local/tenant-confined "$RUNNER_TEMP/k8s-dump/tenant-confined" 2>/dev/null || true
         cp -r .local/admission "$RUNNER_TEMP/k8s-dump/admission" 2>/dev/null || true
         cp -r .local/k8s-ambient "$RUNNER_TEMP/k8s-dump/ambient" 2>/dev/null || true
+        cp -r .local/k8s-authz "$RUNNER_TEMP/k8s-dump/authz" 2>/dev/null || true
         tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
         cat "$RUNNER_TEMP/k8s-dump/pods.txt"
         cat "$RUNNER_TEMP/k8s-dump/flux.txt"

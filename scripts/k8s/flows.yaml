@@ -11,9 +11,15 @@
 #
 # Between meshed pods (core, money-out and the Gateways' Envoy pods, K5.1) a
 # flow travels as HBONE on the callee's port 15008; it is listed here under
-# the service's port, and netpol.py judges it on 15008 (so a meshed callee
-# with several ports is reached on all of them, until K5.2's
-# AuthorizationPolicies narrow that).
+# the service's port, and netpol.py judges it on 15008 (so a rule opening
+# 15008 to a meshed pod opens all its ports: only its waypoint has one).
+#
+# Calls to a Service of core or money-out go through the namespace's
+# waypoint (K5.2): the caller reaches <namespace>/waypoint on 15008, and the
+# waypoint the service's pods (listed under the service's port). Which
+# caller may call which service, method and path is not a flow here but the
+# AuthorizationPolicies' (deploy/k8s/**/authorizationpolicies.yaml), applied
+# by the waypoint; scripts/k8s/authz.py checks those.
 #
 # The namespaces in the mesh (istio.io/dataplane-mode: ambient on the tenant
 # Namespaces); netpol.py fails when the labels say otherwise.
@@ -27,20 +33,23 @@ allow:
 # balancers (cloud-provider-kind's containers) and the nodes reach them from
 # the kind network.
 - {from: node, to: "edge/*-istio", ports: [80, 15021]}
-- {from: edge/public-istio, to: core/iam-api, ports: 8080}
-- {from: edge/ops-istio, to: core/ledger-console, ports: 8090}
-- {from: edge/partner-istio, to: money-out/bank-middleware-c, ports: 8086}  # /callbacks/bank-c
+- {from: [edge/public-istio, edge/ops-istio], to: core/waypoint, ports: 15008}   # iam-api, ledger-console
+- {from: edge/partner-istio, to: money-out/waypoint, ports: 15008}  # bank-middleware-c's /callbacks/bank-c
 
 # Istio (K5.1): configuration and certificates from istiod to ztunnel and
 # the Gateways; the API server's webhook calls; istiod's and istio-cni's
 # watches.
-- {from: [istio-system/ztunnel, "edge/*-istio"], to: istio-system/istiod, ports: 15012}
+- {from: [istio-system/ztunnel, "edge/*-istio", core/waypoint, money-out/waypoint], to: istio-system/istiod, ports: 15012}
 - {from: node, to: istio-system/istiod, ports: 15017}
 - {from: [istio-system/istiod, istio-system/istio-cni-node], to: api-server, ports: 6443}
 
 # core
-- {from: core/ledger-console, to: core/iam-api, ports: 8080}
-- {from: [core/fraud-engine, core/ledger-console], to: core/ledger-api, ports: 8081}
+# Through core's waypoint: ledger-console (iam-api, ledger-api), fraud-engine
+# (ledger-api); the waypoint to the services it fronts.
+- {from: [core/fraud-engine, core/ledger-console], to: core/waypoint, ports: 15008}
+- {from: core/waypoint, to: core/iam-api, ports: 8080}
+- {from: core/waypoint, to: core/ledger-api, ports: 8081}
+- {from: core/waypoint, to: core/ledger-console, ports: 8090}
 - {from: [core/iam-api, core/iam-api-cli, core/ledger-api, core/ledger-worker, core/migrate-core, core/migrate-money-out],
    to: data/ledger-pg, ports: 5432}
 - {from: [core/iam-api, core/iam-api-cli, core/ledger-api, core/fraud-engine, core/ledger-console], to: data/redis, ports: 6379}
@@ -49,21 +58,24 @@ allow:
 - {from: core/ledger-console, to: observability/loki, ports: 3100}
 
 # money-out
+# ledger-api, through core's waypoint.
 - {from: [money-out/payout-adapter, money-out/money-out-middleware, money-out/money-out-middleware-2],
-   to: core/ledger-api, ports: 8081}
+   to: core/waypoint, ports: 15008}
 - {from: [money-out/payout-adapter, money-out/money-out-middleware, money-out/money-out-middleware-2],
    to: data/ledger-pg, ports: 5432}
 - {from: [money-out/payout-adapter, money-out/money-out-middleware, money-out/money-out-middleware-2,
           money-out/bank-middleware-c, money-out/bank-middleware-d],
    to: data/ledger-kafka, ports: 9092}
-- {from: [money-out/money-out-middleware, money-out/money-out-middleware-2],
+# The bank middlewares (and payout-adapter, for the load pod), through
+# money-out's waypoint.
+- {from: [money-out/money-out-middleware, money-out/money-out-middleware-2], to: money-out/waypoint, ports: 15008}
+- {from: money-out/waypoint,
    to: [money-out/bank-middleware-a, money-out/bank-middleware-b, money-out/bank-middleware-c, money-out/bank-middleware-d],
    ports: 8086}
+- {from: money-out/waypoint, to: money-out/payout-adapter, ports: 8087}
 - {from: "money-out/bank-middleware-?", to: "partners/bank-sim-?", ports: 8090}  # until the egress gateway (K5.3)
 # scripts/k8s/money-out-check.sh's load pod, a payments client.
-- {from: money-out/money-out-check-load, to: [core/iam-api], ports: 8080}
-- {from: money-out/money-out-check-load, to: [core/ledger-api], ports: 8081}
-- {from: money-out/money-out-check-load, to: [money-out/payout-adapter], ports: 8087}
+- {from: money-out/money-out-check-load, to: [core/waypoint, money-out/waypoint], ports: 15008}
 
 # data: among themselves; the operators' agents to the API server; the
 # operators and Prometheus in; the host's NodePorts (local).
@@ -100,6 +112,10 @@ deny:
 - row: Gateway public -> ledger-api (on kind, from a node)
   from: [node]
   to: [core/ledger-api, core/fraud-engine, core/ledger-worker, money-out/payout-adapter, money-out/money-out-middleware]
+- row: around the waypoint, straight to a service's pods (K5.2)
+  from: [core/fraud-engine, money-out/money-out-middleware, money-out/payout-adapter,
+         edge/public-istio, edge/ops-istio, edge/partner-istio]
+  to: [core/iam-api, core/ledger-api, core/ledger-console, money-out/bank-middleware-a, money-out/bank-middleware-c]
 - row: a Gateway -> anything but its own backend (K5.1)
   from: [edge/public-istio, edge/ops-istio, edge/partner-istio]
   to: [core/ledger-api, core/fraud-engine, money-out/payout-adapter, money-out/money-out-middleware,

@@ -1,0 +1,127 @@
+# The waypoints of the meshed zones (TRD §12.3, plan task K5.2): one Envoy
+# per namespace, which istiod deploys for a Gateway of GatewayClass
+# istio-waypoint (Deployment, Service and ServiceAccount `waypoint`, on the
+# app nodes: istiod's values global.waypoint, controllers/istio.yaml).
+# ztunnel alone sees only who calls (layer 4); rules on methods and paths need
+# the waypoint. The tenant Namespaces carry istio.io/use-waypoint: waypoint
+# (platform/clusters/local/tenants), so a meshed caller's ztunnel sends every
+# call to one of their Services to the waypoint, which applies that
+# Service's AuthorizationPolicies (deploy/k8s: the zone owns who may call
+# it) and passes it on over HBONE. The Gateways do the same for the Services
+# labelled istio.io/ingress-use-waypoint.
+#
+# The platform's part, here (applied by flux-system, after the controllers
+# installed the CRDs; a tenant can create neither a Gateway nor a policy in
+# another namespace):
+# - the waypoints;
+# - waypoint-only: ztunnel admits only the waypoint's identity to a pod of
+#   the namespace, so no call can go around the waypoint, even one a
+#   NetworkPolicy lets through. A policy without targetRefs is ztunnel's
+#   (layer 4) only: a waypoint ignores it (Istio 1.32.2,
+#   pilot/pkg/model/policyattachment.go). Kubelet's probes don't pass
+#   through ztunnel; kubectl port-forward and exec don't either;
+# - the waypoints' own flows: DNS and istiod. Which callers reach a waypoint,
+#   and which pods it reaches, are the zone's NetworkPolicies.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: waypoint
+  namespace: core
+  labels:
+    istio.io/waypoint-for: service
+spec:
+  gatewayClassName: istio-waypoint
+  listeners:
+  - name: mesh
+    port: 15008
+    protocol: HBONE
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: waypoint
+  namespace: money-out
+  labels:
+    istio.io/waypoint-for: service
+spec:
+  gatewayClassName: istio-waypoint
+  listeners:
+  - name: mesh
+    port: 15008
+    protocol: HBONE
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: waypoint-only
+  namespace: core
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/core/sa/waypoint]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: waypoint-only
+  namespace: money-out
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/waypoint]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waypoint-control-plane
+  namespace: core
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: istio-system}
+      podSelector:
+        matchLabels: {app: istiod}
+    ports:
+    - {port: 15012, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waypoint-control-plane
+  namespace: money-out
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: istio-system}
+      podSelector:
+        matchLabels: {app: istiod}
+    ports:
+    - {port: 15012, protocol: TCP}

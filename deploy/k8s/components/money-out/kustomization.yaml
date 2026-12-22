@@ -20,5 +20,6 @@ resources:
 - bank-middleware-d
 - routes
 - networkpolicies.yaml
+- authorizationpolicies.yaml
 components:
 - ../zone-app

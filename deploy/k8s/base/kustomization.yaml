@@ -11,5 +11,6 @@ resources:
 - ledger-console
 - routes
 - networkpolicies.yaml
+- authorizationpolicies.yaml
 components:
 - ../components/zone-app

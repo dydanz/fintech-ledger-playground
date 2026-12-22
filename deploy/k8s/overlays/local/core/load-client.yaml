@@ -1,0 +1,45 @@
+# scripts/k8s/money-out-check.sh's load pod (K4.2: money-out-check-load, a
+# payments client in namespace money-out) runs as the ServiceAccount
+# money-out-check (overlays/local/money-out). On this cluster only, it may
+# register users at iam-api, and open and fund accounts at ledger-api
+# (scripts/load/money-out.js); the base's policies know no such client
+# (plan task K5.2).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: iam-api-load-client
+  labels:
+    app.kubernetes.io/name: iam-api
+    app.kubernetes.io/component: test-client
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: iam-api}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/money-out-check]
+    to:
+    - operation:
+        methods: [POST]
+        paths: ["/api/v1/auth/register"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ledger-api-load-client
+  labels:
+    app.kubernetes.io/name: ledger-api
+    app.kubernetes.io/component: test-client
+spec:
+  targetRefs:
+  - {kind: Service, group: "", name: ledger-api}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: [cluster.local/ns/money-out/sa/money-out-check]
+    to:
+    - operation:
+        methods: [POST]
+        paths: ["/internal/v1/accounts", "/internal/v1/accounts/{*}/credits"]

@@ -13,6 +13,7 @@ kind: Kustomization
 namespace: core
 resources:
 - ../../../base
+- load-client.yaml
 images:
 - name: ghcr.io/dydanz/iam-api
   newTag: main

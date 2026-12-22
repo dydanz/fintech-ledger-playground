@@ -2,16 +2,20 @@
 # denied, in both directions. Each flow names its pods on both ends; the
 # other zone's policies allow the same flow from their side.
 #
-# The namespace is in the mesh (Istio ambient, K5.1): a call between two
-# meshed pods leaves the caller as HBONE to the callee's port 15008, mutual
-# TLS, whatever the service port. So every rule between meshed pods lists
-# 15008 with the app's port, for the same pods on the other end: a rule
-# opening 15008 to anyone would open every port of the pod (K5.1 probe).
-# Which caller may use which port is the AuthorizationPolicies' job (K5.2).
-# Calls to data and observability (outside the mesh) keep their own port.
+# The namespace is in the mesh (Istio ambient, K5.1), and its Services are
+# reached through its waypoint (K5.2, platform/infrastructure/configs/local/
+# waypoints.yaml): a meshed caller's ztunnel sends a call to iam-api,
+# ledger-api or ledger-console to the waypoint as HBONE on port 15008, and
+# the waypoint, after the Service's AuthorizationPolicies
+# (authorizationpolicies.yaml), to the pod's port 15008. So the callers
+# reach the waypoint only, and the services admit the waypoint only; which
+# caller may call what is the AuthorizationPolicies' job, by identity,
+# method and path. A rule opening 15008 to a pod opens all its ports (K5.1
+# probe): only the waypoint has it. Calls to data and observability
+# (outside the mesh) keep their own port.
 #
-# The Gateways (TRD §5.4) reach iam-api and ledger-console from namespace
-# edge: their Envoy pods (GatewayClass istio), in the mesh too.
+# The Gateways (TRD §5.4) reach iam-api and ledger-console through the
+# waypoint too (their Services carry istio.io/ingress-use-waypoint).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -37,79 +41,26 @@ spec:
     - {port: 53, protocol: UDP}
     - {port: 53, protocol: TCP}
 ---
-# Gateway public -> iam-api.
+# Who may reach the waypoint: the Gateways public and ops; ledger-console
+# (iam-api, ledger-api) and fraud-engine (ledger-api); payout-adapter and
+# money-out-middleware (and the e2e suite's second instance) (ledger-api);
+# money-out-check's load pod (scripts/k8s/money-out-check.sh, a payments
+# client: iam-api, ledger-api).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: iam-api-from-gateway
+  name: waypoint-ingress
 spec:
   podSelector:
-    matchLabels: {app.kubernetes.io/name: iam-api}
+    matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
   policyTypes: [Ingress]
   ingress:
   - from:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: edge}
       podSelector:
-        matchLabels: {gateway.networking.k8s.io/gateway-name: public}
-    ports:
-    - {port: 8080, protocol: TCP}
-    - {port: 15008, protocol: TCP}
----
-# Gateway ops -> ledger-console.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: ledger-console-from-gateway
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/name: ledger-console}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
-    - namespaceSelector:
-        matchLabels: {kubernetes.io/metadata.name: edge}
-      podSelector:
-        matchLabels: {gateway.networking.k8s.io/gateway-name: ops}
-    ports:
-    - {port: 8090, protocol: TCP}
-    - {port: 15008, protocol: TCP}
----
-# ledger-console -> iam-api; money-out-check's load pod (scripts/k8s/
-# money-out-check.sh, a payments client) logs in.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: iam-api-ingress
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/name: iam-api}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
-    - podSelector:
-        matchLabels: {app.kubernetes.io/name: ledger-console}
-    - namespaceSelector:
-        matchLabels: {kubernetes.io/metadata.name: money-out}
-      podSelector:
-        matchLabels: {app.kubernetes.io/name: money-out-check-load}
-    ports:
-    - {port: 8080, protocol: TCP}
-    - {port: 15008, protocol: TCP}
----
-# fraud-engine (freezes), ledger-console; payout-adapter and
-# money-out-middleware (and the e2e suite's second instance), and
-# money-out-check's load pod.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: ledger-api-ingress
-spec:
-  podSelector:
-    matchLabels: {app.kubernetes.io/name: ledger-api}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
+        matchExpressions:
+        - {key: gateway.networking.k8s.io/gateway-name, operator: In, values: [public, ops]}
     - podSelector:
         matchExpressions:
         - {key: app.kubernetes.io/name, operator: In, values: [fraud-engine, ledger-console]}
@@ -121,7 +72,39 @@ spec:
           operator: In
           values: [payout-adapter, money-out-middleware, money-out-middleware-2, money-out-check-load]
     ports:
-    - {port: 8081, protocol: TCP}
+    - {port: 15008, protocol: TCP}
+---
+# The waypoint -> the services it fronts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: waypoint-egress
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchExpressions:
+        - {key: app.kubernetes.io/name, operator: In, values: [iam-api, ledger-api, ledger-console]}
+    ports:
+    - {port: 15008, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-waypoint
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: app.kubernetes.io/name, operator: In, values: [iam-api, ledger-api, ledger-console]}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
+    ports:
     - {port: 15008, protocol: TCP}
 ---
 # Postgres: the services with a database, the migration Jobs (deploy/k8s/
@@ -204,12 +187,12 @@ spec:
     ports:
     - {port: 7070, protocol: TCP}
 ---
-# fraud-engine and ledger-console -> ledger-api; ledger-console -> iam-api
-# and Loki (the ops screens' signals).
+# fraud-engine and ledger-console -> the waypoint (ledger-api; iam-api);
+# ledger-console -> Loki (the ops screens' signals).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: to-ledger-api
+  name: to-waypoint
 spec:
   podSelector:
     matchExpressions:
@@ -218,9 +201,8 @@ spec:
   egress:
   - to:
     - podSelector:
-        matchLabels: {app.kubernetes.io/name: ledger-api}
+        matchLabels: {gateway.networking.k8s.io/gateway-name: waypoint}
     ports:
-    - {port: 8081, protocol: TCP}
     - {port: 15008, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
@@ -232,12 +214,6 @@ spec:
     matchLabels: {app.kubernetes.io/name: ledger-console}
   policyTypes: [Egress]
   egress:
-  - to:
-    - podSelector:
-        matchLabels: {app.kubernetes.io/name: iam-api}
-    ports:
-    - {port: 8080, protocol: TCP}
-    - {port: 15008, protocol: TCP}
   - to:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: observability}

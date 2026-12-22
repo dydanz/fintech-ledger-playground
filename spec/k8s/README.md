@@ -25,7 +25,7 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `deploy/k8s/overlays/local/money-out/`, `overlays/local/partners/` | Namespaces `money-out` and `partners`, image tags, one MOM and one payout-adapter, and bank-middleware-c's callback URL (the `partner` Gateway's container name, below). |
 | `deploy/k8s/overlays/local/data/` | Namespace `data` (prune disabled too), the NodePorts and the Kafka listener `host` for `make k8s-test-integration`. |
 | `deploy/k8s/base/routes/` | HTTPRoutes: iam-api on Gateway `public`, ledger-console on `ops`. ledger-api has none (internal). |
-| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `istio` since K5.1; on kind their Envoy pods run on the dmz node): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). The mesh's `PeerAuthentication` STRICT (K5.1). |
+| `platform/infrastructure/configs/{base,local}/` | Namespace `edge` and the Gateways `public`, `ops` and `partner` (K3.6; routes only from `money-out`) (GatewayClass `istio` since K5.1; on kind their Envoy pods run on the dmz node): platform config since K3.1, applied before the data stores. The `ClusterSecretStore` `app-secrets` (K3.3). The mesh's `PeerAuthentication` STRICT (K5.1). The waypoints of `core` and `money-out`, the policy `waypoint-only` and the waypoints' own NetworkPolicies (`waypoints.yaml`, K5.2). |
 | `platform/infrastructure/controllers/istio*.yaml` | Istio 1.32.2 in ambient mode (K5.1): HelmReleases `istio-base`, `istiod`, `istio-cni`, `ztunnel` from Istio's Helm repository, and `istio-system`'s NetworkPolicies. |
 | `platform/infrastructure/observability/` | Namespace `observability` (K3.8, TRD §14): Loki (StatefulSet), Alloy (DaemonSet), Grafana, with compose's images and their configuration from `deploy/loki`, `deploy/alloy` and `deploy/grafana` (each folder's `kustomization.yaml` makes the ConfigMaps); kube-prometheus-stack (Prometheus, its operator, kube-state-metrics) as a HelmRelease, with PodMonitors for Flux and CloudNativePG. The Flux Kustomization `observability`, after `infra-configs`. |
 | `platform/infrastructure/controllers/` | The operators (cert-manager, CloudNativePG, Strimzi, External Secrets), as HelmReleases of charts pinned in OCI registries (K3.1). |
@@ -276,12 +276,11 @@ from another mesh identity. `data`, `observability` and `partners` stay out:
 a meshed pod reaches them in plaintext on their own ports.
 
 - On the wire, a call between two meshed pods is HBONE: TCP to the callee's
-  port 15008, whatever the service port. Each NetworkPolicy rule between
-  meshed pods lists 15008 next to the app's port, for the same pods on both
-  ends (`netpol.py` judges such a flow on 15008). A rule that opened 15008
-  to more pods would open every port of the callee to them.
-- The Gateways' Envoy pods (namespace `edge`) speak HBONE to their backends
-  with the Gateway's own identity; each may reach only its backend.
+  port 15008, whatever the service port (`netpol.py` judges such a flow on
+  15008). A rule that opens 15008 to a pod opens every port of it, so only
+  the pod's waypoint has one (below).
+- The Gateways' Envoy pods (namespace `edge`) speak HBONE with the
+  Gateway's own identity, to the waypoint of their backend's namespace.
 - A pod can stay out with the label `istio.io/dataplane-mode: none`: the
   negative tests' probes do, because in the mesh a connection is first
   accepted by the pod's own ztunnel, whatever the zone allows.
@@ -289,8 +288,10 @@ a meshed pod reaches them in plaintext on their own ports.
   kind-e2e `core`): Istio's releases Ready and ztunnel on every node; the
   labels and `STRICT`; every running pod of `core` and `money-out` on HBONE
   in `istioctl ztunnel-config workloads`; a probe pod out of the mesh,
-  which the NetworkPolicies let call ledger-api, has its connection reset by
-  ledger-api's ztunnel, while the same probe in the mesh gets an answer; the
+  which a NetworkPolicy the check adds lets call ledger-api, has its
+  connection reset by ledger-api's ztunnel, while the same probe in the
+  mesh gets an answer (since K5.2 the waypoint's 403: its identity is the
+  namespace's default); the
   Gateways Programmed, on the dmz node. `istioctl` is pinned in
   `platform/mise.toml`.
 - istio-cni takes a pod out of ztunnel when its API object is deleted. A
@@ -304,6 +305,59 @@ a meshed pod reaches them in plaintext on their own ports.
 - Inspect: `istioctl ztunnel-config workloads`;
   `kubectl -n istio-system logs -l app=ztunnel` (one access line per
   connection, with both identities).
+
+### Who may call what: waypoints and AuthorizationPolicies (K5.2, TRD §12.3)
+
+ztunnel knows who calls, not what is asked; rules on methods and paths need
+a waypoint, an Envoy per namespace. `core` and `money-out` each have one,
+the Gateway `waypoint` of GatewayClass `istio-waypoint`
+(`platform/infrastructure/configs/local/waypoints.yaml`, platform-owned:
+istiod deploys it on an app node), and their Namespaces carry
+`istio.io/use-waypoint: waypoint`.
+
+- A meshed caller's call to a Service of those namespaces goes to the
+  waypoint (HBONE, 15008), which applies the Service's
+  `AuthorizationPolicy` and passes it on to the pod (HBONE, 15008). A call
+  no rule allows gets `403 RBAC: access denied` from the waypoint and never
+  reaches the pod. The Services a Gateway routes to (iam-api,
+  ledger-console, bank-middleware-c) carry `istio.io/ingress-use-waypoint:
+  "true"`, so the Gateways' calls take the same path.
+- The policies name callers by ServiceAccount (the principal
+  `cluster.local/ns/<ns>/sa/<sa>`) and, where it matters, method and path:
+  `deploy/k8s/base/authorizationpolicies.yaml` (ledger-api: fraud-engine's
+  freeze, payout-adapter's debit and void, MOM's transaction read,
+  ledger-console's reads and its demo's writes; iam-api: the Gateway
+  `public` and ledger-console; ledger-console: the Gateway `ops`),
+  `deploy/k8s/components/money-out/authorizationpolicies.yaml` (the bank
+  middlewares: MOM; bank-middleware-c's `/callbacks/bank-c`: the Gateway
+  `partner`; payout-adapter and MOM: no caller), and the local overlay's
+  load client (`overlays/local/*/load-client.yaml`, ServiceAccount
+  `money-out-check`). Each tenant may write AuthorizationPolicies in its
+  namespace; a Gateway it may not.
+- `waypoint-only` (no `targetRefs`, so ztunnel's, layer 4; a waypoint
+  ignores such a policy) admits only the waypoint's identity to the pods of
+  the namespace: no call goes around the waypoint, even one a NetworkPolicy
+  lets through. Kubelet's probes and `kubectl port-forward` don't pass
+  through ztunnel.
+- The NetworkPolicies follow the same path: callers reach their callee's
+  waypoint on 15008, the waypoint reaches the pods behind it on 15008, and
+  the pods admit only their waypoint (`scripts/k8s/flows.yaml` lists the
+  wire, `netpol.py` checks it).
+- `scripts/k8s/authz.yaml` lists calls by identity, each allowed or denied.
+  `make k8s-lint` runs `scripts/k8s/authz.py`: every Service of a meshed
+  zone has a policy, every rule names existing ServiceAccounts and nothing
+  broader, and each call gets what the file wants. `make k8s-authz`
+  (`scripts/k8s/authz-check.sh`, in nightly-local and kind-e2e `core`)
+  makes each call on the cluster from a k6 pod running as that
+  ServiceAccount (a Gateway's in `edge`, enrolled in the mesh by its pod
+  label), through NetworkPolicies it adds for the run: a denied call must
+  get the waypoint's 403, an allowed one the service's own answer, and a
+  call straight to a pod's address must never be answered.
+- `flux-order.sh` waits for the waypoints to be Available: no Kustomization
+  does (istiod deploys them).
+- Inspect: `kubectl get gateways,authorizationpolicies -A`;
+  `istioctl ztunnel-config services` (the WAYPOINT column);
+  `kubectl -n core logs deployment/waypoint`.
 
 ### Delivery: images follow `main` (K3.5, TRD §13.3)
 
