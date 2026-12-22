@@ -57,6 +57,11 @@ TAIL="${TAIL:-90}"
 [ "$FAULT" = drain ] && TAIL="${TAIL_DRAIN:-240}" # the app pods take a while to come back
 RETRY_FOR="${RETRY_FOR:-180}"
 DURATION="$(( WARMUP + HOLD + TAIL ))s"
+# Clients back off (1, 2, 4, … 16 s, jittered): with a fixed 1 s retry, the
+# drain drill's backlog (every write of an 80 s outage, ~2,500 clients)
+# retried at once when ledger-api came back, and it stayed overloaded for
+# minutes (kind-e2e run 51042381834: OOMKilled, answers after up to 295 s).
+RETRY_BACKOFF_MAX="${RETRY_BACKOFF_MAX:-16}"
 OUT="chaos-results/k8s-$RUN-$FAULT"
 mkdir -p "$OUT"
 PORT="${CHAOS_PORT:-18181}"
@@ -218,7 +223,7 @@ net=(--network host); url="http://127.0.0.1:$PORT"
 k6c="chaos-k6-$RUN"
 docker run --rm --name "$k6c" ${net[@]+"${net[@]}"} --user "$(id -u):$(id -g)" \
   -v "$PWD/$OUT:/results" -v "$PWD/scripts/load:/scripts:ro" \
-  -e LEDGER_URL="$url" -e RUN="$RUN" -e RATE="$RATE" -e ACCOUNTS="$ACCOUNTS" -e DURATION="$DURATION" -e RETRY_FOR="$RETRY_FOR" \
+  -e LEDGER_URL="$url" -e RUN="$RUN" -e RATE="$RATE" -e ACCOUNTS="$ACCOUNTS" -e DURATION="$DURATION" -e RETRY_FOR="$RETRY_FOR" -e RETRY_BACKOFF_MAX="$RETRY_BACKOFF_MAX" \
   "$K6_IMAGE" run --log-format json --log-output file=/results/k6-log.json --summary-export=/results/summary.json \
   /scripts/ledger-chaos.js > "$OUT/k6.txt" 2>&1 &
 k6=$!
@@ -328,6 +333,14 @@ echo "== run $RUN, fault $FAULT on kind, from $t0, k6 exit $k6_exit"
 echo
 echo "== timeline"
 cat "$OUT/timeline.txt"
+echo
+echo "== k6: iterations, dropped (no free VU), most VUs"
+python3 - "$OUT/summary.json" "$RETRY_BACKOFF_MAX" <<'PY' || echo "no summary.json"
+import json, sys
+m = json.load(open(sys.argv[1]))["metrics"]
+g = lambda k, f: m.get(k, {}).get(f, 0)
+print(f"iterations {g('iterations','count'):.0f}, dropped {g('dropped_iterations','count'):.0f}, vus_max {g('vus_max','max') or g('vus_max','value'):.0f}, backoff max {sys.argv[2]} s")
+PY
 echo
 echo "== client vs database vs Kafka"
 python3 scripts/chaos/check.py "$OUT" "$FAULT" || echo fail >> "$OUT/.failed"

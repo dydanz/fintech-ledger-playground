@@ -4,8 +4,11 @@
 //
 // RATE writes/s (60% debit, 40% credit, 1–1,000 IDR) across ACCOUNTS accounts
 // for DURATION. A request that gets a 5xx, no response, or 409
-// request_in_progress is retried with the same Idempotency-Key every second
-// for up to RETRY_FOR, as a payments client would. Every final answer is
+// request_in_progress is retried with the same Idempotency-Key for up to
+// RETRY_FOR, as a payments client would: every second, or with
+// RETRY_BACKOFF_MAX above 1, after 1, 2, 4, … seconds up to that many, each
+// wait jittered down to half (so a backlog of clients doesn't retry in step).
+// Every request is let finish: k6 waits up to RETRY_FOR past DURATION. Every final answer is
 // logged (JSON, source=console) with its key, transaction id, status and
 // signed amount, so run.sh can compare the database with what the client was
 // told: every confirmed transaction exists once, nothing else does, and each
@@ -26,6 +29,7 @@ const ACCOUNTS = parseInt(__ENV.ACCOUNTS || '100');
 const RATE = parseInt(__ENV.RATE || '50');
 const DURATION = __ENV.DURATION || '3m';
 const RETRY_FOR = parseInt(__ENV.RETRY_FOR || '180'); // seconds
+const BACKOFF_MAX = parseFloat(__ENV.RETRY_BACKOFF_MAX || '1'); // seconds
 const FUNDING = 100000000;
 
 if (!RUN) throw new Error('RUN is required (scripts/chaos/run.sh sets it)');
@@ -36,6 +40,9 @@ export const options = {
       executor: 'constant-arrival-rate', rate: RATE, timeUnit: '1s', duration: DURATION,
       // Retrying requests hold their VU: a 60 s outage at 50/s needs ~3,000.
       preAllocatedVUs: RATE, maxVUs: RATE * 80,
+      // A request still retrying when DURATION ends is let finish, so every
+      // transaction in the database had its answer (or the client gave up).
+      gracefulStop: `${RETRY_FOR + 30}s`,
     },
   },
   // Every request ends in a final answer within RETRY_FOR (no loss as seen by
@@ -97,8 +104,15 @@ function send(url, body, key, delta, acct) {
       log({ key, acct, gave_up: true, tries: n, last_status: res.status });
       return null;
     }
-    sleep(1);
+    sleep(backoff(n));
   }
+}
+
+// Seconds to wait after the n-th failed try.
+function backoff(n) {
+  if (BACKOFF_MAX <= 1) return 1;
+  const d = Math.min(BACKOFF_MAX, Math.pow(2, n - 1));
+  return d / 2 + Math.random() * d / 2;
 }
 
 export function setup() {
