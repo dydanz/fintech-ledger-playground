@@ -45,11 +45,6 @@ spec:
       notifications.ledger/commit-status: enabled
   - kind: Kustomization
     name: '*'
-    namespace: partners
-    matchLabels:
-      notifications.ledger/commit-status: enabled
-  - kind: Kustomization
-    name: '*'
     namespace: money-out
     matchLabels:
       notifications.ledger/commit-status: enabled

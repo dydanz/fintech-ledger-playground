@@ -4,7 +4,9 @@
 #   1. every in-cluster target is up (a ready endpoint behind its Service),
 #      so a refused or timed-out connection means the policy, not a stopped
 #      store; rows and targets of a zone that isn't deployed are left out
-#      and named (partners and money-out are off in kind-e2e core). A zone is
+#      and named (money-out is off in kind-e2e core). A bank on the partner
+#      network (K5.3; BANK_SIM_A in the Jobs) is a target when it answers
+#      from the dmz node, the only one with a route to it. A zone is
 #      deployed when its Flux Kustomization is in its namespace (K4.4: the
 #      namespaces themselves are always there); edge is the platform's;
 #   2. the control Job connects: the same probe from namespace default (no
@@ -77,14 +79,26 @@ while read -r job jobns t; do
     echo "skip $job: zone $jobns not deployed (no Flux Kustomization in it)"; continue
   fi
   host=${t%:*}
+  if [ "$host" = BANK_SIM_A ]; then
+    ip=$(kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.bank_sim_a_ip}' 2>/dev/null)
+    dmz=$(kubectl get nodes -l zone=dmz -o jsonpath='{.items[0].metadata.name}')
+    if [ -z "$ip" ]; then
+      echo "skip $job: $t (money-out not deployed: no bank_sim_a_ip)"; continue
+    fi
+    t="$ip:${t##*:}"
+    case "$seen" in *" $t "*) ;; *) seen="$seen $t "
+    check "bank-sim-a $t answers from the dmz node $dmz" \
+      '[ "$(docker exec "$dmz" curl -s -m 5 -o /dev/null -w "%{http_code}" "http://$t/_sim/calls" 2>/dev/null)" = 200 ]' ;;
+    esac
+  fi
   case "$host" in
     *.svc.cluster.local)
       svc=${host%%.*}; rest=${host#*.}; ns=${rest%%.*}
-      # partners and money-out are optional (MONEY_OUT=0); the zones' own
-      # stores and services must be there.
+      # money-out is optional (MONEY_OUT=0); the zones' own stores and
+      # services must be there.
       if ! kubectl -n "$ns" get service "$svc" >/dev/null 2>&1; then
         case "$ns" in
-          partners|money-out) echo "skip $job: $t (money-out not deployed)"; continue ;;
+          money-out) echo "skip $job: $t (money-out not deployed)"; continue ;;
           *) echo "FAIL $job: $t: no Service $ns/$svc"; fail=1; continue ;;
         esac
       fi

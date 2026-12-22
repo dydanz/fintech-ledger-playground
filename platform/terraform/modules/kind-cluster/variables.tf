@@ -66,3 +66,22 @@ variable "data_ports" {
     error_message = "data_ports: node_port in 30000-32767 (NodePort range), host_port above 1024."
   }
 }
+
+variable "partner_network" {
+  description = "The partner network (TRD §11.5, plan K5.3): a Docker bridge network for the bank simulators, with only the dmz node attached, at dmz_ip. Docker drops traffic between bridge networks, so the app and data nodes have no route to it. The egress waypoint on the dmz node is the only way out to the banks, and bank C's callbacks come in at dmz_ip. null: none."
+  type = object({
+    name   = string
+    cidr   = string
+    dmz_ip = string
+  })
+  default = {
+    name   = "partners"
+    cidr   = "172.29.0.0/24"
+    dmz_ip = "172.29.0.2"
+  }
+
+  validation {
+    condition     = var.partner_network == null || (can(cidrnetmask(var.partner_network.cidr)) && can(cidrhost("${var.partner_network.dmz_ip}/32", 0)) && cidrhost(var.partner_network.cidr, 0) == cidrhost("${var.partner_network.dmz_ip}/${split("/", var.partner_network.cidr)[1]}", 0))
+    error_message = "partner_network: cidr an IPv4 range, dmz_ip an address inside it."
+  }
+}

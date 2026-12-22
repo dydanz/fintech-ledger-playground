@@ -10,8 +10,15 @@ and the ci overlays, the platform's folders) and checks:
   tenants) and has the policy waypoint-only: no targetRefs (ztunnel's, layer
   4), ALLOW from the waypoint's identity alone;
 - every other AuthorizationPolicy is ALLOW, has no selector, and targets
-  Services (targetRefs) of a namespace with a waypoint, which exist: a
-  policy the waypoint doesn't apply protects nothing;
+  Services (targetRefs) of a namespace with a waypoint, or ServiceEntries
+  bound to a waypoint, which exist: a policy the waypoint doesn't apply
+  protects nothing;
+- the egress gateway (K5.3): a waypoint its namespace doesn't use (edge's
+  `egress`) is there for ServiceEntries: each ServiceEntry is MESH_EXTERNAL
+  and labelled istio.io/use-waypoint with a waypoint of its namespace (else
+  ztunnel sends the call straight out, past every policy), each such
+  waypoint has a ServiceEntry, and each ServiceEntry is the target of a
+  policy (else any meshed pod reaches that bank);
 - every rule names its callers by principal (cluster.local/ns/<ns>/sa/<sa>),
   no wildcard, of a ServiceAccount that exists (rendered, a Gateway's Envoy
   <gateway>-istio, a waypoint, or a namespace's default), and nothing else
@@ -26,8 +33,8 @@ and the ci overlays, the platform's folders) and checks:
   refuses it);
 - every row of scripts/k8s/authz.yaml gets what it wants. A row `via: pod`
   goes around the waypoint: only the waypoint's identity passes
-  waypoint-only. A row whose caller or Service the set doesn't render is
-  skipped.
+  waypoint-only. A row's target is a Service, or a ServiceEntry by name. A
+  row whose caller or target the set doesn't render is skipped.
 
 Paths as Istio matches them, without the query: exact, a prefix `x*`, a
 suffix `*x`, `*`, and templates with {*} (one segment) and {**} (the rest).
@@ -94,14 +101,21 @@ def check(name, dirs, rows, ns_labels, verbose):
     errors = []
     services = {(o["metadata"]["namespace"], o["metadata"]["name"]): o for o in objs if o["kind"] == "Service"}
     accounts = {(o["metadata"]["namespace"], o["metadata"]["name"]) for o in objs if o["kind"] == "ServiceAccount"}
-    waypoints, gateways = {}, {}
+    entries = {(o["metadata"]["namespace"], o["metadata"]["name"]): o for o in objs if o["kind"] == "ServiceEntry"}
+    waypoints, gateways, egress = {}, {}, set()
     for o in objs:
         if o["kind"] != "Gateway":
             continue
         ns, n, cls = o["metadata"]["namespace"], o["metadata"]["name"], o["spec"].get("gatewayClassName")
         if cls == "istio-waypoint":
-            waypoints[ns] = n
             accounts.add((ns, n))
+            # A waypoint for ServiceEntries (the egress gateway, K5.3), or
+            # its namespace's (K5.2).
+            if any(ens == ns and (e["metadata"].get("labels") or {}).get("istio.io/use-waypoint") == n
+                   for (ens, _), e in entries.items()):
+                egress.add((ns, n))
+            else:
+                waypoints[ns] = n
         elif cls == "istio":
             gateways[(ns, n)] = o
             accounts.add((ns, f"{n}-istio"))
@@ -119,6 +133,14 @@ def check(name, dirs, rows, ns_labels, verbose):
             errors.append(f"namespace {ns}: want one policy without targetRefs, ALLOW from its waypoint "
                           f"{ns}/{wp} only (waypoint-only); found {[p['metadata']['name'] for p in l4]}")
 
+    for (ns, en), e in sorted(entries.items()):
+        wp = (e["metadata"].get("labels") or {}).get("istio.io/use-waypoint")
+        if e["spec"].get("location") != "MESH_EXTERNAL":
+            errors.append(f"ServiceEntry {ns}/{en}: location {e['spec'].get('location')}, want MESH_EXTERNAL")
+        if (ns, wp) not in egress:
+            errors.append(f"ServiceEntry {ns}/{en}: istio.io/use-waypoint {wp!r} isn't a waypoint of {ns}, so "
+                          f"ztunnel sends its calls straight out, past every policy")
+
     by_service, covered = {}, set()
     for p in policies:
         ns, pn = p["metadata"]["namespace"], p["metadata"]["name"]
@@ -132,8 +154,17 @@ def check(name, dirs, rows, ns_labels, verbose):
         if not refs and ns not in waypoints:
             errors.append(f"{where}: no targetRefs, in a namespace without a waypoint")
         for kind, group, tn in refs:
-            if kind != "Service" or group != "":
-                errors.append(f"{where}: targets {kind}.{group}/{tn}, want Services")
+            if kind == "ServiceEntry" and group == "networking.istio.io":
+                e = entries.get((ns, tn))
+                if e is None:
+                    errors.append(f"{where}: targets ServiceEntry {ns}/{tn}, which isn't rendered")
+                elif (ns, (e["metadata"].get("labels") or {}).get("istio.io/use-waypoint")) not in egress:
+                    errors.append(f"{where}: targets ServiceEntry {ns}/{tn}, which no waypoint applies it to")
+                else:
+                    by_service.setdefault((ns, tn), []).append(p)
+                    covered.add((ns, tn))
+            elif kind != "Service" or group != "":
+                errors.append(f"{where}: targets {kind}.{group}/{tn}, want Services or ServiceEntries")
             elif (ns, tn) not in services:
                 errors.append(f"{where}: targets Service {ns}/{tn}, which isn't rendered")
             elif ns not in waypoints:
@@ -159,6 +190,13 @@ def check(name, dirs, rows, ns_labels, verbose):
             if r.get("when"):
                 errors.append(f"{where}: rule {i}: `when` isn't checked here; add it to authz.py first")
 
+    for (ns, en) in sorted(entries):
+        if (ns, en) not in covered:
+            errors.append(f"ServiceEntry {ns}/{en}: no AuthorizationPolicy targets it, so any meshed pod "
+                          f"reaches it through the waypoint")
+    for (ns, wp) in sorted(egress):
+        if not any(k[0] == ns for k in covered if k in entries):
+            errors.append(f"waypoint {ns}/{wp}: no policy on its ServiceEntries")
     for (ns, sn) in sorted(services):
         if ns in waypoints and (ns, sn) not in covered:
             errors.append(f"Service {ns}/{sn}: no AuthorizationPolicy but a test client's targets it, so every "
@@ -184,7 +222,7 @@ def check(name, dirs, rows, ns_labels, verbose):
         cns, csa = row["as"].split("/")
         sns, rest = row["to"].split("/")
         sname = rest.split(":")[0]
-        if (cns, csa) not in accounts or (sns, sname) not in services:
+        if (cns, csa) not in accounts or ((sns, sname) not in services and (sns, sname) not in entries):
             skipped += 1
             lines.append(f"     skip {row['as']} -> {row['to']}: not in this set")
             continue
@@ -202,7 +240,8 @@ def check(name, dirs, rows, ns_labels, verbose):
     for e in errors:
         print(f"FAIL {name}: {e}")
     print(f"{'ok  ' if not errors else 'FAIL'} {name}: {len(policies)} AuthorizationPolicies, waypoints in "
-          f"{', '.join(sorted(waypoints)) or 'none'}, {len(covered)} Services covered, "
+          f"{', '.join(sorted(waypoints)) or 'none'}, egress {', '.join(f'{a}/{b}' for a, b in sorted(egress)) or 'none'}, "
+          f"{len(covered)} Services and ServiceEntries covered, "
           f"{done} calls as authz.yaml wants them ({skipped} skipped)")
     if verbose:
         print("\n".join(lines))

@@ -22,10 +22,12 @@ Endpoints are the rendered workloads (their pod labels and container ports),
 plus what the manifests don't render as pods: the operators' pods (CNPG's
 instances, Strimzi's brokers and entity operator, kube-prometheus-stack's
 pods), the controllers in the platform namespaces, a probe pod in each zone
-(no labels but its name), kube-dns, and three addresses: a kind node
+(no labels but its name), kube-dns, and four addresses: a kind node
 (172.18.0.5: the Gateways and the host's NodePorts arrive from one; its
-kubelet listens on 10250), the API server (172.18.0.2:6443) and the
-internet (1.1.1.1:443).
+kubelet listens on 10250), the API server (172.18.0.2:6443), the internet
+(1.1.1.1:443), and a bank on the partner network (bank-sim, 172.29.0.11:8090,
+K5.3: the egress waypoint reaches it, and it calls the Gateway partner
+back).
 
 Strimzi's own NetworkPolicies (it generates them from the Kafka resource)
 are modelled from the rendered Kafka: one per listener (its
@@ -54,6 +56,7 @@ Needs kustomize on PATH (or $KUSTOMIZE) and PyYAML.
 import fnmatch
 import ipaddress
 import os
+import re
 import subprocess
 import sys
 
@@ -64,17 +67,25 @@ ZONES = {"edge", "core", "money-out", "data", "observability", "istio-system"}
 HBONE = 15008
 TENANTS = "platform/clusters/local/tenants"
 KIND_NODE_CIDR = "172.18.0.0/16"  # what Terraform passes on a runner; any range works
+# What Flux substitutes from flux-runtime-info (Terraform, envs/local): the
+# kind network, the partner network (K5.3: kind-cluster's partner_network,
+# partner-banks' addresses). A variable not here takes its default.
+FLUX_VARS = {"kind_node_cidr": KIND_NODE_CIDR, "partner_cidr": "172.29.0.0/24", "partner_dmz_ip": "172.29.0.2",
+             "bank_sim_a_ip": "172.29.0.11", "bank_sim_b_ip": "172.29.0.12", "bank_sim_c_ip": "172.29.0.13",
+             "bank_sim_d_ip": "172.29.0.14"}
 SETS = {
     "local": ["deploy/k8s/overlays/local/core", "deploy/k8s/overlays/local/money-out",
-              "deploy/k8s/overlays/local/partners", "deploy/k8s/overlays/local/migrations",
+              "deploy/k8s/overlays/local/migrations",
               "deploy/k8s/overlays/local/data", "platform/infrastructure/observability",
               "platform/infrastructure/configs/local", "platform/infrastructure/controllers"],
     "ci": ["deploy/k8s/overlays/ci/core", "deploy/k8s/overlays/ci/money-out",
-           "deploy/k8s/overlays/ci/partners", "deploy/k8s/overlays/ci/migrations",
+           "deploy/k8s/overlays/ci/migrations",
            "deploy/k8s/overlays/local/data", "platform/infrastructure/observability",
            "platform/infrastructure/configs/local", "platform/infrastructure/controllers"],
 }
-ADDRESSES = {"node": ("172.18.0.5", [10250]), "api-server": ("172.18.0.2", [6443]), "internet": ("1.1.1.1", [443])}
+ADDRESSES = {"node": ("172.18.0.5", [10250]), "api-server": ("172.18.0.2", [6443]), "internet": ("1.1.1.1", [443]),
+             "bank-sim": ("172.29.0.11", [8090])}
+SOURCES = ("node", "bank-sim")  # the addresses that also open connections
 
 
 class Pod:
@@ -101,7 +112,7 @@ def render(d):
     kustomize = os.environ.get("KUSTOMIZE", "kustomize")
     out = subprocess.run([kustomize, "build", d], cwd=ROOT, capture_output=True, text=True, check=True)
     # What Flux substitutes from flux-runtime-info.
-    text = out.stdout.replace("${kind_node_cidr:=127.0.0.1/32}", KIND_NODE_CIDR)
+    text = re.sub(r"\$\{([a-z_]+):=([^}]*)\}", lambda m: FLUX_VARS.get(m.group(1), m.group(2)), out.stdout)
     return [x for x in yaml.safe_load_all(text) if x]
 
 
@@ -344,7 +355,7 @@ def check(name, dirs, expected, each, denials, mesh, verbose):
                     if "ipBlock" in peer and ipaddress.ip_network(peer["ipBlock"]["cidr"]).overlaps(pod_net):
                         errors.append(f"{p['metadata']['namespace']}/{p['metadata']['name']}: ipBlock overlaps the pod network")
     addrs = [Addr(n, ip, ports) for n, (ip, ports) in ADDRESSES.items()]
-    srcs, dsts = pods + [a for a in addrs if a.name == "node"], pods + [a for a in addrs if a.ports]
+    srcs, dsts = pods + [a for a in addrs if a.name in SOURCES], pods + [a for a in addrs if a.ports]
     flows = set()
     for s in srcs:
         for d in dsts:

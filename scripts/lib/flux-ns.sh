@@ -6,7 +6,6 @@ ks_ns() {
   case "$1" in
     data) echo data ;;
     migrations|apps-core) echo core ;;
-    partners) echo partners ;;
     apps-money-out) echo money-out ;;
     *) echo flux-system ;;
   esac

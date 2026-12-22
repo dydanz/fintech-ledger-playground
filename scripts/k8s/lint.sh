@@ -72,22 +72,31 @@ python3 scripts/k8s/secret-classes.py || fail=1
 echo "== image automation (the ResourceSet apps rendered offline, K3.5)"
 CRD_SCHEMAS="$CRD_SCHEMAS" K8S_VERSION="$K8S_VERSION" python3 scripts/k8s/render-apps.py || fail=1
 
-echo "== partner Gateway address (K3.6, K5.1)"
-# The Gateway partner's LoadBalancer Service is partner-istio (GatewayClass
-# istio, K5.1); cloud-provider-kind names its Envoy container
-# kindccm-<the first 12 hex digits of sha256("<cluster>/<namespace>/<service>")>;
-# bank-sim-c calls bank-middleware-c back through it
-# (deploy/k8s/overlays/local/money-out).
-cluster=$(sed -nE 's/^ *name *= *"([a-z0-9-]+)".*/\1/p' platform/terraform/envs/local/main.tf | head -1)
-want="kindccm-$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "$cluster/edge/partner-istio")"
+echo "== partner Gateway address (K3.6, K5.3)"
+# bank-sim-c, a container on the partner network, calls bank-middleware-c
+# back through the Gateway partner's NodePort on the dmz node's partner
+# address (deploy/k8s/overlays/local/money-out): the URL's port must be the
+# NodePort gateway-partner pins, its host Flux's partner_dmz_ip, which
+# apps-money-out substitutes and Terraform sets (envs/local).
 got=$(kustomize build deploy/k8s/overlays/local/money-out | python3 -c 'import sys,yaml
 for d in yaml.safe_load_all(sys.stdin):
     if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "bank-middleware-c":
         print(d["data"]["BANK_C_CALLBACK_BASE_URL"])')
-if [ "$got" = "http://$want/callbacks/bank-c" ]; then
-  echo "ok   BANK_C_CALLBACK_BASE_URL $got (cluster $cluster, Service edge/partner-istio)"
+np=$(python3 -c 'import sys,yaml
+d=yaml.safe_load(open(sys.argv[1]))
+print(yaml.safe_load(d["data"]["service"])["spec"]["ports"][0]["nodePort"])' platform/infrastructure/configs/local/edge/gateway-partner.yaml)
+want="http://\${partner_dmz_ip:=192.0.2.2}:$np/callbacks/bank-c"
+if [ "$got" = "$want" ]; then
+  echo "ok   BANK_C_CALLBACK_BASE_URL $got (gateway-partner nodePort $np)"
 else
-  echo "FAIL BANK_C_CALLBACK_BASE_URL is $got, want http://$want/callbacks/bank-c (cluster $cluster)"; fail=1
+  echo "FAIL BANK_C_CALLBACK_BASE_URL is $got, want $want"; fail=1
+fi
+# shellcheck disable=SC2016  # a literal Flux variable
+if grep -q 'partner_dmz_ip: "\${partner_dmz_ip:=192.0.2.2}"' platform/clusters/local/apps.yaml \
+   && grep -q 'partner_dmz_ip *= module.cluster.partner_network.dmz_ip' platform/terraform/envs/local/main.tf; then
+  echo "ok   partner_dmz_ip: Terraform sets it, apps-money-out substitutes it"
+else
+  echo "FAIL partner_dmz_ip not set by platform/terraform/envs/local or not substituted by apps-money-out"; fail=1
 fi
 
 echo "== zones (K4.1)"

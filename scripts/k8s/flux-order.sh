@@ -2,14 +2,14 @@
 # Checks the reconciliation order on a cluster Flux deployed (plan K3.1,
 # K3.4, K3.6, K4.5, TRD §7.3): infra-controllers → policies →
 # infra-configs → data → migrations → apps-core, and with money_out enabled
-# (flux-runtime-info) infra-configs → partners → apps-money-out after
-# apps-core.
+# (flux-runtime-info) apps-money-out after apps-core. The bank simulators
+# are containers on the partner network since K5.3 (no Kustomization).
 #   1. waits until apps-core (and apps-money-out) is Ready (WAIT, default
 #      20m), then every step of the chain must be Ready;
 #   2. each step's first object was created after the step before it first
 #      became Ready: the first object is one only that step applies
 #      (ClusterPolicy disallow-latest, namespace edge, namespace data, namespace core, Deployment
-#      core/iam-api, namespace partners, Deployment money-out/payout-adapter),
+#      core/iam-api, Deployment money-out/payout-adapter),
 #      and "first Ready" is the earliest firstReconciled of the step's
 #      status.history entries with status ReconciliationSucceeded, or its
 #      earliest ReconciliationSucceeded event if that is earlier (the Ready
@@ -58,7 +58,7 @@ echo "waited ${SECONDS}s"
 flux get kustomizations -A
 
 chain=(infra-controllers policies infra-configs data migrations apps-core)
-[ "$last" = apps-money-out ] && chain+=(partners apps-money-out)
+[ "$last" = apps-money-out ] && chain+=(apps-money-out)
 for k in "${chain[@]}"; do check "$k Ready" '[ "$(ready "$k")" = True ]'; done
 
 # The waypoints (K5.2): istiod deploys their Envoy for infra-configs'
@@ -81,9 +81,7 @@ rows=("policies infra-controllers clusterpolicy disallow-latest"
       "migrations data -n core serviceaccount migrations"
       "apps-core migrations -n core deployment iam-api")
 [ "$last" = apps-money-out ] && rows+=(
-      "partners infra-configs -n partners deployment bank-sim-a"
-      "apps-money-out apps-core -n money-out deployment payout-adapter"
-      "apps-money-out partners -n money-out deployment payout-adapter")
+      "apps-money-out apps-core -n money-out deployment payout-adapter")
 printf '%-18s %-22s %-22s\n' STEP "BEFORE FIRST READY" "FIRST OBJECT CREATED"
 for r in "${rows[@]}"; do
   read -r step before rest <<<"$r"

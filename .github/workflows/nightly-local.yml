@@ -199,6 +199,9 @@ jobs:
     - name: Who may call what (TRD §12.3, AuthorizationPolicies on the waypoints; a wrong identity gets 403)
       run: make k8s-authz
 
+    - name: The way to the banks (TRD §11.4, §11.5; egress gateway, partner network)
+      run: make k8s-egress
+
     - name: Zone tenants confined (TRD §7.4, each zone's Kustomization writes only in its namespace)
       run: make k8s-tenant-confined
 
@@ -240,9 +243,9 @@ jobs:
         kubectl get clustersecretstores,externalsecrets -A -o wide > .local/nightly/externalsecrets.txt 2>&1 || true
         kubectl -n flux-operator-bootstrap logs job/flux-operator-bootstrap > .local/nightly/bootstrap-job.log 2>&1 || true
         cp .local/*.log .local/nightly/ 2>/dev/null || true
-        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/k8s-authz .local/nightly/ 2>/dev/null || true
+        cp -r .local/k8s-smoke .local/observability .local/k8s-it .local/migrations-rerun .local/image-automation .local/money-out-check .local/prune-keeps-state .local/k8s-negative .local/tenant-confined .local/admission .local/k8s-ambient .local/k8s-authz .local/k8s-egress .local/nightly/ 2>/dev/null || true
         # Also in the job log: the artifact can't always be fetched.
-        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out partners observability; do
+        for ns in flux-operator-bootstrap flux-system local-secrets external-secrets data core money-out edge observability; do
           echo "::group::$ns: pods and events"
           kubectl -n "$ns" get pods -o wide || true
           kubectl -n "$ns" get events --sort-by=.lastTimestamp | tail -40 || true
@@ -263,7 +266,10 @@ jobs:
         kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data}{"\n"}' || true
         cat .local/money-out-check/outcome.txt .local/money-out-check/gateway.txt 2>/dev/null || true
         kubectl -n money-out logs -l app.kubernetes.io/part-of=fintech-ledger --all-containers --prefix --tail=30 || true
-        kubectl -n partners logs -l app.kubernetes.io/part-of=fintech-ledger --all-containers --prefix --tail=20 || true
+        for c in $(docker ps -a --filter label=io.x-k8s.kind.cluster=ledger --filter label=app.kubernetes.io/name --format '{{.Names}}'); do
+          echo "-- $c"; docker logs --tail 20 "$c" 2>&1 || true
+        done
+        kubectl -n edge logs deployment/egress --tail=30 || true
         kubectl -n edge get gateways,httproutes -A -o wide 2>/dev/null || kubectl get gateways,httproutes -A -o wide || true
         echo "::endgroup::"
         echo "::group::observability"

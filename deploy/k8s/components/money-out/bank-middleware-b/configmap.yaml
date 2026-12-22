@@ -1,5 +1,7 @@
-# bank-middleware-b's non-secret settings (TRD §8.3): compose's values; the bank is bank-sim-b in namespace
-# partners (plan amendment 3, until K5.3).
+# bank-middleware-b's non-secret settings (TRD §8.3): compose's values; the bank is bank-sim-b, a container on
+# the partner network, reached by its ServiceEntry's host through the egress
+# gateway (platform/infrastructure/configs/local/edge/egress.yaml, K5.3). A
+# cloud overlay names the real bank's host.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,7 +14,7 @@ data:
   BMW_NAME: bank-middleware-b
   BMW_HTTP_ADDR: ':8086'
   MOM_PUBLIC_KEYS_FILE: /keys/mom-public.keys
-  BANK_B_BASE_URL: http://bank-sim-b.partners.svc.cluster.local:8090
+  BANK_B_BASE_URL: http://bank-sim-b.partners.internal:8090
   BANK_B_CLIENT_ID: bank-middleware-b
   BANK_B_CORPORATE_ID: CORPAGG01
   BANK_B_SOURCE_ACCOUNT: '0201245680'

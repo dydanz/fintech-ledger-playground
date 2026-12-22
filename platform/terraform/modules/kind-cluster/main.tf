@@ -117,6 +117,58 @@ resource "docker_container" "registry" {
   depends_on = [kind_cluster.this]
 }
 
+# The partner network (TRD §11.5, plan K5.3): only the dmz node is attached,
+# at a fixed address (bank C's callbacks come in at it, on the partner
+# Gateway's NodePort). Docker drops forwarding between bridge networks, so
+# the other nodes, and every pod on them, have no route to the banks; only
+# the egress waypoint on the dmz node does. Probe #271: true on a runner's
+# Docker 28; Docker Desktop is checked at the end-of-K5 gate.
+resource "docker_network" "partners" {
+  count = var.partner_network == null ? 0 : 1
+
+  name = var.partner_network.name
+  ipam_config {
+    subnet = var.partner_network.cidr
+  }
+
+  labels {
+    label = "io.x-k8s.kind.cluster"
+    value = var.name
+  }
+}
+
+# kind has no setting for a node's second network: docker network connect,
+# and a disconnect before the network goes on destroy (Docker refuses to
+# remove a network with endpoints).
+resource "terraform_data" "partners_dmz" {
+  count = var.partner_network == null ? 0 : 1
+
+  triggers_replace = [kind_cluster.this.id, docker_network.partners[0].id]
+  input            = docker_network.partners[0].name
+
+  # The node labelled zone=dmz (its container has the node's name).
+  provisioner "local-exec" {
+    interpreter = ["/bin/sh", "-c"]
+    environment = {
+      KUBECONFIG = kind_cluster.this.kubeconfig_path
+    }
+    command = <<-SH
+      set -e
+      node=$(kubectl --context ${local.context} get nodes -l zone=dmz -o jsonpath='{.items[0].metadata.name}')
+      [ -n "$node" ] || { echo "no node labelled zone=dmz" >&2; exit 1; }
+      docker network connect --ip ${var.partner_network.dmz_ip} ${self.input} "$node"
+    SH
+  }
+
+  provisioner "local-exec" {
+    when        = destroy
+    interpreter = ["/bin/sh", "-c"]
+    command     = "for c in $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' ${self.input} 2>/dev/null); do docker network disconnect -f ${self.input} \"$c\" 2>/dev/null || true; done"
+  }
+
+  depends_on = [terraform_data.ready]
+}
+
 # The kind network's IPv4 range, for the NetworkPolicies (K4.2): traffic from
 # outside the pod network reaches the pods from a node's address on it.
 # cloud-provider-kind's Gateway proxies arrive from the control-plane node and

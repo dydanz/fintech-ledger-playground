@@ -12,8 +12,9 @@
 # Routes attach only from the namespace that owns the service: `core` for
 # public and ops, `money-out` for partner (bank-middleware-c's callback path,
 # K3.6). Each HTTPRoute lives next to its Service, so no ReferenceGrant is
-# needed. Locally the banks reach `partner` from namespace partners by the
-# load balancer container's name (deploy/k8s/overlays/local/money-out).
+# needed. Locally the banks, containers on the partner network (K5.3), reach
+# `partner` on its NodePort on the dmz node (configs/local/edge/
+# gateway-partner.yaml, deploy/k8s/overlays/local/money-out).
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:

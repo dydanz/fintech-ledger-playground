@@ -3,7 +3,9 @@
 # leftover and exits 1; prints nothing and exits 0 when the machine is clean.
 #   - no container on Docker's `kind` network (nodes, registry,
 #     cloud-provider-kind and its load-balancer proxies all join it);
-#   - no ledger-* container, no proxy labelled for the ledger cluster;
+#   - no ledger-* container (the bank simulators too, K5.3), no proxy
+#     labelled for the ledger cluster;
+#   - no Docker network labelled for the cluster (the partner network, K5.3);
 #   - no kind-ledger context in the repository's kubeconfig (nor in
 #     ~/.kube/config, which nothing here should ever touch);
 #   - no resource in envs/local's state.
@@ -22,6 +24,8 @@ while read -r c; do [ -n "$c" ] && left+=("container: $c"); done \
   < <(docker ps -a --format '{{.Names}}' | grep -E "^${cluster}-")
 while read -r c; do [ -n "$c" ] && left+=("load-balancer proxy: $c"); done \
   < <(docker ps -a --filter "label=io.x-k8s.cloud-provider-kind.cluster=$cluster" --format '{{.Names}}')
+while read -r n; do [ -n "$n" ] && left+=("network: $n"); done \
+  < <(docker network ls --filter "label=io.x-k8s.kind.cluster=$cluster" --format '{{.Name}}')
 for kc in .local/kubeconfig "$HOME/.kube/config"; do
   [ -f "$kc" ] || continue
   if KUBECONFIG="$kc" kubectl config get-contexts -o name 2>/dev/null | grep -qx "kind-$cluster"; then

@@ -19,7 +19,7 @@
 # stay unhandled for 10 s (status.lastHandledForceAt is set only by a scan;
 # lastHandledReconcileAt is set even when reconciliation is disabled), and waits for what the providers last exported to be
 # rolled out: the ResourceSet apps reconciled, every Kustomization Ready on
-# its current generation, every Deployment in core, money-out and partners
+# its current generation, every Deployment in core and money-out
 # rolled out (a merge just before the hold may still be rolling). release
 # removes the annotation and forces a scan. pins (the rollback pins) is
 # never held. SETTLE_TIMEOUT (default 600 s) bounds the wait for the
@@ -74,7 +74,7 @@ case "${1:-}" in
     kubectl -n flux-system wait --for=condition=Ready resourceset/apps --timeout=5m >/dev/null 2>&1 || { echo "FAIL ResourceSet apps not Ready"; fail=1; }
     until [ -z "$(unsettled)" ] || [ "$SECONDS" -gt "${SETTLE_TIMEOUT:-600}" ]; do sleep 5; done
     [ -z "$(unsettled)" ] || { echo "FAIL Kustomizations not Ready on their generation: $(unsettled | tr '\n' ' ')"; fail=1; }
-    for ns in core money-out partners; do
+    for ns in core money-out; do
       for d in $(kubectl -n "$ns" get deployments -o name 2>/dev/null); do
         kubectl -n "$ns" rollout status "$d" --timeout=5m >/dev/null 2>&1 || { echo "FAIL $ns/${d#*/} not rolled out"; fail=1; }
       done

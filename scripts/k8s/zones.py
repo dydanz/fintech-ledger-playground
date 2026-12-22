@@ -5,12 +5,12 @@ Over every overlay of deploy/k8s/overlays/*/* and the platform folders that
 hold zone namespaces (platform/infrastructure/observability, configs/local,
 and from K4.4 platform/clusters/local/tenants, which owns the app zones'):
 
-1. Each zone namespace (edge, core, money-out, data, observability, and
-   partners while the bank simulators are in the cluster) is declared by
+1. Each zone namespace (edge, core, money-out, data, observability; the
+   bank simulators left the cluster for the partner network in K5.3) is declared by
    the platform folders, and every declaration enforces, warns and audits Pod
    Security restricted.
 2. Every pod template (Deployment, StatefulSet, Job) in an app-zone
-   namespace (core, money-out, observability, partners) selects the nodes
+   namespace (core, money-out, observability) selects the nodes
    labelled zone=app and tolerates no zone taint; in data it selects
    zone=data and tolerates the data taint. DaemonSets (Alloy) are left out:
    they run on every node.
@@ -34,7 +34,7 @@ import sys
 import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-APP = {"core", "money-out", "observability", "partners"}
+APP = {"core", "money-out", "observability"}
 DATA = {"data"}
 ZONES = {"edge"} | APP | DATA
 PSA = {f"pod-security.kubernetes.io/{m}": "restricted" for m in ("enforce", "warn", "audit")}

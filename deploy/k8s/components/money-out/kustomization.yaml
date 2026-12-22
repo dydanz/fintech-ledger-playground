@@ -7,7 +7,8 @@
 # What it needs and doesn't own, so switching it off keeps it: the money_out
 # database and the five money-out topics (deploy/k8s/data, prune disabled),
 # MOM's and payout's schemas (deploy/k8s/migrations), and the banks
-# (deploy/k8s/partners-sim locally; real banks in the cloud).
+# (containers on the partner network locally, Terraform module partner-banks,
+# reached through the egress gateway; real banks in the cloud).
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:

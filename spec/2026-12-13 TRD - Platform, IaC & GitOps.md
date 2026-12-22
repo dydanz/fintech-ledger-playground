@@ -332,7 +332,7 @@ The compose one-shots become Kubernetes Jobs in the `migrations` step: `migrate-
 | payout-adapter | `money-out` | 2 | HTTP | None |
 | money-out-middleware | `money-out` | 2 | HTTP | None |
 | bank-middleware-a…d | `money-out` | 1 each (§16 R7) | HTTP | bank-middleware-c's callback path on Gateway `partner` |
-| bank-sim-a…d | outside the cluster (§11.5); *(plan)* namespace `partners` in the cluster until phase 5 | 1 each | Docker | Partner network only |
+| bank-sim-a…d | outside the cluster (§11.5): Docker containers on the partner network, run by Terraform *(plan, K5.3)* | 1 each | Docker | Partner network only |
 
 Exec probes work on distroless images: the kubelet runs `/app healthcheck` directly, with no shell.
 
@@ -465,6 +465,8 @@ Namespace-level rules are the first step; phase 4 narrows them to pod selectors 
 
 Only the money-out zone leaves the cluster, and only through the egress gateway in `edge` (phase 5), which allows the four bank endpoints and nothing else. Until phase 5, an egress NetworkPolicy on `money-out` limits it to the partner network's address range.
 
+*(plan, K5.3)* The egress gateway is an Istio waypoint `egress` in `edge`, on the dmz node. Each bank is a `ServiceEntry` (`bank-sim-a.partners.internal` …, `MESH_EXTERNAL`, a static address on the partner network) bound to that waypoint, and an `AuthorizationPolicy` on each admits only its bank middleware's identity. The bank middlewares' NetworkPolicy allows only the waypoint; the waypoint's allows only the partner range on the banks' port. A call to a bank's address that skips the name times out, and a pod outside the mesh can't resolve the name (`make k8s-egress`).
+
 ### 11.5 The partner network
 
 One real network boundary on a laptop:
@@ -475,9 +477,9 @@ docker network create partners
 docker network connect partners ledger-worker      # the DMZ node only
 ```
 
-Docker blocks traffic between separate bridge networks, so only pods on the DMZ node (where the egress gateway runs) have a route to the banks; a policy mistake elsewhere can't open one. bank-sim-c reaches the `partner` Gateway through its published port, as a real bank reaches a public endpoint.
+Docker blocks traffic between separate bridge networks, so only pods on the DMZ node (where the egress gateway runs) have a route to the banks; a policy mistake elsewhere can't open one. bank-sim-c reaches the `partner` Gateway on the DMZ node's partner address, as a real bank reaches a public endpoint. *(plan, K5.3: not through cloud-provider-kind's published port, which is bound on the host at a port that changes every run, but through a fixed NodePort, 31880, set in the `partner` Gateway's `parametersRef` ConfigMap; the network, the node's address and the sims are Terraform's, in the modules `kind-cluster` and `partner-banks`.)*
 
-**To verify in phase 5:** this hasn't been tested on Docker Desktop's or OrbStack's VM networking. The check is a `curl` from a pod on the app node, which must fail.
+**To verify in phase 5:** this hasn't been tested on Docker Desktop's or OrbStack's VM networking. The check is a `curl` from a pod on the app node, which must fail. *(plan, K5.3: verified on GitHub's Ubuntu runners (Docker 28) by the probe on PR #271 and by `make k8s-egress` on every cluster run: the app and control-plane nodes can't reach the partner subnet, the DMZ node can, and the NodePort answers from the partner network on the DMZ node only. Docker Desktop on the Mac is checked at the end-of-K5 gate.)*
 
 ### 11.6 Negative tests
 

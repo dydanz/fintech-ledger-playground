@@ -1,7 +1,10 @@
 # The Gateways in namespace `edge` (K5.1: GatewayClass istio). On kind their
 # Envoy pods run on the dmz node (TRD §5.2), whose taint they tolerate: the
 # ConfigMap gateway-dmz, which every Gateway names as its infrastructure
-# parameters (istiod merges it into the Deployment it generates).
+# parameters (istiod merges it into the Deployment it generates); the
+# Gateway `partner` names gateway-partner, which also pins its NodePort, and
+# the egress waypoint (egress.yaml, K5.3) runs there too, the only node on
+# the partner network.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: edge
@@ -9,6 +12,8 @@ resources:
 - namespace.yaml
 - networkpolicies.yaml
 - gateway-dmz.yaml
+- gateway-partner.yaml
+- egress.yaml
 - ../../base
 patches:
 - target:
@@ -22,3 +27,11 @@ patches:
           group: ""
           kind: ConfigMap
           name: gateway-dmz
+- target:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: partner
+  patch: |-
+    - op: replace
+      path: /spec/infrastructure/parametersRef/name
+      value: gateway-partner

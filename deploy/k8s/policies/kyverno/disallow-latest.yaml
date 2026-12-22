@@ -8,7 +8,7 @@ metadata:
   annotations:
     policies.kyverno.io/title: No latest tag
     policies.kyverno.io/description: >-
-      Every container and init container in core, money-out and partners names
+      Every container and init container in core and money-out names
       its image by a tag other than latest, or by a digest.
 spec:
   background: false
@@ -18,7 +18,7 @@ spec:
       any:
       - resources:
           kinds: [Pod]
-          namespaces: [core, money-out, partners]
+          namespaces: [core, money-out]
           # Not DELETE: a deletion has no object to judge, and the CEL
           # expression would deny it (the ReplicaSet couldn't remove pods).
           operations: [CREATE, UPDATE]

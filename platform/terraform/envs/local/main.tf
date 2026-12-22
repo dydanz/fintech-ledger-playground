@@ -75,6 +75,29 @@ provider "helm" {
   }
 }
 
+# The bank simulators on the partner network (TRD §11.5, plan K5.3), with
+# the money-out component: containers outside the cluster, reached only
+# through the egress waypoint on the dmz node.
+module "partner_banks" {
+  source = "../../modules/partner-banks"
+  count  = var.money_out ? 1 : 0
+
+  cluster_name     = module.cluster.name
+  network          = module.cluster.partner_network
+  values           = module.secrets.values
+  kubeconfig_path  = module.cluster.kubeconfig_path
+  context          = module.cluster.context
+  keys_namespace   = module.secrets.namespace
+  keys_secret_name = module.secrets.keys_secret_name
+  keys_dir         = "${local.repo}/.local/kind/partner-keys"
+  # GHCR's main, or the image `make images` (kind-e2e.yml: its build step)
+  # left on the host when the apps' images are loaded into kind
+  # (LOAD_IMAGES=1, the ci overlay). Bank C runs on the e2e suite's timings
+  # in the ci overlay (deploy/e2e/money-out.yml).
+  image         = local.images_from_ghcr ? "ghcr.io/dydanz/bank-simulator:main" : "bank-simulator:local"
+  sim_c_timings = coalesce(var.apps_overlay, "local") == "ci" ? { SIM_C_WEBHOOK_DELAY = "100ms", SIM_C_ACK_TTL = "4s", SIM_C_EXEC_TTL = "6s" } : {}
+}
+
 module "flux" {
   source = "../../modules/flux-bootstrap"
   count  = var.flux ? 1 : 0
@@ -97,6 +120,17 @@ module "flux" {
     # of the kind clusters let the Gateways and the host's NodePorts in from
     # it (deploy/k8s/components/kind-node-network, K4.2).
     module.cluster.node_cidr == null ? {} : { kind_node_cidr = module.cluster.node_cidr },
+    # The partner network (K5.3): the egress waypoint's and the Gateway
+    # partner's NetworkPolicies, bank C's callback address
+    # (platform/infrastructure/configs/local/edge, overlays/local/money-out),
+    # and each bank's address, the ServiceEntries' endpoints.
+    module.cluster.partner_network == null ? {} : {
+      partner_cidr   = module.cluster.partner_network.cidr
+      partner_dmz_ip = module.cluster.partner_network.dmz_ip
+    },
+    length(module.partner_banks) == 0 ? {} : {
+      for b, ip in module.partner_banks[0].addresses : "bank_sim_${b}_ip" => ip
+    },
   )
 
   # The secret store first (seed-secrets.tf): the ClusterSecretStore Flux

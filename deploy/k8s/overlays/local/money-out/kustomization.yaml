@@ -1,19 +1,19 @@
 # The money-out component on the local kind cluster, in namespace money-out
 # (TRD §8.1), applied by Flux's `apps-money-out` Kustomization after
-# apps-core and `partners` when the runtime variable money_out is enabled
+# apps-core when the runtime variable money_out is enabled
 # (platform/clusters/local/apps.yaml; make k8s-up MONEY_OUT=0 turns it off).
 #
 # Images: GHCR's moving `main` tag, pinned to its digest by image automation
 # (K3.5), or loaded into kind under the same names (LOAD_IMAGES=1).
 #
-# BANK_C_CALLBACK_BASE_URL: where bank-sim-c (namespace partners) reaches the
-# Gateway `partner`. istiod fronts each Gateway with a LoadBalancer Service
-# <gateway>-istio (K5.1), which cloud-provider-kind serves as an Envoy
-# container on the kind network named kindccm-<the first 12 hex digits of
-# sha256("<cluster>/<namespace>/<service>")>, here ledger/edge/partner-istio,
-# and pods resolve container names through Docker's DNS (kind forwards it).
-# scripts/k8s/lint.sh checks the name; scripts/k8s/money-out-check.sh checks
-# it against the running container. A cloud overlay sets the public hostname.
+# BANK_C_CALLBACK_BASE_URL: where bank-sim-c, a container on the partner
+# network (K5.3), reaches the Gateway `partner`: its NodePort 31880 (pinned
+# by platform/infrastructure/configs/local/edge/gateway-partner.yaml) on the
+# dmz node's partner address, the only node on that network. Flux
+# substitutes the address from Terraform (flux-runtime-info:
+# partner_dmz_ip); scripts/k8s/lint.sh checks the port, and
+# scripts/k8s/egress-check.sh calls the URL from the partner network. A
+# cloud overlay sets the public hostname.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: money-out
@@ -56,4 +56,4 @@ patches:
   patch: |-
     - op: replace
       path: /data/BANK_C_CALLBACK_BASE_URL
-      value: http://kindccm-a6af88c101d3/callbacks/bank-c
+      value: http://${partner_dmz_ip:=192.0.2.2}:31880/callbacks/bank-c

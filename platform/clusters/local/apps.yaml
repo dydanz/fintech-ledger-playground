@@ -4,8 +4,7 @@
 # Same source and rules as infrastructure.yaml.
 #
 # Zone tenants (K4.4, TRD §7.4): each of these Kustomizations lives in its
-# zone's namespace (data; core for migrations and apps-core; partners;
-# money-out) and runs as that namespace's ServiceAccount deployer, whose Role
+# zone's namespace (data; core for migrations and apps-core; money-out) and runs as that namespace's ServiceAccount deployer, whose Role
 # covers that namespace only (tenants/). Their source and dependencies are in
 # other namespaces, so those references name theirs. A Kustomization can only
 # substitute from a ConfigMap in its own namespace, so the runtime variables
@@ -28,13 +27,13 @@
 # apps-core: overlays/local/core, or the overlay the runtime variable
 # apps_overlay names (flux-runtime-info; ci in kind-e2e.yml, K3.2); the same
 # variable picks the migrations overlay.
-# partners and apps-money-out (K3.6, TRD §8.4), only with the runtime variable
-# money_out enabled (the default; make k8s-up MONEY_OUT=0 disables it): the
-# bank simulators in namespace partners, then the money-out component
-# (overlays/local/money-out, or overlays/ci/money-out: the e2e suite's
-# variant, K3.7) once apps-core serves
-# ledger-api. Disabled, the ResourceSet deletes both Kustomizations and Flux
-# prunes their workloads and namespaces; the money_out database, the
+# apps-money-out (K3.6, TRD §8.4), only with the runtime variable money_out
+# enabled (the default; make k8s-up MONEY_OUT=0 disables it): the money-out
+# component (overlays/local/money-out, or overlays/ci/money-out: the e2e
+# suite's variant, K3.7) once apps-core serves ledger-api. The bank
+# simulators it calls are containers on the partner network since K5.3
+# (Terraform module partner-banks), no longer a Kustomization. Disabled, the
+# ResourceSet deletes the Kustomization and Flux prunes its workloads; the money_out database, the
 # money-out topics and the schemas stay (data and migrations own them).
 #
 # Images (K3.5, TRD section 13.3, Q6 as amended; nothing is written to Git):
@@ -178,33 +177,6 @@ spec:
     apiVersion: kustomize.toolkit.fluxcd.io/v1
     kind: Kustomization
     metadata:
-      name: partners
-      namespace: partners
-      labels:
-        notifications.ledger/commit-status: enabled
-    spec:
-      serviceAccountName: deployer
-      dependsOn:
-      - name: infra-configs
-        namespace: flux-system
-      sourceRef:
-        kind: GitRepository
-        name: ledger-app
-        namespace: flux-system
-      path: ./deploy/k8s/overlays/${apps_overlay:=local}/partners
-      interval: 10m
-      retryInterval: 1m
-      timeout: 10m
-      prune: true
-      wait: true
-      <<- if eq inputs.apps.automation "enabled" >>
-      images:
-      <<- template "images" (list "bank-simulator") >>
-      <<- end >>
-    ---
-    apiVersion: kustomize.toolkit.fluxcd.io/v1
-    kind: Kustomization
-    metadata:
       name: apps-money-out
       namespace: money-out
       labels:
@@ -214,8 +186,6 @@ spec:
       dependsOn:
       - name: apps-core
         namespace: core
-      - name: partners
-        namespace: partners
       sourceRef:
         kind: GitRepository
         name: ledger-app
@@ -226,6 +196,10 @@ spec:
       timeout: 10m
       prune: true
       wait: true
+      # partner_dmz_ip: bank-sim-c's callback address (K5.3).
+      postBuild:
+        substitute:
+          partner_dmz_ip: "${partner_dmz_ip:=192.0.2.2}"
       <<- if eq inputs.apps.automation "enabled" >>
       images:
       <<- template "images" (list "money-out-middleware" "payout-adapter" "bank-middleware-a" "bank-middleware-b" "bank-middleware-c" "bank-middleware-d") >>

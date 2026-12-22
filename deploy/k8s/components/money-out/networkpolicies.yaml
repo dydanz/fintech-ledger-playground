@@ -1,7 +1,6 @@
 # Zone money-out (TRD §11.2, §11.3, §11.4; plan task K4.2): everything not
 # listed is denied, in both directions. The zone that talks to the banks
-# does so only to namespace partners (the in-cluster bank simulators) until
-# the egress gateway (K5.3). money-out-middleware-2 is the e2e suite's second
+# does so only through the egress gateway, edge's waypoint `egress` (K5.3). money-out-middleware-2 is the e2e suite's second
 # instance (overlays/ci/money-out); money-out-check-load is
 # scripts/k8s/money-out-check.sh's load pod, a payments client.
 #
@@ -11,7 +10,8 @@
 # AuthorizationPolicies (authorizationpolicies.yaml) and reaches the pods on
 # 15008, and the pods admit only the waypoint (deploy/k8s/base/
 # networkpolicies.yaml says why). A call to ledger-api goes to core's
-# waypoint. Calls to data and partners keep their port.
+# waypoint, a call to a bank to the egress gateway's. Calls to data keep
+# their port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -182,7 +182,10 @@ spec:
     - {port: 15008, protocol: TCP}
 ---
 # The only way out (TRD §11.4): the bank middlewares -> the banks, which are
-# namespace partners until K5 moves them to the partner network.
+# on the partner network (K5.3), through the egress gateway: edge's waypoint
+# `egress` on HBONE's port 15008. ztunnel sends a call to a bank's
+# ServiceEntry there (platform/infrastructure/configs/local/edge/egress.yaml);
+# the app nodes have no route to the partner network itself.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -197,6 +200,8 @@ spec:
   egress:
   - to:
     - namespaceSelector:
-        matchLabels: {kubernetes.io/metadata.name: partners}
+        matchLabels: {kubernetes.io/metadata.name: edge}
+      podSelector:
+        matchLabels: {gateway.networking.k8s.io/gateway-name: egress}
     ports:
-    - {port: 8090, protocol: TCP}
+    - {port: 15008, protocol: TCP}

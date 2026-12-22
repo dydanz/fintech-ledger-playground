@@ -48,7 +48,8 @@ spec:
   policyTypes: [Ingress]
   ingress:
   # xDS and certificates: ztunnel on every node, the Gateways' Envoy pods,
-  # the waypoints of core and money-out (K5.2).
+  # the waypoints of core and money-out (K5.2), the egress waypoint in edge
+  # (K5.3).
   - from:
     - podSelector:
         matchLabels: {app: ztunnel}
@@ -58,7 +59,7 @@ spec:
         matchLabels: {gateway.istio.io/managed: istio.io-gateway-controller}
     - namespaceSelector:
         matchExpressions:
-        - {key: kubernetes.io/metadata.name, operator: In, values: [core, money-out]}
+        - {key: kubernetes.io/metadata.name, operator: In, values: [core, money-out, edge]}
       podSelector:
         matchLabels: {gateway.networking.k8s.io/gateway-class-name: istio-waypoint}
     ports:
