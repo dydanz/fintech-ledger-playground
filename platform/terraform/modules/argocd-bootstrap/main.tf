@@ -28,7 +28,7 @@ locals {
     notifications = { enabled = false }
     configs = {
       cm = {
-        "application.sync.impersonation.enabled"                 = "true"
+        "application.sync.impersonation.enabled" = "true"
       }
       cmp = {
         create = true
