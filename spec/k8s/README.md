@@ -469,6 +469,25 @@ whatever a NetworkPolicy says.
   `node_image_from`, `node_image_to`. Results and the run's numbers: the
   plan's K5.6 note.
 
+### Argo CD on a second cluster (K5.7)
+
+- `make k8s-argo-up` (with `SYNC_REF=`, `APPS_OVERLAY=ci`, `LOAD_IMAGES=1` as for `k8s-up`) makes the cluster `ledger-argo` with Argo CD instead of Flux. Then:
+  - `export KUBECONFIG=$PWD/.local/kubeconfig-argo`;
+  - `make k8s-argo-check`;
+  - `K8S_CLUSTER=ledger-argo LEADER=0 scripts/k8s/smoke.sh`.
+  `make k8s-argo-down` destroys it.
+- Its root Application deploys `platform/clusters/local-argo`, which is Flux's chain up to apps-core:
+  - the operators, generated from Flux's HelmReleases by `scripts/k8s/argo-apps.py`;
+  - the tenants, istio-system's NetworkPolicies, the policies, infra-configs, data, migrations and apps-core, on Flux's paths.
+  They come in sync waves, through the plugin `kustomize-envsubst`. The zone Applications apply as their `deployer` (sync impersonation).
+- `scripts/k8s/argo-check.sh` checks:
+  1. every Application is Synced and Healthy;
+  2. the order: each wave's first sync came after the earlier waves were Healthy, and the migration Jobs finished before apps-core's first Deployment;
+  3. the tenants: a RoleBinding in core is refused as forbidden for `system:serviceaccount:core:deployer`, and an Application of project core aimed at namespace data is refused by the project.
+- `make k8s-lint` renders it offline (`scripts/k8s/argo-render.py`).
+- CI: kind-e2e dispatched with `job=argo`.
+- What it took and how the two compare: `platform/docs/argo-vs-flux.md`.
+
 ### Chaos drills (K5.5, TRD §13.5)
 
 - The Chaos Runbook's drills run on this cluster with the same client
