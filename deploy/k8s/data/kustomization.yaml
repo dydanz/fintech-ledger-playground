@@ -15,5 +15,6 @@ resources:
 - topics.yaml
 - redis.yaml
 - archive-store.yaml
+- backups.yaml
 - externalsecrets.yaml
 - networkpolicies.yaml

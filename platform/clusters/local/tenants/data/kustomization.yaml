@@ -13,7 +13,13 @@ patches:
       path: /rules/-
       value:
         apiGroups: [postgresql.cnpg.io]
-        resources: [clusters, databases]
+        resources: [clusters, databases, scheduledbackups]
+        verbs: [get, list, watch, create, update, patch, delete]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [barmancloud.cnpg.io]
+        resources: [objectstores]
         verbs: [get, list, watch, create, update, patch, delete]
     - op: add
       path: /rules/-

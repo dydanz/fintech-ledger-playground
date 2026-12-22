@@ -48,6 +48,16 @@ spec:
       max_wal_size: 1GB
       checkpoint_timeout: 5min
       wal_compression: "off"
+      # A WAL segment is archived when full or after 60 s, so a restore
+      # loses at most a minute of commits (TRD §9: the backups' RPO).
+      archive_timeout: 60s
+  # Backups (K5.4, backups.yaml): the Barman Cloud plugin archives the WAL
+  # and takes the base backups, into the ObjectStore ledger-pg-backups.
+  plugins:
+  - name: barman-cloud.cloudnative-pg.io
+    isWALArchiver: true
+    parameters:
+      barmanObjectName: ledger-pg-backups
   storage:
     size: 2Gi
   resources:
