@@ -9,12 +9,13 @@ platform/
   mise.toml            pinned tools (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign)
   terraform/
     .tflint.hcl        tflint for every module and environment
-    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3); gke/eks/network/data/ci-oidc (K6)
-    envs/              local (K2.4); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
+    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); gke/eks/network/data/ci-oidc (K6)
+    envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
-  clusters/            local (K2.3), gke-dev, eks-dev: what Flux syncs
+  clusters/            local (K2.3), gke-dev, eks-dev: what Flux syncs; local-argo (K5.7): what Argo CD syncs
   infrastructure/      what Flux installs before the app (K3.1): controllers/ (operators), configs/{base,local}/ (Gateways, the secret store)
+  docs/                argo-vs-flux.md (K5.7)
 ```
 
 ### `modules/kind-cluster`
@@ -50,6 +51,17 @@ The local cluster's secret store (TRD §10, K3.3): what Secret Manager or Secret
 ### `modules/partner-banks`
 
 The banks of the local cluster (TRD §11.5, K5.3): one `bank-simulator` container per stub bank contract (a–d) on the partner network at `.11`–`.14`, as a real bank is a host on another network, with its port on `127.0.0.1:18191`–`18194` for the e2e suite and the checks. Their settings are compose's (the credentials from `local-secrets`' dev values); bank A's public key is copied out of the cluster's `money-out-keys` into `.local/kind/partner-keys` (the private half never leaves the cluster). `envs/local` creates them with the money-out component and writes each address into `flux-runtime-info` (`bank_sim_<x>_ip`), the endpoints of the egress gateway's ServiceEntries (`infrastructure/configs/local/edge/egress.yaml`). The image is GHCR's `main` as of the apply, or `bank-simulator:local` when the apps' images are loaded into kind: image automation doesn't follow it, it isn't in the cluster.
+
+### `modules/argocd-bootstrap` and `envs/local-argo` (K5.7)
+
+Argo CD on a second kind cluster, the learning exercise of TRD §7.1. `envs/local-argo` (`make k8s-argo-up` / `make k8s-argo-down`) makes the cluster `ledger-argo`, with kubeconfig `.local/kubeconfig-argo`, registry port 5002 and no partner network or host ports, so it can run beside `envs/local`'s. It also seeds the same secret store (`seed-secrets.tf`, the same keys) and calls `argocd-bootstrap`.
+
+`argocd-bootstrap` installs the argo-cd chart, with these settings:
+- sync impersonation on;
+- the `Application` health check;
+- the plugin `kustomize-envsubst` as a repo-server sidecar.
+
+Then it applies, with `kubectl`, the account `argocd:platform` (cluster-admin), the AppProject `platform` and the root Application. The root follows `platform/clusters/local-argo` at `sync_ref`, with the runtime values as plugin variables. Mock tests: `tests/argocd_bootstrap.tftest.hcl`. What Argo CD then does, and how it compares with Flux: [`docs/argo-vs-flux.md`](docs/argo-vs-flux.md).
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 

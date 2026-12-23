@@ -33,6 +33,8 @@ import yaml
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 STORE = "app-secrets"
 SEED = "platform/terraform/envs/local/seed-secrets.tf"
+# The Argo CD cluster's store (K5.7) serves the same keys.
+SEED_ARGO = "platform/terraform/envs/local-argo/seed-secrets.tf"
 # The keys generated in the cluster (bank-simulator keygen, K3.3): the remote
 # Secret money-out-keys and the files in it, read as files (K3.6).
 GENERATED = ("money-out-keys", {"bank-a-partner.key", "bank-a-partner.pub", "mom-signing.key", "mom-public.keys"})
@@ -62,11 +64,11 @@ def is_secret(key, value):
     return bool(SECRET_NAME.search(key) or TOKEN_HASH.search(value or ""))
 
 
-def seeded_keys():
-    text = open(os.path.join(ROOT, SEED)).read()
+def seeded_keys(seed=SEED):
+    text = open(os.path.join(ROOT, seed)).read()
     m = re.search(r"\bkeys\s*=\s*\[(.*?)\]", text, re.S)
     if not m:
-        sys.exit(f"secret-classes: no keys list in {SEED}")
+        sys.exit(f"secret-classes: no keys list in {seed}")
     return set(re.findall(r'"([A-Z][A-Z0-9_]*)"', m.group(1)))
 
 
@@ -92,6 +94,9 @@ def main(argv):
     secret_values = {v: k for k, v in {**defaults, **env}.items() if is_secret(k, v) and len(v) >= 6}
     problems = [f"{SEED}: {k} has no dev value in .env.example or docker-compose.yml (rule 2)"
                 for k in sorted(seeded) if k not in env and k not in defaults]
+    argo = seeded_keys(SEED_ARGO)
+    if argo != seeded:
+        problems.append(f"{SEED_ARGO}: its keys differ from {SEED}'s: missing {sorted(seeded - argo)}, extra {sorted(argo - seeded)}")
 
     in_configmap = {}  # key -> where
     in_store = {}      # .env.example key -> where

@@ -1,0 +1,29 @@
+# What Argo CD's root Application applies from platform/clusters/local-argo
+# (plan task K5.7; Terraform's envs/local-argo creates the root): the zone
+# projects and the cluster's Applications, in Flux's reconciliation order
+# (TRD §7.3) as sync waves. The root renders this directory with the plugin
+# kustomize-envsubst (module argocd-bootstrap), so ${name:=default} reads the
+# cluster's runtime values as Flux's do; each child that needs them passes
+# them on in its own plugin env.
+#
+#   -1  AppProjects data and core (projects.yaml)
+#    0  the operators with no dependency (controllers.yaml, generated from
+#       Flux's HelmReleases) and the zone tenants (apps.yaml)
+#    1  the operators that need one (plugin-barman-cloud, istiod) and
+#       istio-system's NetworkPolicies
+#    2  istio-cni and ztunnel
+#    3  Kyverno's policies (Flux: policies)
+#    4  the platform config (infra-configs)
+#    5  the data stores (data)
+#    6  the migrations (migrations)
+#    7  the core services (apps-core)
+#
+# A wave starts once every Application of the waves before it is Healthy.
+# Not here: observability, the image automation and the money-out component
+# (platform/docs/argo-vs-flux.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- projects.yaml
+- controllers.yaml
+- apps.yaml

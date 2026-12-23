@@ -1,0 +1,17 @@
+# Kyverno's policies with the patch Flux's Kustomization `policies` applies
+# (platform/clusters/local/infrastructure.yaml): the signed-image rule Deny,
+# or Audit where the images were loaded into kind (runtime variable
+# image_verification, the plugin's).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../../deploy/k8s/policies/kyverno
+patches:
+- target:
+    group: policies.kyverno.io
+    kind: ImageValidatingPolicy
+    name: verify-ledger-images
+  patch: |
+    - op: replace
+      path: /spec/validationActions
+      value: ["${image_verification:=Deny}"]

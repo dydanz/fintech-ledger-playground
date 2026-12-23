@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-upgrade-drill k8s-chaos k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-upgrade-drill k8s-chaos k8s-up k8s-down k8s-argo-up k8s-argo-check k8s-argo-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -211,6 +211,30 @@ k8s-down: ## destroy the local kind cluster (terraform destroy), then platform/s
 	scripts/tf/apply.sh $(K8S_ENV) -destroy $(K8S_VARS)
 	platform/scripts/leftovers.sh
 	@echo "k8s-down: OK (nothing left)"
+
+# The second cluster, with Argo CD instead of Flux (plan K5.7):
+# platform/terraform/envs/local-argo, kind cluster ledger-argo, kubeconfig
+# .local/kubeconfig-argo. Takes SYNC_REF=, NODE_IMAGE=, APPS_OVERLAY=ci and
+# LOAD_IMAGES=1 as k8s-up does; can run beside it. Then make k8s-argo-check,
+# and the smokes with KUBECONFIG=$$PWD/.local/kubeconfig-argo
+# K8S_CLUSTER=ledger-argo LEADER=0 scripts/k8s/smoke.sh.
+K8S_ARGO_ENV := platform/terraform/envs/local-argo
+K8S_ARGO_VARS = $(if $(NODE_IMAGE),-var node_image=$(NODE_IMAGE)) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false)
+k8s-argo-up: ## the second kind cluster, with Argo CD instead of Flux: terraform apply of platform/terraform/envs/local-argo (SYNC_REF=, NODE_IMAGE=, APPS_OVERLAY=ci, LOAD_IMAGES=1; K5.7)
+	terraform -chdir=$(K8S_ARGO_ENV) init -input=false -no-color >/dev/null
+	scripts/tf/apply.sh $(K8S_ARGO_ENV) $(K8S_ARGO_VARS)
+	KUBECONFIG=$(CURDIR)/.local/kubeconfig-argo kubectl config use-context kind-ledger-argo >/dev/null
+	@if [ "$(LOAD_IMAGES)" = 1 ]; then K8S_CLUSTER=ledger-argo MONEY_OUT=0 APPS_OVERLAY=$(APPS_OVERLAY) scripts/k8s/kind-load.sh; fi
+	@echo "k8s-argo-up: OK. export KUBECONFIG=$(CURDIR)/.local/kubeconfig-argo"
+
+k8s-argo-check: ## Argo CD's cluster: every Application Synced and Healthy, Flux's order kept, the zone tenants confined (scripts/k8s/argo-check.sh, K5.7)
+	KUBECONFIG=$(CURDIR)/.local/kubeconfig-argo scripts/k8s/argo-check.sh
+
+k8s-argo-down: ## destroy the Argo CD cluster, then platform/scripts/leftovers.sh must find nothing of it
+	terraform -chdir=$(K8S_ARGO_ENV) init -input=false -no-color >/dev/null
+	scripts/tf/apply.sh $(K8S_ARGO_ENV) -destroy $(K8S_ARGO_VARS)
+	K8S_CLUSTER=ledger-argo platform/scripts/leftovers.sh
+	@echo "k8s-argo-down: OK (nothing left)"
 
 test-integration:
 	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_KAFKA_BROKERS='$(TEST_KAFKA_BROKERS)' TEST_S3_ENDPOINT='$(TEST_S3_ENDPOINT)' TEST_S3_ACCESS_KEY='$(TEST_S3_ACCESS_KEY)' TEST_S3_SECRET_KEY='$(TEST_S3_SECRET_KEY)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' TEST_REDIS_USERNAME='$(TEST_REDIS_USERNAME)' TEST_REDIS_PASSWORD='$(TEST_REDIS_PASSWORD)' TEST_REDIS_GUARD_PASSWORD='$(TEST_REDIS_GUARD_PASSWORD)' TEST_REDIS_LEDGER_PASSWORD='$(TEST_REDIS_LEDGER_PASSWORD)' TEST_REDIS_FRAUD_PASSWORD='$(TEST_REDIS_FRAUD_PASSWORD)' go test -race -count=1 -tags integration ./...

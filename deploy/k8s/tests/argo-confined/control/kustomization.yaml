@@ -1,0 +1,6 @@
+# Test fixture for scripts/k8s/argo-check.sh (plan K5.7): a zone's
+# Application that writes only what its deployer may (the control).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- configmap.yaml

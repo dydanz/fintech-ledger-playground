@@ -510,6 +510,35 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 - [ ] **Step 1:** The core overlay syncs and `make k8s-smoke` passes against the second cluster.
 - [ ] **Step 2:** Commit `docs: Argo CD on a second cluster, compared`.
 
+*(plan, K5.7, as built:*
+
+*Pieces.*
+- *`envs/local-argo`: the kind cluster `ledger-argo`, the local secret store and the module `argocd-bootstrap` (`make k8s-argo-up`, `make k8s-argo-down`). It can run beside `envs/local`'s cluster.*
+- *`argocd-bootstrap`: the argo-cd chart 10.20.13 (Argo CD v3.6.7), then the platform's account, the AppProject `platform` and the root Application, which follows `platform/clusters/local-argo`.*
+
+*Scope. More than "one Application per app overlay": Flux's whole chain up to apps-core, because the core overlay needs the operators, the policies and the platform config.*
+- *The operators are generated from Flux's HelmReleases (`scripts/k8s/argo-apps.py`), with sync waves from `dependsOn`.*
+- *The rest are Applications on Flux's paths: tenants, istio-system's NetworkPolicies, policies, infra-configs, data, migrations and apps-core.*
+
+*Three additions that Flux doesn't need:*
+- *a Config Management Plugin for Flux's `${name:=default}` substitution;*
+- *the `Application` health check, so the waves wait;*
+- *sync impersonation as each zone's `deployer`, with an AppProject per zone.*
+
+*Not deployed there: money-out, observability, image automation.*
+
+*Checks.*
+- *`make k8s-argo-check` (`scripts/k8s/argo-check.sh`):*
+  - *every Application is Synced and Healthy;*
+  - *no wave started before the waves before it were Healthy;*
+  - *the migration Jobs finished before apps-core's first Deployment;*
+  - *a ResourceQuota in core is refused for core's deployer, and another namespace is refused by the project.*
+- *Then the smokes with `LEADER=0`: Argo CD's self-heal would undo the leader test's scaling.*
+- *`make k8s-lint` renders the cluster offline (`scripts/k8s/argo-render.py`) and tests the plugin.*
+- *CI: kind-e2e's dispatch-only job `argo`.*
+
+*The comparison: `platform/docs/argo-vs-flux.md`.)*
+
 #### Task K5.8: Flagger canary (optional)
 
 Only if you want it; it doesn't gate K5. Flagger over Gateway API for ledger-api, with analysis on a Loki recording rule of the 5xx rate from `http_request` (§13.5), because the services export no request metrics yet.
