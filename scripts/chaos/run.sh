@@ -14,12 +14,15 @@
 # database, the balances and the Kafka topic match what the client was told, and
 # that a full reconciler sweep is clean.
 #
-# Run it against a throwaway stack: it stops and kills containers.
+# Run it against a throwaway stack: it stops and kills containers. On the
+# kind cluster: RUNTIME=k8s (scripts/chaos/run-k8s.sh), or make k8s-chaos.
 #   COMPOSE_PROJECT_NAME=chaos make load-up
 #   COMPOSE_PROJECT_NAME=chaos make chaos FAULT=redis
 # Results go to chaos-results/<RUN>-<FAULT>/ (report.txt, k6.txt, k6-log.json, samples.txt).
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# RUNTIME=k8s: the same drills on the kind cluster (plan K5.5).
+[ "${RUNTIME:-compose}" = k8s ] && exec scripts/chaos/run-k8s.sh
 
 FAULT="${FAULT:-}"
 case "$FAULT" in

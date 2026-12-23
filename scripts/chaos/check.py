@@ -139,12 +139,22 @@ if fault == "postgres":
     report("postgres: failures are 503 ledger_unavailable (or 409 request_in_progress on retry)", bool(failed_attempts) and not other,
            f"{len(failed_attempts)} failed attempts, {len(other)} of another kind"
            + (" (none at all: did the fault happen?)" if not failed_attempts else ""))
+if fault == "drain":
+    # The app node drained (Kubernetes only, scripts/chaos/run-k8s.sh): the
+    # app pods can run on no other node, so ledger-api is gone until the node
+    # is back. The client sees refused connections (status 0) or a 5xx, and
+    # 409 request_in_progress on a retry of a write cut between Tx1 and Tx2.
+    other = [e for e in failed_attempts
+             if not (e["status"] == 0 or 500 <= e["status"] < 600 or (e["status"], e["code"]) == (409, "request_in_progress"))]
+    report("drain: failures are only refused connections or 5xx while the app node is out", bool(failed_attempts) and not other,
+           f"{len(failed_attempts)} failed attempts, {len(other)} of another kind"
+           + (" (none at all: did the fault happen?)" if not failed_attempts else ""))
 if fault == "worker":
     takeovers = {}
     for l in lines("timeline.txt"):
         if "takeover job=" in l:
             job, secs = l.split("takeover job=")[1].split(" after ")
-            takeovers[job] = float(secs.rstrip("s"))
+            takeovers[job] = float(secs.split()[0].rstrip("s"))  # "2.3s", or on kind "2.3s by <pod>"
     slow = {j: t for j, t in takeovers.items() if t > 10}
     report("worker: a new leader within 10 s", bool(takeovers) and not slow,
            f"{len(takeovers)} jobs taken over, slowest {max(takeovers.values(), default=0):.1f} s"

@@ -79,6 +79,31 @@ COMPOSE_PROJECT_NAME=chaos docker compose down -v       # remove it afterwards
 | `postgres` | `docker compose kill -s SIGKILL postgres`: a crash, not a clean shutdown | `start postgres` after `HOLD` (30 s); records when it accepts queries and when nothing is PENDING |
 | `worker` | Scales `ledger-worker` to 2 replicas, finds the one holding the `outbox_relay` lock, and runs `docker kill -s KILL` on it | Records when the other replica logs `app.leader state=acquired` for each job; scales back to 1 at the end |
 
+### On the kind cluster (plan K5.5)
+
+The same drills run on the kind cluster of `make k8s-up`, through the same client and checks. Use a throwaway cluster: they kill pods and drain a node.
+
+```bash
+make k8s-up                                   # or APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci, as CI does
+export KUBECONFIG=$PWD/.local/kubeconfig      # the runner refuses any context but kind-ledger
+RUNTIME=k8s make chaos FAULT=redis            # one drill
+make k8s-chaos                                # all five, one after another (FAULTS=... for some)
+```
+
+Results go to `chaos-results/k8s-<run>-<fault>/`, with the same files as on compose. The kind-e2e workflow runs all five when it's dispatched with `job=chaos`, and uploads them as the artifact `kind-chaos-results`.
+
+| `FAULT` | Injection | Recovery |
+| :--- | :--- | :--- |
+| `redis` | StatefulSet `redis` scaled to 0 | Scaled to 1 after `HOLD` (60 s) |
+| `kafka` | Strimzi reconciliation paused and StrimziPodSet `ledger-dual-role` deleted: the broker pod is gone | Reconciliation resumed after `HOLD` (300 s); Strimzi recreates the pod |
+| `postgres` | The CNPG primary's `postgres` container gets SIGKILL (`crictl stop -t 0` on its node) | The kubelet restarts it at once: no `HOLD`. One instance, so a restart, not a failover |
+| `worker` | `ledger-worker` scaled to 2; the replica leading `outbox_relay` gets SIGKILL the same way | The other replica's `app.leader acquired` lines; scaled back to 1 |
+| `drain` | `kubectl drain` of the app node (`zone=app`), deleting its pods (`--disable-eviction`, as when a node is lost) | Uncordoned after `HOLD` (30 s); records when ledger-api, ledger-worker and fraud-engine are rolled out again |
+
+During a drill the runner suspends Flux on the Kustomizations it changes (`apps-core`, and `data` for redis and kafka), raises fraud-engine's thresholds with `kubectl set env`, and puts both back on exit. k6 runs in Docker on the host, through a `kubectl port-forward` to ledger-api that restarts itself when it drops. The drain's expectation in `check.py`: while the node is out, a failed attempt is only a refused connection, a 5xx or `409 request_in_progress`.
+
+On kind the client backs off instead of retrying every second. It waits 1, 2, 4 and 8 s, then 16 s between tries, and each wait is jittered down to half (`RETRY_BACKOFF_MAX=16`; compose keeps 1). k6 lets every request finish, for up to `RETRY_FOR` past the end of the writes, so the database never holds a transaction for a request that was cut off. Why both are needed is in §6.5.
+
 ### Running a drill by hand
 
 The steps for a shared or production-like environment are the same as in the table: inject, hold, recover. Watch the signals in §4 while the fault is active.
@@ -137,6 +162,57 @@ The full sweep's counts grow from run to run because the drills share one databa
   | :--- | :--- |
   | 22:27:51 | Leader killed, holding all 7 jobs, outbox pending 2 |
   | 22:27:53 | All 7 jobs acquired by the other replica (2.2 s after the kill) |
+
+### Recorded runs on the kind cluster (plan K5.5)
+
+All on commit `f8b89f0`, kind-e2e run [51046021632](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51046021632) (job `chaos`, dispatched):
+- **Runner:** a GitHub-hosted `ubuntu-24.04` runner, kind with the `ci` overlay (images built from the commit).
+- **Cluster:** Postgres 17 on CloudNativePG (one instance), Kafka 4.4.0 on Strimzi (one broker), Redis 7.4, one ledger-api, one ledger-worker (two in the worker drill) and fraud-engine, all in the Istio ambient mesh.
+- **Client:** k6 on the runner, through a port-forward to ledger-api, backing off as in §3.
+
+Every drill: **PASS** (every check, and a full sweep with 0 mismatches). The five drills took 1,337 s together.
+
+| Fault | Run | Writes | Retried | Time to answer p50 / p99 before → during → after | Outbox peak | Full sweep | Compose (above) |
+| :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- |
+| redis | `1797939399` | 9,100 | 0 | 9 / 46 → 7 / 55 → 9 / 37 ms | 103 rows, 375 ms | clean, 9,100 tx | 191 / 235 ms during (before §6.2's fix) |
+| kafka | `1797939628` | 21,101 | 0 | 9 / 44 → 8 / 35 → 13 / 251 ms | 49,667 rows, 331 s | clean, 30,201 tx | 46,320 rows, 309 s |
+| postgres | `1797940103` | 6,004 | 143 (max 5 tries, 12.1 s) | 9 / 48 → 10 / 93 → 8 / 5,506 ms ¹ | 23 rows, 4.7 s | clean, 36,205 tx | 866 retried, max 34.6 s |
+| worker | `1797940252` | 6,101 | 0 | 8 / 25 → 9 / 40 → 8 / 34 ms | 7 rows, 40 ms | clean, 42,306 tx | 196 rows, 1.3 s |
+| drain | `1797940413` | 13,190 ² | 1,959 (max 12 tries, 94.2 s) | 8 / 69 → 15 / 486 → 9 / 84,898 ms ¹ | 120 rows, 68 s | clean, 55,496 tx | not on compose |
+
+¹ As above: answers to requests that failed during the outage land in "after".
+² k6 dropped 1,911 of the 15,001 scheduled writes: while about 2,000 requests waited between retries, it couldn't start new VUs fast enough (§7).
+
+**Timelines (UTC):**
+
+- **Kafka:** the broker pod was gone at 11:41:13, 4 s after the fault. The timeline confirms that Flux stayed suspended and Strimzi stayed paused for the whole hold. Reconciliation resumed at 11:46:20, the broker was Ready at 11:46:46 (25 s), and the outbox drained at 11:47:12 (23 s later). 32 events reached the topic twice (at-least-once delivery; consumers deduplicate on `event_id`).
+- **Postgres:** killed at 11:49:03, accepting queries again at 11:49:08. The last failed attempt was at 11:49:08. One write was caught between Tx1 and Tx2 (`tx2_error`, `unexpected EOF`), and the sweeper completed it.
+- **Worker:** the leader held all 7 jobs and was killed at 11:51:48. The other replica acquired all 7 in 0.9 s.
+- **Drain:** drained at 11:54:31 (33 pods deleted) and uncordoned at 11:55:01. ledger-api, ledger-worker and fraud-engine were Ready again 21 s later. The client's failed attempts ran from 11:54:13 to 11:55:29.
+
+**Earlier runs:**
+
+| Run | Commit | Client | Result |
+| :--- | :--- | :--- | :--- |
+| [51028207249](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51028207249) | `a9a937b` | fixed 1 s retries | All five passed. The drain was 1,404 retried, max 65.7 s. |
+| [51035263724](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51035263724) | `03e6044` | fixed 1 s retries | The drain failed: 3,159 transactions the client was never told about, 469 PENDING, every balance off. The other four passed. |
+| [51042381834](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51042381834) | `157a1fd` | fixed 1 s retries | The drain alone failed the same way. Its report gave the cause in §6.5. |
+
+**Differences from compose, explained:**
+
+- **Postgres is a restart, not a promotion.** CloudNativePG has one instance here, so the kubelet restarted the killed container at once (4 to 5 s until queries) instead of compose's 30 s hold. The writes that failed are the same kind: `503 ledger_unavailable`, then retries to a final answer.
+- **Worker:** Kubernetes starts the killed container again within seconds, so the replica that takes over could be either. In these runs it was the other replica, as on compose.
+- **Redis:** about 7 ms during the outage, against 191 ms on compose. The compose numbers predate §6.2's fix, which skips the cache while it is down.
+- **Kafka:** the drill doesn't query Grafana on kind, so it doesn't check the alert `Ledger outbox lag above 5 s`. The `outbox.lag` events that alert fires on are in the report.
+- **Drain** has no compose equivalent. With one app node, every app pod is down until the node is back, so all clients get refused connections. Every write still got exactly one transaction: 0 missing, 0 extra, every balance right.
+- **Client:** it backs off on kind (§3). Compose's numbers are with 1 s retries.
+
+**Found while building the runner on kind (not ledger bugs):**
+
+- Reading Kafka with its CLI inside the broker's container got the broker OOM-killed: both JVMs shared its 1 GiB limit. The runner now reads Kafka from outside the cluster (`scripts/chaos/kafkaread`).
+- A Kustomization that is suspended while its previous reconcile is still running still applies that reconcile. The runner waits for each resumed Kustomization to be Ready before the next drill.
+- A `kubectl port-forward` whose pod went away can stay up and refuse every connection, so a watchdog restarts it.
+- k6 stops a running iteration 30 s after the end of the writes by default. A request still retrying then had committed its transaction but never got an answer, and `check.py` counted it as one the client wasn't told about. The runner now gives k6 `RETRY_FOR` + 30 s.
 
 ## 6. Findings
 
@@ -248,10 +324,31 @@ During the outage, the probe adds about 100 ms to one write every 5 s, which sho
 - **Restart policy:** `docker kill` counts as a manual stop, so Docker didn't restart the killed worker (`restarts=0`). A real crash (panic, OOM kill) is restarted by `restart: unless-stopped`.
 - **Fraud engine:** it retried through the Redis outage (`dependency.call` warn) and was caught up, with consumer lag 0, after every drill.
 
+### 6.5 A burst of retries kept ledger-api overloaded after a node drain (open)
+
+**Seen on kind** in runs 51035263724 and 51042381834, with clients retrying every second. The drain kept ledger-api away for about 80 s. Every write of that time kept retrying, and when ledger-api came back they all retried at once: the runner saw up to 1,647 requests in flight (3,128 in the first run).
+
+**What happened:**
+- **Requests timed out waiting for Postgres.** They waited for a connection longer than the client's 10 s timeout and were cancelled: 4,791 `begin: context canceled` (`pg_error`), and 303 after Tx1 had committed (`tx2_error`).
+- **ledger-api ran out of memory.** It was OOMKilled once at its 256Mi limit, which started a second outage.
+- **Retries kept getting 409.** PENDING/PROCESSING stayed at 900 to 1,500 rows for four minutes, and each retry of those got `409 request_in_progress` until the sweeper reached it.
+- **The sweeper set the pace.** It completes 100 transactions every 5 s (`SweepBatch` is fixed in `cmd/ledger-worker/main.go`), and it needed 71 s to clear the rest after the client stopped.
+- **Answers came minutes late.** After the fault they took p50 112 s and max 295 s. Nothing was lost, duplicated or left PENDING, and the full sweep was clean.
+
+**Why it matters:** ledger-api takes every request it's given. It has no limit on requests in flight, and it does no load shedding. A client fleet that retries without backoff can keep it overloaded after a short outage, long after the cause is gone.
+
+**What changed:** the kind client backs off with jitter (§3), as payments clients should, and the drain then recovers within 30 s of the node coming back.
+
+**Open, not fixed:**
+- a cap on in-flight requests in ledger-api (answer `503` early rather than queue for a connection);
+- a memory limit sized for that cap;
+- a sweeper batch that follows the backlog.
+
 ## 7. Limits
 
 - **Single nodes.** One Kafka broker and one Postgres without a standby. Broker failover and Postgres promotion (NFR-6, RPO 0) need the production topology, so they aren't covered here.
 - **Clean faults.** Containers were stopped or killed. Network partitions, packet loss, slow disks and clock skew weren't injected.
 - **One host.** Every service, k6 and the observability stack share one Docker Desktop VM.
 - **Log counts.** Docker keeps 3 × 10 MB of logs per container, so ledger-api's access log rotates within a few drills. The log event counts in each `report.txt` are taken right after its run. Counts read later can be smaller: of the Postgres run's 503s, only 4,751 were still in the log by the end. The client-side counts come from `k6-log.json`, which isn't rotated.
+- **kind (K5.5).** The Kubernetes drills share the same limits: one broker, one Postgres instance, one runner (Docker on a 4-CPU GitHub runner), and only clean faults. The drain covers a node going away, but not a node that stays up with a broken network. k6 can't start VUs fast enough while a long outage holds thousands of them, so the drain sends fewer writes than scheduled (1,911 of 15,001 dropped in the recorded run).
 - **Host sleep.** An earlier attempt was invalidated when the Mac slept on battery mid-run (a 928 s gap). The runner now detects this and reports such a run `INVALID`.
