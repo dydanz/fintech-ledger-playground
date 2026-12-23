@@ -4,6 +4,18 @@ variable "flux" {
   default     = true
 }
 
+variable "node_image" {
+  description = "kind node image, pinned by digest; null keeps the kind-cluster module's default. A new one is a new cluster (plan K5.6: scripts/k8s/upgrade-drill.sh). make k8s-up NODE_IMAGE=..."
+  type        = string
+  default     = null
+}
+
+variable "flux_version" {
+  description = "Flux version the bootstrap installs (the bootstrap copy of flux-instance.yaml only); null is the committed one. For a cluster that follows another ref than this checkout's (plan K5.6's upgrade drill starts on an older one). make k8s-up FLUX_VERSION=..."
+  type        = string
+  default     = null
+}
+
 variable "sync_ref" {
   description = "Git ref Flux follows instead of main (refs/heads/<branch>, pushed to GitHub). make k8s-up SYNC_REF=..."
   type        = string

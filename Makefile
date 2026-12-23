@@ -1,4 +1,4 @@
-.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-chaos k8s-up k8s-down tf-check
+.PHONY: images images-multiarch up down reset migrate migrate-version superadmin rebuild-projections logs logs-ledger logs-worker kafka-topics load load-up load-credits load-iam load-money-out chaos check-alerts test test-web test-integration vet smoke smoke-ledger smoke-fraud smoke-console smoke-iam demo-story logs-fraud psql up-money-out logs-money-out logs-payout test-money-out-e2e rename-volumes lint-openapi k8s-lint k8s-smoke k8s-leader-once k8s-test-integration k8s-e2e-money-out k8s-secrets-check k8s-observability-check k8s-zones-check k8s-negative k8s-tenant-confined k8s-admission k8s-ambient k8s-authz k8s-egress k8s-restore-drill k8s-upgrade-drill k8s-chaos k8s-up k8s-down tf-check
 
 up: ## build and start everything, then load any new alert rules into Grafana
 	docker compose up -d --build
@@ -175,6 +175,9 @@ k8s-egress: ## The way to the banks on the kind cluster: only the dmz node on th
 k8s-restore-drill: ## Postgres lost and restored from its backups, timed: a base backup and the WAL archive in versitygw, the Cluster deleted, a new one bootstrapped from them, the same data and a clean full reconcile (scripts/k8s/restore-drill.sh, K5.4)
 	scripts/k8s/restore-drill.sh
 
+k8s-upgrade-drill: ## upgrades on a cluster built from an older ref: Flux, then CloudNativePG, then (NODE_IMAGE_TO) the node image by a new cluster and a restore, timed (UPGRADE_TO=refs/heads/<branch>, NODE_IMAGE_FROM=, K8S_UP_ARGS=; scripts/k8s/upgrade-drill.sh, K5.6)
+	UPGRADE_TO='$(UPGRADE_TO)' NODE_IMAGE_FROM='$(NODE_IMAGE_FROM)' NODE_IMAGE_TO='$(NODE_IMAGE_TO)' K8S_UP_ARGS='$(K8S_UP_ARGS)' scripts/k8s/upgrade-drill.sh
+
 k8s-smoke: ## the five smokes against the kind cluster, then the leader test (make k8s-up, then scripts/k8s/flux-order.sh waits for the app; see spec/k8s/README.md)
 	scripts/k8s/smoke.sh
 
@@ -195,8 +198,8 @@ k8s-leader-once: ## one leader per job across 2 replicas, one takeover when it's
 #   STATUS_TOKEN_FILE=<path outside the repo>  a GitHub token: Flux posts each
 #                  Kustomization's rollout as a commit status local/<name> (K3.5)
 K8S_ENV := platform/terraform/envs/local
-K8S_VARS = $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false) $(if $(filter 0,$(MONEY_OUT)),-var money_out=false) $(if $(STATUS_TOKEN_FILE),-var github_status_token_file=$(STATUS_TOKEN_FILE))
-k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, APPS_OVERLAY=ci, LOAD_IMAGES=1, MONEY_OUT=0, STATUS_TOKEN_FILE=)
+K8S_VARS = $(if $(NODE_IMAGE),-var node_image=$(NODE_IMAGE)) $(if $(FLUX_VERSION),-var flux_version=$(FLUX_VERSION)) $(if $(filter 0,$(K8S_FLUX)),-var flux=false) $(if $(SYNC_REF),-var sync_ref=$(SYNC_REF)) $(if $(APPS_OVERLAY),-var apps_overlay=$(APPS_OVERLAY)) $(if $(filter 1,$(LOAD_IMAGES)),-var image_automation=false) $(if $(filter 0,$(MONEY_OUT)),-var money_out=false) $(if $(STATUS_TOKEN_FILE),-var github_status_token_file=$(STATUS_TOKEN_FILE))
+k8s-up: ## the local kind cluster and Flux: terraform apply of platform/terraform/envs/local (K8S_FLUX=0, SYNC_REF=, NODE_IMAGE=, FLUX_VERSION=, APPS_OVERLAY=ci, LOAD_IMAGES=1, MONEY_OUT=0, STATUS_TOKEN_FILE=)
 	terraform -chdir=$(K8S_ENV) init -input=false -no-color >/dev/null
 	scripts/tf/apply.sh $(K8S_ENV) $(K8S_VARS)
 	KUBECONFIG=$(CURDIR)/.local/kubeconfig kubectl config use-context kind-ledger >/dev/null

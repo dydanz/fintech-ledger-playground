@@ -50,12 +50,24 @@ on:
       job:
         description: Which job (core, money-out or both; chaos runs only when asked)
         type: choice
-        options: [both, core, money-out, chaos]
+        options: [both, core, money-out, chaos, upgrade]
         default: both
       faults:
         description: With job=chaos, the drills to run
         type: string
         default: redis kafka postgres worker drain
+      upgrade_from:
+        description: With job=upgrade, the Git ref the cluster starts on (the drill moves it to the dispatched ref)
+        type: string
+        default: refs/heads/main
+      node_image_from:
+        description: With job=upgrade, the kind node image to start on (by digest; empty is envs/local's default)
+        type: string
+        default: ''
+      node_image_to:
+        description: With job=upgrade, the node image of step 3, a new cluster and a restore (by digest; empty skips it)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -606,5 +618,169 @@ jobs:
         name: kind-chaos-results
         path: |
           chaos-results
+          ${{ runner.temp }}/k8s-dump
+        retention-days: 14
+
+  # The upgrade drills (plan K5.6): a cluster built from upgrade_from (and
+  # node_image_from), then Flux, CloudNativePG and the node image upgraded
+  # to the dispatched ref's (scripts/k8s/upgrade-drill.sh). Dispatch only.
+  upgrade:
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'upgrade'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}/platform
+      # The cluster's own kubeconfig (envs/local writes it; the scripts refuse
+      # any context but kind-ledger).
+      KUBECONFIG: ${{ github.workspace }}/.local/kubeconfig
+      # Flux starts on upgrade_from; the drill moves it to the dispatched ref.
+      UPGRADE_FROM: ${{ inputs.upgrade_from }}
+      UPGRADE_TO: ${{ github.ref }}
+      NODE_IMAGE_FROM: ${{ inputs.node_image_from }}
+      NODE_IMAGE_TO: ${{ inputs.node_image_to }}
+      K8S_UP_ARGS: APPS_OVERLAY=ci LOAD_IMAGES=1 IMAGE_TAG=ci MONEY_OUT=0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install the pinned tools (platform/mise.toml)
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        version: 2026.12.9
+        working_directory: platform
+        install_args: terraform kubectl kind flux2 istioctl
+
+    - name: Put the pinned tools on PATH for every step
+      working-directory: platform
+      run: mise bin-paths | tee -a "$GITHUB_PATH"
+
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build iam-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=iam-api
+        platforms: linux/amd64
+        load: true
+        tags: fintech-ledger:local
+        cache-from: type=gha,scope=kind-iam-api
+        cache-to: type=gha,mode=max,scope=kind-iam-api
+
+    - name: Build ledger-api
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-api
+        platforms: linux/amd64
+        load: true
+        tags: ledger-api:local
+        cache-from: type=gha,scope=kind-ledger-api
+        cache-to: type=gha,mode=max,scope=kind-ledger-api
+
+    - name: Build ledger-worker
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=ledger-worker
+        platforms: linux/amd64
+        load: true
+        tags: ledger-worker:local
+        cache-from: type=gha,scope=kind-ledger-worker
+        cache-to: type=gha,mode=max,scope=kind-ledger-worker
+
+    - name: Build fraud-engine
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile
+        build-args: CMD=fraud-engine
+        platforms: linux/amd64
+        load: true
+        tags: fraud-engine:local
+        cache-from: type=gha,scope=kind-fraud-engine
+        cache-to: type=gha,mode=max,scope=kind-fraud-engine
+
+    - name: Build ledger-console
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.console
+        platforms: linux/amd64
+        load: true
+        tags: ledger-console:local
+        cache-from: type=gha,scope=kind-ledger-console
+        cache-to: type=gha,mode=max,scope=kind-ledger-console
+
+    - name: Build ledger-migrations
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: Dockerfile.migrate
+        platforms: linux/amd64
+        load: true
+        tags: ledger-migrations:local
+        cache-from: type=gha,scope=kind-ledger-migrations
+        cache-to: type=gha,mode=max,scope=kind-ledger-migrations
+
+    # The bootstrap installs the Flux of this checkout's flux-instance.yaml
+    # unless told otherwise; Git's older ref would then ask Flux to downgrade
+    # (first run: refused, CRD storedVersions). So: the older ref's version.
+    - name: Cluster on the older ref (make k8s-up, overlays/ci, images loaded as :ci)
+      run: |
+        SECONDS=0
+        git fetch --depth 1 origin "$UPGRADE_FROM"
+        flux_from=$(git show FETCH_HEAD:platform/clusters/local/flux-system/flux-instance.yaml | sed -n 's/^ *version: "\(.*\)"/\1/p' | head -1)
+        echo "starting on $UPGRADE_FROM ($(git rev-parse --short FETCH_HEAD)): Flux $flux_from, node image ${NODE_IMAGE_FROM:-the default}"
+        # shellcheck disable=SC2086 # K8S_UP_ARGS is a list of make variables
+        make k8s-up $K8S_UP_ARGS SYNC_REF="$UPGRADE_FROM" FLUX_VERSION="$flux_from" ${NODE_IMAGE_FROM:+NODE_IMAGE="$NODE_IMAGE_FROM"}
+        echo "k8s-up: ${SECONDS}s"
+
+    - name: Flux deploys operators, data, migrations and core in order
+      run: scripts/k8s/flux-order.sh
+
+    # scripts/k8s/s3mirror (Go) carries the backups to the new cluster.
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
+    - name: The upgrade drills (Flux, CloudNativePG, the node image)
+      run: |
+        SECONDS=0
+        make k8s-upgrade-drill
+        echo "upgrade: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: The drill's report
+      if: always()
+      run: |
+        r=.local/k8s-upgrade-drill/report.txt
+        [ -f "$r" ] || exit 0
+        grep -E '^(ok|FAIL) ' "$r" >> "$GITHUB_STEP_SUMMARY" || true
+        for f in restore-export restore-import cnpg-phases; do
+          [ -f ".local/k8s-upgrade-drill/$f.log" ] || [ -f ".local/k8s-upgrade-drill/$f.txt" ] || continue
+          echo "::group::$f"; cat .local/k8s-upgrade-drill/$f.* ; echo "::endgroup::"
+        done
+
+    - name: Diagnostics
+      if: failure()
+      run: |
+        scripts/k8s/dump.sh "$RUNNER_TEMP/k8s-dump"
+        tail -n 40 "$RUNNER_TEMP/k8s-dump/events.txt"
+        cat "$RUNNER_TEMP/k8s-dump/pods.txt"
+        cat "$RUNNER_TEMP/k8s-dump/flux.txt"
+
+    - name: Upload the drill's logs
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: kind-upgrade-drill
+        path: |
+          .local/k8s-upgrade-drill
+          .local/k8s-restore-drill/*.txt
+          .local/k8s-restore-drill/*.log
           ${{ runner.temp }}/k8s-dump
         retention-days: 14

@@ -27,6 +27,18 @@
 # The restore time (step 5) is the drill's result; the whole run is timed
 # too. Run against .local/kubeconfig (make k8s-up); refuses any context but
 # kind-ledger. Bash 3.2-safe (the Mac).
+#
+# PHASE splits the drill across two clusters (the upgrade drill, plan K5.6:
+# a new kind node image is a new cluster, and archive-store's volume goes
+# with the old one):
+#   PHASE=export  steps 1-3, then the state and the accounts are kept in
+#                 $DIR, and every object of $BUCKET/$PG/ is copied there
+#                 (scripts/k8s/s3mirror, through a port-forward to
+#                 archive-store);
+#   PHASE=import  on the new cluster: step 4, then $BUCKET/$PG/ is replaced
+#                 by the copy (the new Cluster's own archive goes), then
+#                 steps 5-7 against the state kept by the export.
+#   PHASE=all     (default) every step on one cluster.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 # ks_ns: each Flux Kustomization's namespace (K4.4)
@@ -40,6 +52,10 @@ STORE=ledger-pg-backups
 PLUGIN=barman-cloud.cloudnative-pg.io
 DIR=.local/k8s-restore-drill
 RESTORE_TIMEOUT=${RESTORE_TIMEOUT:-900}   # seconds for the restored Cluster to be Ready
+PHASE=${PHASE:-all}
+BUCKET=pg-backups                         # the ObjectStore's destinationPath
+S3_PORT=${S3_PORT:-17070}                 # the port-forward to archive-store (export, import)
+case "$PHASE" in all|export|import) ;; *) echo "FAIL PHASE=$PHASE: all, export or import"; exit 1 ;; esac
 mkdir -p "$DIR"
 ctx=$(kubectl config current-context)
 [ "$ctx" = "kind-$CLUSTER" ] || { echo "FAIL kubectl context is $ctx, want kind-$CLUSTER"; exit 1; }
@@ -70,8 +86,34 @@ resume() {
   suspended=0
   echo "     Flux Kustomization data resumed"
 }
-trap resume EXIT
+pf_pid=
+cleanup() {
+  resume
+  [ -z "$pf_pid" ] || kill "$pf_pid" 2>/dev/null
+}
+trap cleanup EXIT
 
+# mirror export|import: the objects of $BUCKET/$PG/ to or from $DIR/backup,
+# with archive-store's keys from its Secret (never printed).
+mirror() {
+  go build -o "$DIR/s3mirror" ./scripts/k8s/s3mirror || return 1
+  kubectl -n "$NS" port-forward svc/archive-store "$S3_PORT:7070" >"$DIR/port-forward-s3.log" 2>&1 &
+  pf_pid=$!
+  local up=0
+  for _ in $(seq 1 30); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$S3_PORT") 2>/dev/null; then up=1; break; fi
+    sleep 1
+  done
+  [ "$up" = 1 ] || { echo "port-forward to archive-store not up: $(tail -2 "$DIR/port-forward-s3.log")"; kill "$pf_pid" 2>/dev/null; return 1; }
+  local rc=0
+  S3_ACCESS_KEY=$(kubectl -n "$NS" get secret archive-store -o jsonpath='{.data.ACCESS}' | base64 -d) \
+  S3_SECRET_KEY=$(kubectl -n "$NS" get secret archive-store -o jsonpath='{.data.SECRET}' | base64 -d) \
+    "$DIR/s3mirror" -endpoint "127.0.0.1:$S3_PORT" -bucket "$BUCKET" -prefix "$PG/" "$1" "$DIR/backup" || rc=1
+  kill "$pf_pid" 2>/dev/null; wait "$pf_pid" 2>/dev/null; pf_pid=
+  return $rc
+}
+
+if [ "$PHASE" != import ]; then
 echo "== 1. the backups"
 # The ScheduledBackup's first backup runs when the Cluster is new: wait for it.
 arch=''; done_backups=0
@@ -85,7 +127,9 @@ if [ "$arch" = True ]; then ok "Cluster $NS/$PG archives its WAL (ContinuousArch
 else die "Cluster $NS/$PG: ContinuousArchiving is '$arch', want True: $(kubectl -n "$NS" get cluster "$PG" -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].message}')"; fi
 if [ "$done_backups" -ge 1 ]; then ok "$done_backups completed backup(s) of $PG (ScheduledBackup ledger-pg-daily takes one at creation)"
 else die "no completed Backup in $NS: $(kubectl -n "$NS" get backups.postgresql.cnpg.io 2>&1 | tail -3)"; fi
+fi
 
+# Used by every phase (an import compares with the export's state).
 smoke() { # label: smoke-ledger through the usual port-forwards; prints the newest account
   SMOKES=smoke-ledger LEADER=0 OBS_WAIT=1s scripts/k8s/smoke.sh >"$DIR/smoke-$1.log" 2>&1 || return 1
   psql_db auth -c "SELECT id FROM ledger.accounts ORDER BY created_at DESC LIMIT 1"
@@ -111,6 +155,7 @@ balance() { # account id: its IDR ledger's balance
   psql_db auth -c "SELECT balance FROM ledger.ledgers WHERE account_id = '$1' AND currency = 'IDR'"
 }
 
+if [ "$PHASE" != import ]; then
 echo "== 2. known transactions, a base backup between them"
 acct_a=$(smoke a) || die "$(smoke_failed a)"
 ok "smoke-ledger before the backup: account $acct_a, balance $(balance "$acct_a")"
@@ -160,6 +205,23 @@ done
 [ "$got_it" = 1 ] || die "the state kept changing: someone writes during the drill"
 ok "segment $seg archived (last archived $archived); the state, twice the same:"
 sed 's/^/     /' "$DIR/before.txt"
+fi
+
+if [ "$PHASE" = export ]; then
+  printf 'acct_a=%s\nacct_b=%s\nbal_a=%s\nbal_b=%s\nbk=%s\n' "$acct_a" "$acct_b" "$bal_a" "$bal_b" "$bk" > "$DIR/state.env"
+  rm -rf "$DIR/backup"
+  out=$(mirror export) || die "the backups not copied out: $out"
+  ok "$out"
+  echo "restore-drill export: OK in ${SECONDS} s (logs: $DIR)"
+  exit 0
+fi
+if [ "$PHASE" = import ]; then
+  [ -s "$DIR/state.env" ] && [ -s "$DIR/before.txt" ] && [ -d "$DIR/backup" ] ||
+    die "no export in $DIR (state.env, before.txt, backup/): run PHASE=export on the old cluster first"
+  # shellcheck disable=SC1091
+  . "$DIR/state.env"
+  ok "the export: accounts $acct_a ($bal_a) and $acct_b ($bal_b), base backup $bk, $(find "$DIR/backup" -type f | wc -l | tr -d ' ') objects"
+fi
 
 echo "== 4. the loss: Cluster $NS/$PG deleted"
 kubectl -n "$data_ns" annotate kustomization data --overwrite fluxcd.controlplane.io/reconcile=disabled >/dev/null || die "could not annotate Kustomization data"
@@ -180,6 +242,10 @@ for _ in $(seq 1 60); do
 done
 [ -z "$(kubectl -n "$NS" get pvc -l "cnpg.io/cluster=$PG" -o name 2>/dev/null)" ] || die "the volumes of $PG are still there"
 ok "Cluster $PG and its volume deleted ($((SECONDS - t0)) s)"
+if [ "$PHASE" = import ]; then
+  out=$(mirror import) || die "the backups not copied in: $out"
+  ok "$out (this cluster's own archive of $PG replaced)"
+fi
 
 echo "== 5. the restore from $STORE, timed"
 python3 - "$DIR/cluster-git.yaml" "$DIR/cluster-recovery.yaml" "$PG" "$STORE" "$PLUGIN" <<'PY' || die "recovery manifest"
@@ -271,7 +337,7 @@ arch=
 for _ in $(seq 1 36); do arch=$(cond ContinuousArchiving); [ "$arch" = True ] && break; sleep 5; done
 if [ "$arch" = True ]; then ok "the restored $PG archives its WAL again (ContinuousArchiving True)"
 else bad "restored $PG: ContinuousArchiving '$arch': $(kubectl -n "$NS" get cluster "$PG" -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].message}')"; fi
-kubectl -n "$NS" delete backups.postgresql.cnpg.io "$bk" --wait=false >/dev/null 2>&1
+[ "$PHASE" = import ] || kubectl -n "$NS" delete backups.postgresql.cnpg.io "$bk" --wait=false >/dev/null 2>&1
 
 echo "restore: ${restore_s} s; the drill: ${SECONDS} s"
 if [ "$fail" = 0 ]; then echo "restore-drill: OK (logs: $DIR)"; else echo "restore-drill: FAIL (logs: $DIR)"; exit 1; fi

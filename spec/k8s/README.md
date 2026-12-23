@@ -31,7 +31,7 @@ app always comes through Flux; `K8S_FLUX=0` gives a bare cluster.
 | `platform/clusters/local/` | What Flux syncs: Flux itself, the `ledger-app` source and the reconciliation order `infra-controllers` → `infra-configs` → `data` → `migrations` → `apps-core` (TRD §7.3), the last two rendered by the `ResourceSet` `apps`, which also renders `apps-money-out` when the runtime variable `money_out` is enabled (K3.6); `image-automation/`: the image providers, `pins.yaml` and the GitHub commit-status alert (K3.5). |
 | `platform/terraform/envs/local/` | The kind cluster (module `kind-cluster`: a control plane and workers `dmz`, `app`, `data`, TRD §5.2, and the partner network, K5.3), the secret store (module `local-secrets`, K3.3), the bank simulators as containers on the partner network (module `partner-banks`, K5.3) and Flux (module `flux-bootstrap`): `make k8s-up` / `make k8s-down`. See [platform/README.md](../../platform/README.md). |
 | `deploy/k8s/policies/` | Kyverno policies. `common-rules` is the workload baseline; for now it is only unit-tested (`policies/tests/`), K4.5 enforces it at admission. |
-| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `restore-drill.sh` (`make k8s-restore-drill`, K5.4); `scripts/chaos/run-k8s.sh` (`make k8s-chaos`, K5.5); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
+| `scripts/k8s/` | `lint.sh` (`make k8s-lint`), `parity.py` and its allowlist; `kind-load.sh`; `flux-order.sh` (waits for Flux's chain and checks its order); `smoke.sh` (`make k8s-smoke`); `leader-once.sh` (`make k8s-leader-once`, in `k8s-smoke`, K3.9); `test-integration.sh` (`make k8s-test-integration`); `prune-keeps-state.sh`; `migrations-rerun.sh` (a new migrations image reruns the Jobs, K3.4); `image-automation-check.sh` (K3.5); `image-automation-hold.sh` (holds the image providers during a check run); `money-out-check.sh` (K3.6); `egress-check.sh` (`make k8s-egress`, K5.3); `restore-drill.sh` (`make k8s-restore-drill`, K5.4; `PHASE=export|import` for K5.6); `upgrade-drill.sh` (`make k8s-upgrade-drill`, K5.6) and `s3mirror` (Go); `scripts/chaos/run-k8s.sh` (`make k8s-chaos`, K5.5); `e2e-money-out.sh` (`make k8s-e2e-money-out`, K3.7); `observability-check.sh` (`make k8s-observability-check`, K3.8); `render-apps.py` (in `make k8s-lint`: the `ResourceSet` rendered offline); `secret-classes.py` (in `make k8s-lint`); `secrets-check.sh` (`make k8s-secrets-check`); `dump.sh` (diagnostics). |
 | `deploy/k8s/overlays/ci/core/`, `overlays/ci/migrations/` | The local overlays with CI's freshly built images (tag `ci`, never pulled) and small requests. |
 | `deploy/k8s/overlays/ci/money-out/` | The same for the money-out component, with compose's e2e project settings and a second MOM (K3.7, `make k8s-e2e-money-out`); Terraform gives bank C the e2e timings. |
 | `scripts/lib/runtime.sh` | What the smokes need from the stack, on compose or Kubernetes (`SMOKE_RUNTIME`). |
@@ -440,6 +440,34 @@ whatever a NetworkPolicy says.
   `kubectl -n data get cluster ledger-pg -o
   jsonpath='{.status.conditions}'`; `kubectl -n cnpg-system logs
   deployment/plugin-barman-cloud`.
+
+### Upgrade drills (K5.6)
+
+- `make k8s-upgrade-drill UPGRADE_TO=refs/heads/<branch>`
+  (`scripts/k8s/upgrade-drill.sh`) upgrades a cluster that `make k8s-up`
+  built from an older ref, the way a merge does: Flux's ref (the ConfigMap
+  `flux-runtime-info`, `sync_ref`) moves to `UPGRADE_TO`. Build the older
+  cluster with that ref's Flux, or Flux would be asked to downgrade (its
+  CRDs refuse it): `make k8s-up SYNC_REF=<older ref> FLUX_VERSION=<its
+  version> NODE_IMAGE=<older image>`.
+- The steps:
+  1. Flux: the CloudNativePG chart's `OCIRepository` held
+     (`kustomize.toolkit.fluxcd.io/reconcile=disabled`), the ref moved;
+     FluxInstance on the new version, Flux's controllers replaced, every
+     Kustomization Ready at the new commit, no app pod restarted or replaced;
+  2. CloudNativePG: the chart released; the operator restarts ledger-pg's
+     instance (its pod and `cnpg.io/operatorVersion` change), the Cluster
+     Ready and archiving, `smoke-ledger`, no app pod restarted;
+  3. with `NODE_IMAGE_TO`: a new cluster, timed. `PHASE=export
+     scripts/k8s/restore-drill.sh` (a base backup, the state, and
+     `pg-backups/ledger-pg/` copied to `.local/k8s-restore-drill/backup` by
+     `scripts/k8s/s3mirror` through a port-forward), `make k8s-down` (with
+     `NODE_IMAGE_FROM`), `make k8s-up NODE_IMAGE=...`, Flux's chain,
+     `PHASE=import` (the new cluster's own archive replaced by the copy, then
+     the restore and its checks), the smokes.
+- CI: kind-e2e dispatched with `job=upgrade` and `upgrade_from`,
+  `node_image_from`, `node_image_to`. Results and the run's numbers: the
+  plan's K5.6 note.
 
 ### Chaos drills (K5.5, TRD §13.5)
 
