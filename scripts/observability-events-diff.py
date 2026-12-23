@@ -29,6 +29,9 @@ MAY_ONE_SIDE = {
         "kind", "leader-once force-deletes the relay's leader, and in the mesh istio-cni takes the pod "
                 "out of ztunnel on the delete, before its process is killed: the relay may log its "
                 "Postgres connection reset and DNS failing (K5.1)"),
+    ("ledger-worker", "app.leader", "warn"): (
+        "kind", "the same force-delete: the killed leader may log connection_lost for its job locks' "
+                "Postgres connections, reset within ~0.1 s of the delete, before its process is killed"),
 }
 
 
