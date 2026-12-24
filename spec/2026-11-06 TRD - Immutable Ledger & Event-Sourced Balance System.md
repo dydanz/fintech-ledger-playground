@@ -593,6 +593,7 @@ Implemented in P2.3:
 
 - **Consuming.**
   - Consumer group `fraud-engine` with `isolation.level=read_committed`.
+  - `fetch.max.wait` 500 ms (`kafka.FetchMaxWait`, every consumer). franz-go's default of 5 s held the first records of a newly assigned partition for up to 5 s, past the 2 s latency target below (2026-12-24, end-of-K5 nightly).
   - Offsets are committed manually, after the event has been processed.
   - Duplicates are dropped with Redis `SET fraud:seen:<event_id> 1 NX EX 604800`.
   - Rules use the event's `occurred_at`, not wall-clock time, so a replay produces the same decisions.
