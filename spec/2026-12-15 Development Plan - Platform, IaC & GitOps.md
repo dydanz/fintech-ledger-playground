@@ -539,6 +539,8 @@ Everything inside the cluster comes from Git, in the §7.3 order. Data stores mo
 
 *The comparison: `platform/docs/argo-vs-flux.md`.)*
 
+*(plan, K5.7, after the end-of-K5 gate: the `Application` health check also waits for Synced and for no sync running. Argo CD leaves resources that aren't live yet out of an Application's health, so `migrations` was Healthy for a second after its sync, and on the Mac apps-core started before the migration Jobs completed (`make k8s-argo-check`, twice). A Go test, `platform/terraform/modules/argocd-bootstrap/health_test.go`, runs the check the way Argo CD does.)*
+
 #### Task K5.8: Flagger canary (optional)
 
 Only if you want it; it doesn't gate K5. Flagger over Gateway API for ledger-api, with analysis on a Loki recording rule of the 5xx rate from `http_request` (§13.5), because the services export no request metrics yet.

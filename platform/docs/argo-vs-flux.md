@@ -75,6 +75,15 @@ does differently.
    reads the order from each Application's first sync and its first
    "-> Healthy" event, and checks that no wave started early.
 
+   The documented check isn't enough on its own. Argo CD leaves resources
+   that aren't live yet out of an Application's health, so right after a
+   sync, before its cache has the new Jobs, `migrations` is Healthy while
+   still OutOfSync. On the Mac's end-of-K5 gate, apps-core started 2 to 4 s
+   before the migration Jobs completed, in both runs. CI's runner had passed
+   only on timing. The check in `argocd-cm` (`application-health.lua`)
+   therefore also waits for Synced and for no sync running, and a Go test
+   runs it the way Argo CD does.
+
 4. **Two locks for tenants instead of one.** Flux runs a zone's
    Kustomization as the zone's `deployer`, so RBAC alone confines it.
 
