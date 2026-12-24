@@ -78,6 +78,11 @@ else
   check "the bank simulators run: $sims" '[ "$sims" = "bank-sim-a bank-sim-b bank-sim-c bank-sim-d" ]'
   sim_a=$(awk -v n="$CLUSTER-bank-sim-a" '$1 == n { sub(/\/.*/, "", $2); print $2 }' "$DIR/network.txt")
   url="http://$sim_a:8090/_sim/calls"
+  # Docker Desktop lets every network reach a published container port
+  # directly (Linux Engine 28 doesn't): with the e2e suite's host ports
+  # (the ci overlay), the other nodes reach the banks there.
+  published=$(docker port "$CLUSTER-bank-sim-a" 2>/dev/null | xargs)
+  echo "     bank-sim-a's published ports: ${published:-none}"
   code=$(node_get "$dmz" "$url")
   check "the dmz node reaches bank-sim-a ($url): $code" '[ "$code" = 200 ]'
   for n in $others; do
@@ -279,6 +284,7 @@ JS
 fi
 
 if [ "$fail" -ne 0 ]; then
+  [ -z "${published:-}" ] || echo "     bank-sim-a publishes ${published}: on Docker Desktop a published container port answers every network, so the other nodes reach the banks there. The host ports are for the e2e suite only (APPS_OVERLAY=ci); a cluster without them (the local overlay) keeps the partner network closed."
   kubectl -n edge logs deployment/egress --tail=40 2>/dev/null | sed 's/^/     egress waypoint: /'
   echo "egress: FAIL (logs: $DIR)"; exit 1
 fi
