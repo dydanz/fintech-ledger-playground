@@ -97,6 +97,13 @@ module "partner_banks" {
   # in the ci overlay (deploy/e2e/money-out.yml).
   image         = local.images_from_ghcr ? "ghcr.io/dydanz/bank-simulator:main" : "bank-simulator:local"
   sim_c_timings = coalesce(var.apps_overlay, "local") == "ci" ? { SIM_C_WEBHOOK_DELAY = "100ms", SIM_C_ACK_TTL = "4s", SIM_C_EXEC_TTL = "6s" } : {}
+  # Host ports only for the e2e suite (the ci overlay: make k8s-e2e-money-out
+  # calls their /_sim API on 127.0.0.1:18191…). Docker Desktop (Engine 29 on
+  # the Mac) accepts a published container port from every network, not only
+  # through the host address, so a published bank is reachable from every
+  # kind node: the partner network's isolation (TRD §11.5) holds only without
+  # them (end-of-K5 gate). Linux Docker Engine 28 (the runners) blocks that.
+  host_ports = coalesce(var.apps_overlay, "local") == "ci" ? [18191, 18192, 18193, 18194] : []
 }
 
 module "flux" {

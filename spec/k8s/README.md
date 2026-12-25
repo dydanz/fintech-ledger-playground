@@ -367,6 +367,15 @@ attached (`172.29.0.2`). Docker drops traffic between bridge networks, so
 the app and data nodes, and every pod on them, have no route to a bank,
 whatever a NetworkPolicy says.
 
+One exception, on Docker Desktop: it lets every network reach a container's
+published port directly, even one published on 127.0.0.1 only (the
+end-of-K5 gate, Engine 29.10.2; the runners' Linux Engine 28 drops it). The
+simulators publish their port on the host (127.0.0.1:18191…) only for the
+e2e suite, that is with the ci overlay (`make k8s-e2e-money-out`). Then, on
+the Mac, the banks are reachable from every node, and only the
+NetworkPolicies keep the other pods away. The local overlay publishes
+nothing, so the partner network stays closed.
+
 - The egress gateway is edge's waypoint `egress` (GatewayClass
   `istio-waypoint`, on the dmz node like the Gateways). Each bank is a
   `ServiceEntry` in `edge` (`bank-sim-<x>.partners.internal`, `MESH_EXTERNAL`,

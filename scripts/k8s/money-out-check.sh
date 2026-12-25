@@ -82,7 +82,11 @@ leftovers() {
 sims() { # the bank simulator containers that run (Terraform module partner-banks)
   docker ps --filter "label=io.x-k8s.kind.cluster=$CLUSTER" --filter 'label=app.kubernetes.io/name' --format '{{.Label "app.kubernetes.io/name"}}' | grep '^bank-sim-' | sort | xargs
 }
-sim_port() { docker port "$CLUSTER-bank-sim-$1" 8090/tcp 2>/dev/null | head -1 | sed 's/.*://'; }
+sim_ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$PARTNER_NET\").IPAddress}}" "$CLUSTER-bank-sim-$1" 2>/dev/null; }
+# A bank answers from the dmz node, the one node on the partner network. Not
+# through a host port: they are published only for the e2e suite (the ci
+# overlay), since Docker Desktop lets every network reach a published port.
+sim_answers() { docker exec "$1" curl -fsS -o /dev/null -m 5 "http://$2:8090/_sim/calls" 2>/dev/null; }
 runtime_money_out() { kubectl -n flux-system get configmap flux-runtime-info -o jsonpath='{.data.money_out}' 2>/dev/null; }
 psql_db() { # database, then psql args: the CNPG primary as the local superuser
   local db=$1 pod; shift
@@ -106,9 +110,10 @@ payouts() {
   check "money-out: $synced of $total ExternalSecrets synced" '[ "$total" -gt 0 ] && [ "$synced" = "$total" ]'
   kubectl -n money-out get deployments -o wide > "$dir/deployments.txt" 2>&1
   check "the bank simulators run on the partner network: $(sims)" '[ "$(sims)" = "bank-sim-a bank-sim-b bank-sim-c bank-sim-d" ]'
+  dmz=$(kubectl get nodes -l zone=dmz -o jsonpath='{.items[0].metadata.name}')
   for b in $BANKS; do
-    port=$(sim_port "$b")
-    check "bank-sim-$b answers on 127.0.0.1:${port:-?}" '[ -n "$port" ] && curl -fsS -o /dev/null -m 5 "http://127.0.0.1:$port/_sim/calls"'
+    ip=$(sim_ip "$b")
+    check "bank-sim-$b answers at ${ip:-?}:8090 from the dmz node" '[ -n "$ip" ] && sim_answers "$dmz" "$ip"'
   done
   docker ps --filter "label=io.x-k8s.kind.cluster=$CLUSTER" --filter 'label=app.kubernetes.io/name' --format '{{.Names}} {{.Status}} {{.Image}}' >> "$dir/deployments.txt" 2>&1
 

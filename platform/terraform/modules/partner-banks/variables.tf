@@ -50,7 +50,7 @@ variable "keys_dir" {
 }
 
 variable "host_ports" {
-  description = "Host ports on 127.0.0.1 for the banks a…d (the e2e suite's /_sim API: e2e/moneyout helpers_test.go simURL). Empty: none published."
+  description = "Host ports on 127.0.0.1 for the banks a…d (the e2e suite's /_sim API: e2e/moneyout helpers_test.go simURL). Empty: none published. On Docker Desktop a published port is reachable from every Docker network, the kind nodes' too, so envs/local publishes them only for the e2e suite (the ci overlay)."
   type        = list(number)
   default     = [18191, 18192, 18193, 18194]
 
