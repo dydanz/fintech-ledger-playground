@@ -116,3 +116,63 @@ func TestPublishToMissingTopicFails(t *testing.T) {
 		t.Fatal("published to a topic that doesn't exist (auto-create must be off)")
 	}
 }
+
+// A consumer that has just joined its group reads a partition's first record
+// within FetchMaxWait, even when the record arrives while the group is still
+// assigning partitions: franz-go then holds a fetch for the partitions it
+// already had, and the new one waits for that fetch to return. With
+// franz-go's default 5 s wait, about 1 in 70 such rounds took 5 s
+// (TestFourTopupsFreezeWithinTwoSeconds's outliers).
+func TestNewConsumerReadsANewlyAssignedPartitionSoon(t *testing.T) {
+	var (
+		p   *kgo.Client
+		err error
+	)
+	limit := kafka.FetchMaxWait + time.Second
+	var slowest time.Duration
+	for round := range 60 {
+		// A new topic each round: a partition with older records would end
+		// the held fetch at once and hide the wait.
+		brokers, topic := kafkatest.NewTopic(t, 12)
+		if p == nil {
+			if p, err = kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.RecordPartitioner(kgo.ManualPartitioner())); err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		c, err := kafka.NewConsumer(brokers, "assigned-"+topic, topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan time.Time, 1)
+		go func() {
+			for ctx.Err() == nil {
+				if msgs, _ := c.Poll(ctx); len(msgs) > 0 {
+					got <- time.Now()
+					return
+				}
+			}
+		}()
+		// While the group assigns the partitions and loads their offsets.
+		time.Sleep(time.Duration(round%40) * time.Millisecond)
+		sent := time.Now()
+		if err := p.ProduceSync(ctx, &kgo.Record{Topic: topic, Partition: int32(round % 12), Value: []byte("x")}).FirstErr(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case at := <-got:
+			if d := at.Sub(sent); d > slowest {
+				slowest = d
+			}
+		case <-ctx.Done():
+			t.Fatalf("round %d: the record wasn't read in 15 s", round)
+		}
+		cancel()
+		c.Close()
+	}
+	t.Logf("slowest first read over 60 consumers: %v", slowest)
+	if slowest > limit {
+		t.Fatalf("slowest first read %v, want under %v", slowest, limit)
+	}
+}

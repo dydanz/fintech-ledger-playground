@@ -158,6 +158,16 @@ type Consumer struct {
 	cl *kgo.Client
 }
 
+// FetchMaxWait is how long the broker may hold a fetch with nothing to
+// return. franz-go keeps one fetch in flight per broker and doesn't interrupt
+// it: a partition that becomes fetchable while one is in flight (at start,
+// when the group assigns partitions and their offsets load one by one, or
+// after a rebalance) waits for it to return. With franz-go's default of 5 s,
+// the first records of such a partition could wait 5 s, and fraud-engine's
+// freeze must come within 2 s p99 of the commit (TRD §7.4). An idle consumer
+// now fetches twice a second per broker.
+const FetchMaxWait = 500 * time.Millisecond
+
 // NewConsumer joins group on topic, reading committed records only.
 // Offsets are committed only by Commit,
 // after the caller has processed a batch, so a crash re-delivers rather
@@ -170,6 +180,7 @@ func NewConsumer(brokers []string, group, topic string, opts ...kgo.Opt) (*Consu
 		kgo.DisableAutoCommit(),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.FetchIsolationLevel(kgo.ReadCommitted()), // TRD §7.4; harmless with the idempotent (non-transactional) relay
+		kgo.FetchMaxWait(FetchMaxWait),
 	}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("kafka consumer: %w", err)
