@@ -5,6 +5,7 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -76,6 +77,48 @@ func TestSweeperCompletesStuckTransactions(t *testing.T) {
 	e.resetLogs()
 	if err := e.recovery(0, time.Hour).Sweep(e.ctx); err != nil || e.logs.Len() != 0 {
 		t.Fatalf("second sweep: %v\n%s", err, e.logs)
+	}
+}
+
+// #280: a backlog of stuck transactions clears in one sweep, batch after
+// batch, rather than SweepBatch per LEDGER_SWEEP_INTERVAL. With SweepFor 0 a
+// sweep is one batch, as before.
+func TestSweeperClearsABacklogInOneSweep(t *testing.T) {
+	e := newSvcEnv(t, 2*time.Second)
+	acct := e.openAccount("backlog@x.io")
+	var stuck []string
+	for i := range 5 {
+		stuck = append(stuck, e.strand(fmt.Sprintf("cr-backlog-%d", i), acct, 10))
+	}
+	pending := func() int {
+		n := 0
+		for _, id := range stuck {
+			if o, _ := e.svc.Transaction(e.ctx, id); o.Status == "PENDING" {
+				n++
+			}
+		}
+		return n
+	}
+	sweeper := func(sweepFor time.Duration) *service.Recovery {
+		r, err := service.NewRecovery(e.svc, repository.NewLedgerRepo(e.pool, outbox.DefaultTopic, nil),
+			service.RecoveryConfig{SweepAfter: 0, PendingMaxAge: time.Hour, SweepBatch: 2, SweepFor: sweepFor, PurgeBatch: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	if err := sweeper(0).Sweep(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := pending(); n != 3 {
+		t.Fatalf("one batch of 2 should leave 3 PENDING, left %d", n)
+	}
+	if err := sweeper(time.Minute).Sweep(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := pending(); n != 0 {
+		t.Fatalf("a sweep with SweepFor left %d PENDING, want 0", n)
 	}
 }
 

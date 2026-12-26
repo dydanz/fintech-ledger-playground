@@ -639,6 +639,7 @@ Implemented in P2.3:
   LIMIT 100
   ```
   `LEDGER_SWEEP_AFTER` defaults to 5s. For each row it re-runs Tx2.
+- **A backlog is followed (#280).** While a batch comes back full, the sweeper takes the next one at once, for up to a minute of one run (`RecoveryConfig.SweepFor`), rather than 100 every `LEDGER_SWEEP_INTERVAL`. The kind drain drill (Chaos Runbook §6.5) left 900–1,500 PENDING for minutes at 100 per 5 s.
 - After `LEDGER_PENDING_MAX_AGE` (default 15m) the transaction is moved to FAILED `processing_timeout`, still through PROCESSING.
 - Each recovery emits `ledger.recover`.
 - **Implemented in P2.4** (`cmd/ledger-worker`, `service.Recovery`, `internal/worker`):
@@ -907,6 +908,7 @@ Loki labels stay `level` and `service` only. Each new container sets `SERVICE_NA
 | `LEDGER_CURRENCIES` | `IDR` | api, worker |
 | `LEDGER_MAX_AMOUNT` | `1000000000000` | api |
 | `LEDGER_PROCESS_TIMEOUT` | `2s` | api, worker |
+| `LEDGER_MAX_IN_FLIGHT` / `LEDGER_ADMIT_WAIT` | `64` (0 = no cap) / `250ms` | api: requests in flight on `/internal/v1` and `/api/v1/ledger`; one more waits up to `LEDGER_ADMIT_WAIT` for a slot, then gets `503 overloaded` with `Retry-After: 1` before it reads its body or touches Postgres (`ledger.admission`, #280). 64 is twice the pool of 32 connections, so the requests waiting for one are bounded |
 | `IDEMPOTENCY_TTL` | `24h` | api, worker |
 | `KAFKA_BROKERS` | `kafka:9092` (compose; `localhost:9094` outside it) | worker, fraud |
 | `KAFKA_TOPIC_EVENTS` | `ledger.events.v1` | worker, fraud |

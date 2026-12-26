@@ -59,6 +59,10 @@ on:
         description: With job=chaos, the drills to run
         type: string
         default: redis kafka postgres worker drain
+      retry_backoff_max:
+        description: With job=chaos, the client's longest wait between retries in seconds (1 = every second, the burst of Chaos Runbook §6.5)
+        type: string
+        default: '16'
       upgrade_from:
         description: With job=upgrade, the Git ref the cluster starts on (the drill moves it to the dispatched ref)
         type: string
@@ -593,9 +597,10 @@ jobs:
       run: |
         SECONDS=0
         make k8s-chaos FAULTS="$FAULTS"
-        echo "chaos: ${SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+        echo "chaos: ${SECONDS}s (client backoff max ${RETRY_BACKOFF_MAX} s)" | tee -a "$GITHUB_STEP_SUMMARY"
       env:
         FAULTS: ${{ inputs.faults }}
+        RETRY_BACKOFF_MAX: ${{ inputs.retry_backoff_max }}
 
     - name: Each drill's report
       if: always()

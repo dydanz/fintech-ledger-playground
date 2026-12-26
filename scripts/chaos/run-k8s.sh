@@ -385,6 +385,16 @@ echo
 echo "== app containers' restarts (last termination reason)"
 kubectl -n core get pods -l 'app.kubernetes.io/name in (ledger-api,ledger-worker,fraud-engine)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason}{"\n"}{end}' 2>/dev/null
 echo
+echo "== ledger-api memory now (cgroup: peak since the container started, limit, OOM kills)"
+# The pods running now; a container the kernel killed shows in the restarts above (#280).
+for p in $(kubectl -n core get pods -l app.kubernetes.io/name=ledger-api -o name 2>/dev/null); do
+  node=$(kubectl -n core get "$p" -o jsonpath='{.spec.nodeName}')
+  cid=$(kubectl -n core get "$p" -o jsonpath='{.status.containerStatuses[0].containerID}' | sed 's#.*://##')
+  docker exec "$node" sh -c 'd=$(find /sys/fs/cgroup -type d -name "*$1*" | head -1); [ -n "$d" ] || { echo "$2: no cgroup"; exit 0; }
+    echo "$2 on $3: peak $(( $(cat "$d/memory.peak" 2>/dev/null || echo 0) / 1048576 )) MiB, limit $(( $(cat "$d/memory.max") / 1048576 )) MiB, $(grep -h oom_kill "$d/memory.events" | tr "\n" " ")"' \
+    sh "$cid" "${p#pod/}" "$node" 2>/dev/null || echo "${p#pod/}: not read"
+done
+echo
 echo "== Kafka reader errors (kafkaread.log)"
 grep -v '^20[0-9][0-9]-.*Z kafkaread ' "$OUT/kafkaread.log" 2>/dev/null | tail -10 | grep . || echo none
 echo

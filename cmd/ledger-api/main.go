@@ -52,6 +52,8 @@ func run(cfg config.LedgerConfig, log *slog.Logger) error {
 	ctx = logger.WithContext(ctx, log)
 
 	// Sized for two short transactions per request at ~300 TPS per replica.
+	// LEDGER_MAX_IN_FLIGHT (default 64, twice this) bounds the requests that
+	// queue for these connections (#280).
 	db, err := startup.ConnectPostgres(ctx, log, cfg.DatabaseURL, 32)
 	if err != nil {
 		return err
@@ -98,6 +100,7 @@ func run(cfg config.LedgerConfig, log *slog.Logger) error {
 		Guard:          guard.New(rdb),
 		TrustedProxies: cfg.TrustedProxies,
 		Ready:          db.Ping,
+		Admission:      api.NewAdmission(cfg.MaxInFlight, cfg.AdmitWait, "ledger.admission"),
 	})
 	if err != nil {
 		return err

@@ -18,6 +18,7 @@ type LedgerDeps struct {
 	Guard          *guard.Guard                    // iam-api's sessions and access sets, for /api/v1/ledger; nil leaves those routes out
 	Ready          func(ctx context.Context) error // dependency check for /readyz
 	TrustedProxies []string                        // nil: ignore X-Forwarded-For
+	Admission      *Admission                      // cap on requests in flight (#280); nil: none
 }
 
 // NewLedgerRouter serves ledger-api. /internal/v1 is for trusted services
@@ -32,8 +33,14 @@ func NewLedgerRouter(d LedgerDeps) (*gin.Engine, error) {
 
 	h := &LedgerHandlers{ledger: d.Ledger}
 	need := d.Clients.Require
+	// The cap comes before client auth and the guard: a refused request
+	// costs no token check, no Redis call and no body read.
+	var admit []gin.HandlerFunc
+	if d.Admission != nil {
+		admit = append(admit, d.Admission.Handler())
+	}
 
-	internal := r.Group("/internal/v1")
+	internal := r.Group("/internal/v1", admit...)
 	{
 		internal.POST("/accounts", need("account_open"), h.OpenAccount)
 		if d.Ops != nil {
@@ -60,7 +67,7 @@ func NewLedgerRouter(d LedgerDeps) (*gin.Engine, error) {
 	// Without a guard the user routes aren't served at all: closed, never
 	// open. TestLedgerUserRoutesBehindTheGuard walks them.
 	if d.Guard != nil {
-		user := r.Group("/api/v1/ledger")
+		user := r.Group("/api/v1/ledger", admit...)
 		user.GET("/account", d.Guard.Require("ledger.my_account.read"), h.MyAccount)
 		user.GET("/transactions", d.Guard.Require("ledger.my_transactions.list"), h.MyTransactions)
 		user.GET("/transactions/:transaction_id", d.Guard.Require("ledger.my_transactions.get"), h.MyTransaction)

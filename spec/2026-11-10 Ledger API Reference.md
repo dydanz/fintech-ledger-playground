@@ -60,6 +60,8 @@ The compose `console` client (`dev-console-token`) has `read` only.
 
 A `202` means the request is durable but not finished: Tx1 committed and Tx2 didn't complete within `LEDGER_PROCESS_TIMEOUT`. ledger-worker's sweeper completes it, and a retry with the same key returns the final answer.
 
+**Overloaded (#280):** when `LEDGER_MAX_IN_FLIGHT` requests are already in flight and none ends within `LEDGER_ADMIT_WAIT`, a request on `/internal/v1` or `/api/v1/ledger` gets `503 overloaded` with `Retry-After: 1`. It was refused before its body, auth or the database, so nothing happened: retry it with the same `Idempotency-Key`, after `Retry-After` and with a growing, jittered backoff. Clients that all retry every second at once keep the service overloaded (Chaos Runbook §6.5).
+
 ## User routes
 
 End users call these with the `access_token` from iam-api's `/api/v1/auth/login`. Since IAM M2.3 the guard checks each request against iam-api's Redis sessions and the user's access set (codes `ledger.my_account.read`, `ledger.my_transactions.list`, `ledger.my_transactions.get`; every customer has them). No token: `401 unauthorized`; an ended, expired or 30-minute-idle session: `401 invalid_token`; a session without the route's code: `403 forbidden`; Redis down: `503 session_store_unavailable`.
@@ -94,6 +96,8 @@ ledger-api also reads, as auth-api does ([IAM API Reference](<2026-12-05 IAM API
 | `LEDGER_CURRENCIES` | `IDR` | the first one is opened with every account |
 | `LEDGER_MAX_AMOUNT` | `1000000000000` | per transaction, minor units |
 | `LEDGER_PROCESS_TIMEOUT` | `2s` | bound on each of Tx1 and Tx2; past it the client gets `202` |
+| `LEDGER_MAX_IN_FLIGHT` | `64` | requests in flight at once on `/internal/v1` and `/api/v1/ledger` (not `/healthz`, `/readyz`); `0` turns the cap off |
+| `LEDGER_ADMIT_WAIT` | `250ms` | how long a request over the cap waits for a slot before `503 overloaded` |
 | `IDEMPOTENCY_TTL` | `24h` | |
 | `KAFKA_TOPIC_EVENTS` | `ledger.events.v1` | topic written to the outbox |
 
