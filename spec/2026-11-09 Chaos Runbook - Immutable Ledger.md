@@ -102,7 +102,7 @@ Results go to `chaos-results/k8s-<run>-<fault>/`, with the same files as on comp
 
 During a drill the runner suspends Flux on the Kustomizations it changes (`apps-core`, and `data` for redis and kafka), raises fraud-engine's thresholds with `kubectl set env`, and puts both back on exit. k6 runs in Docker on the host, through a `kubectl port-forward` to ledger-api that restarts itself when it drops. The drain's expectation in `check.py`: while the node is out, a failed attempt is only a refused connection, a 5xx or `409 request_in_progress`.
 
-On kind the client backs off instead of retrying every second. It waits 1, 2, 4 and 8 s, then 16 s between tries, and each wait is jittered down to half (`RETRY_BACKOFF_MAX=16`; compose keeps 1). k6 lets every request finish, for up to `RETRY_FOR` past the end of the writes, so the database never holds a transaction for a request that was cut off. Why both are needed is in §6.5.
+On kind the client backs off instead of retrying every second. It waits 1, 2, 4 and 8 s, then 16 s between tries, and each wait is jittered down to half (`RETRY_BACKOFF_MAX=16`; compose keeps 1). k6 lets every request finish, for up to `RETRY_FOR` past the end of the writes, so the database never holds a transaction for a request that was cut off. Why both are needed is in §6.5. `retry_backoff_max=1` on a kind-e2e dispatch (or `RETRY_BACKOFF_MAX=1`) runs the old client, which ledger-api now takes since #280.
 
 ### Running a drill by hand
 
@@ -324,7 +324,7 @@ During the outage, the probe adds about 100 ms to one write every 5 s, which sho
 - **Restart policy:** `docker kill` counts as a manual stop, so Docker didn't restart the killed worker (`restarts=0`). A real crash (panic, OOM kill) is restarted by `restart: unless-stopped`.
 - **Fraud engine:** it retried through the Redis outage (`dependency.call` warn) and was caught up, with consumer lag 0, after every drill.
 
-### 6.5 A burst of retries kept ledger-api overloaded after a node drain (open)
+### 6.5 A burst of retries kept ledger-api overloaded after a node drain (fixed, #280)
 
 **Seen on kind** in runs 51035263724 and 51042381834, with clients retrying every second. The drain kept ledger-api away for about 80 s. Every write of that time kept retrying, and when ledger-api came back they all retried at once: the runner saw up to 1,647 requests in flight (3,128 in the first run).
 
@@ -332,17 +332,32 @@ During the outage, the probe adds about 100 ms to one write every 5 s, which sho
 - **Requests timed out waiting for Postgres.** They waited for a connection longer than the client's 10 s timeout and were cancelled: 4,791 `begin: context canceled` (`pg_error`), and 303 after Tx1 had committed (`tx2_error`).
 - **ledger-api ran out of memory.** It was OOMKilled once at its 256Mi limit, which started a second outage.
 - **Retries kept getting 409.** PENDING/PROCESSING stayed at 900 to 1,500 rows for four minutes, and each retry of those got `409 request_in_progress` until the sweeper reached it.
-- **The sweeper set the pace.** It completes 100 transactions every 5 s (`SweepBatch` is fixed in `cmd/ledger-worker/main.go`), and it needed 71 s to clear the rest after the client stopped.
+- **The sweeper set the pace.** It completed 100 transactions every 5 s, and it needed 71 s to clear the rest after the client stopped.
 - **Answers came minutes late.** After the fault they took p50 112 s and max 295 s. Nothing was lost, duplicated or left PENDING, and the full sweep was clean.
 
-**Why it matters:** ledger-api takes every request it's given. It has no limit on requests in flight, and it does no load shedding. A client fleet that retries without backoff can keep it overloaded after a short outage, long after the cause is gone.
+**Why it mattered:** ledger-api took every request it was given. It had no limit on requests in flight and did no load shedding, so a client fleet that retries without backoff could keep it overloaded long after a short outage.
 
-**What changed:** the kind client backs off with jitter (§3), as payments clients should, and the drain then recovers within 30 s of the node coming back.
+**First change (K5.5):** the kind client backs off with jitter (§3), as payments clients should, and k6 lets every request finish. The drain then recovered within 30 s of the node coming back.
 
-**Open, not fixed:**
-- a cap on in-flight requests in ledger-api (answer `503` early rather than queue for a connection);
-- a memory limit sized for that cap;
-- a sweeper batch that follows the backlog.
+**The fix (#280):**
+- **A cap on requests in flight.** At most `LEDGER_MAX_IN_FLIGHT` (64, twice the pool) on `/internal/v1` and `/api/v1/ledger`. One more waits up to `LEDGER_ADMIT_WAIT` (250 ms) for a slot, then gets `503 overloaded` with `Retry-After: 1`, before its body, auth or Postgres. Event `ledger.admission`, once per shedding period; panel in `ledger.json`.
+- **Memory.** `GOMEMLIMIT=200MiB` under the 256Mi limit.
+- **The sweeper follows a backlog.** While a batch comes back full it takes the next one at once, for up to a minute per run.
+- **The drill checks it.** The drain fails when PENDING/PROCESSING passes 2 × `LEDGER_MAX_IN_FLIGHT` (the writes the drain cut, plus those in flight after it). Before, a drain with 1 s retries passed every data check with the cap off, because k6 now waits for every request.
+
+**Verified on kind** with the old 1 s client (`retry_backoff_max=1`):
+
+| Run | Commit | Cap | PENDING/PROCESSING peak | Failed attempts after the fault | Answers after the fault | ledger-api memory | Result |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| [51972210527](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51972210527) | `c281e3b` | 64 | 42 | 1,026 `503 overloaded`, no 409 | p50 22 ms, max 96 s | peak 109 MiB, no OOM kill | PASS |
+| [51976018612](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51976018612) | `89398bd` | 64 | 42 | 136 `503 overloaded`, no 409 | p50 6 ms, max 74 s | peak 107 MiB, no OOM kill | PASS |
+| [51979535964](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51979535964) | `dc05f7b` | 64 | 29 | 111 `503 overloaded`, no 409 | p50 7 ms, max 68 s | peak 96 MiB, no OOM kill | PASS |
+| [51972212836](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51972212836) | `9cced5c` | off | 1,265 | 7,488 `409 request_in_progress`; 610 sweeper recoveries | p50 78 ms, max 123 s | peak 143 MiB, no OOM kill | INVALID (a 9 s host stall); every data check passed |
+| [51976021237](https://github.com/dydanz/fintech-ledger-playground/actions/runs/51976021237) | `a1b347b` | off | 989 | none but refused connections | p50 13 ms, max 72 s | peak 123 MiB, no OOM kill | FAIL: "ledger-api took the burst" |
+
+In run 51979535964, ledger-api's own log shows the shedding: six periods in the 11 s after it was Ready (17:12:15 to 17:12:26), refusing 2,364, then 638, 527, 402, 249 and 96 requests, 4,276 in all. The client saw only 111 of them as `503 overloaded`; its other failed attempts in that window were status 0. Why is not yet understood: one guess is the `kubectl port-forward` the client goes through, which carries every connection over one stream to the pod.
+
+The longest answers are writes sent at the start of the outage, which kept retrying until ledger-api was back about a minute later. With the cap off, the memory limit and the sweeper's loop alone kept ledger-api alive, but the backlog of writes cut between Tx1 and Tx2 came back.
 
 ## 7. Limits
 
