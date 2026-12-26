@@ -15,3 +15,5 @@ data:
   LEDGER_UNFREEZE_CLIENTS: ops
   LEDGER_CURRENCIES: IDR
   LOG_LEVEL: info
+  # MUTANT (#280 contrast run, never merge): the in-flight cap off.
+  LEDGER_MAX_IN_FLIGHT: "0"
