@@ -382,6 +382,17 @@ for l in sys.stdin:
 for k,n in c.most_common(12): print(n, " | ".join(map(str,k)))
 if not c: print("none")'
 echo
+echo "== ledger-api's log since the run started: lines read, refusals over its cap (ledger.admission, 503 overloaded)"
+for p in $(kubectl -n core get pods -l app.kubernetes.io/name=ledger-api -o name 2>/dev/null); do
+  kubectl -n core logs "$p" --since-time="$t0" --tail=-1 > "$OUT/ledger-api.log" || echo "${p#pod/}: kubectl logs failed"
+  echo "${p#pod/}: $(wc -l < "$OUT/ledger-api.log") lines, $(grep -c '"status":503' "$OUT/ledger-api.log") answered 503, $(grep -c 'overloaded: too many' "$OUT/ledger-api.log") of them overloaded"
+  grep '"event":"ledger.admission"' "$OUT/ledger-api.log" | python3 -c '
+import json,sys
+for l in sys.stdin:
+    r=json.loads(l); print("  ", r["timestamp"], r["level"], r["outcome"], r.get("reason", "-"), "limit", r.get("limit"), "refused", r.get("refused", "-"), "duration_ms", r.get("duration_ms", "-"))'
+  rm -f "$OUT/ledger-api.log"
+done
+echo
 echo "== app containers' restarts (last termination reason)"
 kubectl -n core get pods -l 'app.kubernetes.io/name in (ledger-api,ledger-worker,fraud-engine)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason}{"\n"}{end}' 2>/dev/null
 echo
