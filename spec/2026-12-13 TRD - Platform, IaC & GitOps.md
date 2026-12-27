@@ -222,6 +222,14 @@ Terraform 1.7 or later, because `terraform test` supports mock providers from 1.
 - **The data zone has no NAT.** Cloud NAT serves the nodes, the `dmz` pods and the `app` pods. GKE's own SNAT is off, otherwise a data pod would leave as its node.
 - **CI trust is on GitHub's claims** `repository`, `repository_id`, `repository_owner_id`, `ref` and `environment`, not on `sub`: with an environment `sub` doesn't name the branch, and this repository's `sub` has the format with ids (repositories created after 2026-07-15).
 
+*(plan, K6.2)* The AWS modules as built:
+- **`eks-cluster` uses the provider's own resources, not `terraform-aws-modules/eks`,** for `gke-cluster`'s reason: that module outputs neither who may reach the API nor the node groups' taints, subnets and security groups. The one wrapped module is `terraform-aws-modules/eks-pod-identity`, for the AWS Load Balancer Controller's policy.
+- **A security group per zone holds for its pods too.** The VPC CNI gives a pod an address on its node's interface, so the zones' rules, the same as GCP's, are by security group. Nodes carry their zone's group instead of EKS's own; the module adds the rules between them and the control plane.
+- **The data zone can reach the internet on 443.** A pod leaves by its node's route, and the data nodes pull images, so NAT can't be withheld from the pods alone as on GCP. Security groups allow HTTPS out of the VPC and nothing else; for the data pods the NetworkPolicies (§11.3) are the only layer that closes that too. VPC endpoints for every registry would close it at the network, at a price per hour each; not planned.
+- **RDS and the control plane sit in subnets without a route out.** RDS makes one database, `auth`; `money_out` is made by a step in the cluster before the migrations (K6.4).
+- **CI trust** tests `sub` as well, which AWS insists on, in both of GitHub's formats, beside `repository_id`, `repository_owner_id`, `ref`, `environment` and `workflow`.
+- **The archiver can't use its role yet.** `internal/archive` takes a static access key only. `ledger-worker`'s Pod Identity role is made and tested, but until the archiver can take a pod's credentials the environment archives to versitygw, as GKE does (Q5).
+
 `flux-bootstrap` follows Flux's own Terraform pattern: Terraform creates a namespace, temporary RBAC and a Kubernetes Job that applies Flux Operator and the `FluxInstance`, only if they are missing, plus the Git credentials. From then on Flux upgrades itself (§7.2).
 
 ### 6.3 Environments and state
@@ -531,7 +539,7 @@ It also narrows a gap ADR-002 records: a request replayed to a different bank-mi
 
 ### 12.4 Service → cloud
 
-One cloud identity per ServiceAccount: GKE Workload Identity Federation or EKS Pod Identity. Users: ledger-worker's archiver (the bucket), ESO (the secret manager), CNPG backups (the bucket). Optional: Cloud SQL or RDS IAM database authentication. Not emulated locally; a cloud-day item (§6.5). *(plan, K6.1)* On GKE the grants name the Kubernetes ServiceAccount itself (`principal://…/subject/ns/<namespace>/sa/<name>`), with no Google service account and no annotation in between.
+One cloud identity per ServiceAccount: GKE Workload Identity Federation or EKS Pod Identity. Users: ledger-worker's archiver (the bucket), ESO (the secret manager), CNPG backups (the bucket). Optional: Cloud SQL or RDS IAM database authentication. Not emulated locally; a cloud-day item (§6.5). *(plan, K6.1)* On GKE the grants name the Kubernetes ServiceAccount itself (`principal://…/subject/ns/<namespace>/sa/<name>`), with no Google service account and no annotation in between. *(plan, K6.2)* On EKS an association names the cluster, namespace and ServiceAccount; the role trusts `pods.eks.amazonaws.com` alone.
 
 ### 12.5 Admission
 

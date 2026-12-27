@@ -9,7 +9,7 @@ platform/
   mise.toml            pinned tools (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign)
   terraform/
     .tflint.hcl        tflint for every module and environment
-    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); network-gcp, gke-cluster, data-gcp, ci-oidc-gcp (K6.1); the AWS ones (K6.2)
+    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); network-gcp, gke-cluster, data-gcp, ci-oidc-gcp (K6.1); network-aws, eks-cluster, data-aws, ci-oidc-aws (K6.2)
     envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
@@ -73,6 +73,17 @@ Plan-only: they are tested with a mock provider on every PR and have never been 
 - **`ci-oidc-gcp`**: Workload Identity Federation for GitHub Actions. A job gets in only from this repository, on `refs/heads/main`, in the environment `cloud`, and then only as the service account of its own workflow file.
 
 `deletion_protection` is on by default in `gke-cluster` and `data-gcp`: destroying them takes an apply with it off first. `archive_retention_locked` is on by default too and **can't be undone**: a locked bucket can't be deleted while it holds an object younger than `archive_retention_days`.
+
+### The AWS modules (K6.2): `network-aws`, `eks-cluster`, `data-aws`, `ci-oidc-aws`
+
+Plan-only, as the GCP ones, and the same shape:
+
+- **`network-aws`**: a VPC with a private subnet and a security group per zone, public subnets for the load balancers and one NAT gateway, and subnets with no route out for the control plane's interfaces and RDS. The nodes use one availability zone unless `node_availability_zones` says 2.
+- **`eks-cluster`**: EKS with one spot node group per zone (label, taint, subnets, security group), the VPC CNI enforcing NetworkPolicies, EKS Pod Identity, the EBS CSI driver with a default StorageClass, and the role of the AWS Load Balancer Controller. The API has no public endpoint until `api_authorized_cidrs` names a range, /24 or narrower. Only `admin_principal_arns` administer the cluster: whoever ran Terraform doesn't.
+- **`data-aws`**: RDS Postgres 17 (TLS only, reached from the app zone alone) with the database `auth`, the archive bucket with Object Lock in compliance mode, the secrets `<name>/app-env` and `<name>/money-out-keys`, and the roles of External Secrets and ledger-worker. RDS makes one database: `money_out` is made in the cluster, before the migrations. `app_env` and `secrets_revision` work as in `data-gcp`.
+- **`ci-oidc-aws`**: GitHub's OIDC provider and a role per workflow, with the conditions of `ci-oidc-gcp`.
+
+`deletion_protection` is on by default here too. Object Lock **can't be undone**: nobody, the root user included, deletes an object before `archive_retention_days`, so an environment that lives for a day sets 1.
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 
