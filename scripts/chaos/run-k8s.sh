@@ -319,6 +319,24 @@ mark "k6 finished (exit $k6_exit)"
 mark "outbox drained $(wait_for 300 drained)s after k6; nothing PENDING after $(wait_for 120 settled)s"
 touch "$OUT/.done"; wait "$sampler"
 
+# The app pods' whole log since the run started, read on the node:
+# kubectl logs reads only the current file, and a burst of retries rotates
+# ledger-api's past the kubelet's 10 MiB within the drain (#280), taking
+# the refusals with it. CRI lines are "<time> <stream> <tag> <message>".
+applogs() {  # <app>...
+  local app p node uid
+  for app in "$@"; do
+    for p in $(kubectl -n core get pods -l app.kubernetes.io/name="$app" -o name 2>/dev/null); do
+      p=${p#pod/}
+      node=$(kubectl -n core get pod "$p" -o jsonpath='{.spec.nodeName}')
+      uid=$(kubectl -n core get pod "$p" -o jsonpath='{.metadata.uid}')
+      docker exec "$node" sh -c 'cd "/var/log/pods/core_$1_$2/$3" 2>/dev/null || exit 0
+        for f in $(ls -tr); do case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; esac; done' sh "$p" "$uid" "$app" |
+        cut -d' ' -f4- | awk -v t0="$t0" 'index($0, "\"timestamp\":\"") { split($0, a, "\"timestamp\":\""); if (substr(a[2], 1, 19) >= substr(t0, 1, 19)) print }'
+    done
+  done
+}
+
 # The data check, as compose's.
 sql "SELECT t.id || '|' || t.account_id || '|' || t.status || '|' || coalesce(t.failure_reason, '')
      FROM ledger.transactions t JOIN ledger.accounts a ON a.id = t.account_id JOIN users u ON u.id = a.user_id
@@ -354,7 +372,7 @@ awk 'NR>1 && $2!="down" {if ($2>p) {p=$2; pl=$1}; if ($3>l) {l=$3}; if ($4>f) {f
      END {printf "peak pending %d (at %s), peak lag %d ms, peak in-flight %d", p, pl, l, f; if (d1) printf ", postgres unreachable from %s to %s", d1, d2; print ""}' "$OUT/samples.txt"
 echo
 echo "== log events since the run started (service event outcome reason: count; the pods running now, so not a killed container's)"
-kubectl -n core logs -l 'app.kubernetes.io/name in (ledger-api,ledger-worker,fraud-engine)' --since-time="$t0" --tail=-1 --max-log-requests=10 2>/dev/null | python3 -c '
+applogs ledger-api ledger-worker fraud-engine | python3 -c '
 import collections,json,sys
 c=collections.Counter()
 for l in sys.stdin:
@@ -371,7 +389,7 @@ fault_at=$(sed -n 's/^[0-9-]*T\([0-9:]*\)Z FAULT.*/\1/p' "$OUT/timeline.txt" | h
 awk -v from="${fault_at:-00:00:00}" 'NR>1 && $1>=from && (n++ % 10 == 0)' "$OUT/samples.txt" | tr '\n' ';' | sed 's/;/; /g'; echo
 echo
 echo "== failures by error text (ledger-api, ledger-worker; first 120 characters)"
-kubectl -n core logs -l 'app.kubernetes.io/name in (ledger-api,ledger-worker)' --since-time="$t0" --tail=-1 --max-log-requests=10 2>/dev/null | python3 -c '
+applogs ledger-api ledger-worker | python3 -c '
 import collections,json,sys
 c=collections.Counter()
 for l in sys.stdin:
@@ -382,8 +400,27 @@ for l in sys.stdin:
 for k,n in c.most_common(12): print(n, " | ".join(map(str,k)))
 if not c: print("none")'
 echo
+echo "== ledger-api's log since the run started: lines read, refusals over its cap (ledger.admission, 503 overloaded)"
+applogs ledger-api > "$OUT/ledger-api.log"
+echo "$(wc -l < "$OUT/ledger-api.log") lines, $(grep -c '"status":503' "$OUT/ledger-api.log") answered 503, $(grep -c 'overloaded: too many' "$OUT/ledger-api.log") of them overloaded"
+grep '"event":"ledger.admission"' "$OUT/ledger-api.log" | python3 -c '
+import json,sys
+for l in sys.stdin:
+    r=json.loads(l); print("  ", r["timestamp"], r["level"], r["outcome"], r.get("reason", "-"), "limit", r.get("limit"), "refused", r.get("refused", "-"), "duration_ms", r.get("duration_ms", "-"))'
+rm -f "$OUT/ledger-api.log"
+echo
 echo "== app containers' restarts (last termination reason)"
 kubectl -n core get pods -l 'app.kubernetes.io/name in (ledger-api,ledger-worker,fraud-engine)' -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason}{"\n"}{end}' 2>/dev/null
+echo
+echo "== ledger-api memory now (cgroup: peak since the container started, limit, OOM kills)"
+# The pods running now; a container the kernel killed shows in the restarts above (#280).
+for p in $(kubectl -n core get pods -l app.kubernetes.io/name=ledger-api -o name 2>/dev/null); do
+  node=$(kubectl -n core get "$p" -o jsonpath='{.spec.nodeName}')
+  cid=$(kubectl -n core get "$p" -o jsonpath='{.status.containerStatuses[0].containerID}' | sed 's#.*://##')
+  docker exec "$node" sh -c 'd=$(find /sys/fs/cgroup -type d -name "*$1*" | head -1); [ -n "$d" ] || { echo "$2: no cgroup"; exit 0; }
+    echo "$2 on $3: peak $(( $(cat "$d/memory.peak" 2>/dev/null || echo 0) / 1048576 )) MiB, limit $(( $(cat "$d/memory.max") / 1048576 )) MiB, $(grep -h oom_kill "$d/memory.events" | tr "\n" " ")"' \
+    sh "$cid" "${p#pod/}" "$node" 2>/dev/null || echo "${p#pod/}: not read"
+done
 echo
 echo "== Kafka reader errors (kafkaread.log)"
 grep -v '^20[0-9][0-9]-.*Z kafkaread ' "$OUT/kafkaread.log" 2>/dev/null | tail -10 | grep . || echo none

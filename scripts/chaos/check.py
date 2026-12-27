@@ -7,6 +7,7 @@ Usage: check.py <out-dir> <fault>. Reads, from the run directory written by run.
   outbox.txt    event_id of every outbox row written since the run started
   kafka.txt     event_id of every message on the events topic
   timeline.txt  run.sh's marks: FAULT, RECOVER, and "takeover job=<job> after <s>s" lines
+  samples.txt   (kind) time, outbox pending, oldest unpublished ms, PENDING/PROCESSING, every second
 Prints one line per check, PASS or FAIL, and exits 1 if any failed.
 """
 import collections
@@ -149,6 +150,22 @@ if fault == "drain":
     report("drain: failures are only refused connections or 5xx while the app node is out", bool(failed_attempts) and not other,
            f"{len(failed_attempts)} failed attempts, {len(other)} of another kind"
            + (" (none at all: did the fault happen?)" if not failed_attempts else ""))
+if fault == "drain":
+    # #280: when ledger-api comes back, every client that retried through
+    # the outage arrives at once. Its cap (LEDGER_MAX_IN_FLIGHT, 64) refuses
+    # what it can't serve, so few writes stall between Tx1 and Tx2. Without
+    # it, they queued for Postgres past the client's timeout and left
+    # 900-1,500 PENDING for minutes (Chaos Runbook §6.5). Allowed: the
+    # writes in flight when the drain killed ledger-api, and those in flight
+    # after it, each at most the cap.
+    cap = 2 * 64
+    peak, at = 0, "-"
+    for row in lines("samples.txt")[1:]:
+        f = row.split()
+        if len(f) == 4 and f[3].isdigit() and int(f[3]) > peak:
+            peak, at = int(f[3]), f[0]
+    report("drain: ledger-api took the burst of retries", peak <= cap,
+           f"PENDING/PROCESSING peaked at {peak} (at {at}), at most {cap} (2 × LEDGER_MAX_IN_FLIGHT) allowed")
 if fault == "worker":
     takeovers = {}
     for l in lines("timeline.txt"):

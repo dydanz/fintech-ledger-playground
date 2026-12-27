@@ -19,8 +19,12 @@ type RecoveryStore interface {
 type RecoveryConfig struct {
 	SweepAfter    time.Duration // LEDGER_SWEEP_AFTER: PENDING this long is stuck
 	PendingMaxAge time.Duration // LEDGER_PENDING_MAX_AGE: then FAILED processing_timeout
-	SweepBatch    int           // transactions per sweep
-	PurgeBatch    int           // idempotency keys deleted per statement
+	SweepBatch    int           // transactions listed at a time
+	// SweepFor is how long one sweep goes on listing full batches, so a
+	// backlog clears at the speed of Tx2 rather than SweepBatch per
+	// LEDGER_SWEEP_INTERVAL (#280). 0: one batch per sweep.
+	SweepFor   time.Duration
+	PurgeBatch int // idempotency keys deleted per statement
 }
 
 // Recovery holds the ledger-worker jobs that keep the write path whole: the
@@ -33,8 +37,8 @@ type Recovery struct {
 }
 
 func NewRecovery(l *LedgerService, store RecoveryStore, cfg RecoveryConfig) (*Recovery, error) {
-	if cfg.SweepAfter < 0 || cfg.PendingMaxAge < cfg.SweepAfter {
-		return nil, errors.New("recovery: need 0 <= sweep after <= pending max age")
+	if cfg.SweepAfter < 0 || cfg.PendingMaxAge < cfg.SweepAfter || cfg.SweepFor < 0 {
+		return nil, errors.New("recovery: need 0 <= sweep after <= pending max age, and sweep for >= 0")
 	}
 	if cfg.SweepBatch < 1 || cfg.PurgeBatch < 1 {
 		return nil, errors.New("recovery: batch sizes must be positive")
@@ -45,15 +49,28 @@ func NewRecovery(l *LedgerService, store RecoveryStore, cfg RecoveryConfig) (*Re
 // Sweep re-runs Tx2 for every transaction PENDING longer than SweepAfter, or
 // fails it with processing_timeout once it is older than PendingMaxAge. Each
 // transaction it moves emits ledger.recover (and, through Process, its own
-// terminal event). It returns the first error only after trying them all.
+// terminal event). While a batch comes back full, it lists the next one, for
+// up to SweepFor. It stops at the first batch with an error, returning that
+// batch's first error once it has tried them all.
 func (r *Recovery) Sweep(ctx context.Context) error {
+	start := r.now()
+	for {
+		n, err := r.sweepBatch(ctx)
+		if err != nil || n < r.cfg.SweepBatch || ctx.Err() != nil || r.now().Sub(start) >= r.cfg.SweepFor {
+			return err
+		}
+	}
+}
+
+// sweepBatch handles one batch and says how many transactions it listed.
+func (r *Recovery) sweepBatch(ctx context.Context) (int, error) {
 	log := logger.FromContext(ctx)
 	now := r.now()
 	stuck, err := r.store.ListStuckTransactions(ctx, now.Add(-r.cfg.SweepAfter), r.cfg.SweepBatch)
 	if err != nil {
 		log.ErrorContext(ctx, "sweep failed to list stuck transactions", "event", "ledger.recover",
 			"outcome", "failure", "reason", "pg_error", "error", err)
-		return err
+		return 0, err
 	}
 	var first error
 	for _, t := range stuck {
@@ -85,7 +102,7 @@ func (r *Recovery) Sweep(ctx context.Context) error {
 				"status", string(final.Status), "key_found", t.KeyHash != "")...)
 		}
 	}
-	return first
+	return len(stuck), first
 }
 
 // PurgeIdempotencyKeys deletes expired keys in batches until none are left

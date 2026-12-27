@@ -41,6 +41,13 @@ spec:
             name: ledger-api
         - secretRef:
             name: ledger-api
+        env:
+        # The Go runtime collects harder as the heap nears this, below the
+        # 256Mi limit, rather than let the kernel OOM-kill the pod (#280).
+        # LEDGER_MAX_IN_FLIGHT (default 64) bounds the requests that hold
+        # memory at once.
+        - name: GOMEMLIMIT
+          value: 200MiB
         startupProbe:
           httpGet:
             path: /healthz

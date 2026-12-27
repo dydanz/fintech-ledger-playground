@@ -83,7 +83,7 @@ func run(cfg config.WorkerConfig, log *slog.Logger) error {
 		return err
 	}
 	recovery, err := service.NewRecovery(ledgerSvc, repo, service.RecoveryConfig{
-		SweepAfter: cfg.SweepAfter, PendingMaxAge: cfg.PendingMaxAge, SweepBatch: 100, PurgeBatch: 1000,
+		SweepAfter: cfg.SweepAfter, PendingMaxAge: cfg.PendingMaxAge, SweepBatch: 100, SweepFor: time.Minute, PurgeBatch: 1000,
 	})
 	if err != nil {
 		return err

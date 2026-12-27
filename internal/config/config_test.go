@@ -99,9 +99,23 @@ func TestLoadLedgerDefaultsAndErrors(t *testing.T) {
 	}
 	if cfg.ServiceName != "ledger-api" || cfg.HTTPAddr != ":8081" || strings.Join(cfg.Currencies, ",") != "IDR" ||
 		cfg.MaxAmount != 1_000_000_000_000 || cfg.ProcessTimeout != 2*time.Second || cfg.IdempotencyTTL != 24*time.Hour ||
-		cfg.EventsTopic != "ledger.events.v1" {
+		cfg.EventsTopic != "ledger.events.v1" || cfg.MaxInFlight != 64 || cfg.AdmitWait != 250*time.Millisecond {
 		t.Fatalf("defaults = %+v", cfg)
 	}
+	t.Setenv("LEDGER_MAX_IN_FLIGHT", "0") // off
+	if cfg, err := config.LoadLedger(); err != nil || cfg.MaxInFlight != 0 {
+		t.Fatalf("LEDGER_MAX_IN_FLIGHT=0: %+v %v", cfg.MaxInFlight, err)
+	}
+	t.Setenv("LEDGER_MAX_IN_FLIGHT", "-1")
+	t.Setenv("LEDGER_ADMIT_WAIT", "-1s")
+	_, err = config.LoadLedger()
+	for _, want := range []string{"LEDGER_MAX_IN_FLIGHT", "LEDGER_ADMIT_WAIT"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not mention %s", err, want)
+		}
+	}
+	t.Setenv("LEDGER_MAX_IN_FLIGHT", "")
+	t.Setenv("LEDGER_ADMIT_WAIT", "")
 
 	t.Setenv("LEDGER_CLIENTS", "")
 	t.Setenv("LEDGER_PROCESS_TIMEOUT", "soon")

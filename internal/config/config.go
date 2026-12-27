@@ -155,6 +155,8 @@ type LedgerConfig struct {
 	ProcessTimeout   time.Duration
 	IdempotencyTTL   time.Duration
 	EventsTopic      string
+	MaxInFlight      int           // LEDGER_MAX_IN_FLIGHT: API requests handled at once; 0 turns the cap off (#280)
+	AdmitWait        time.Duration // LEDGER_ADMIT_WAIT: how long a request over the cap waits for a slot before 503
 }
 
 // LoadLedger reads the ledger-api environment (TRD §12.2).
@@ -191,6 +193,16 @@ func LoadLedger() (LedgerConfig, error) {
 	}
 	if cfg.IdempotencyTTL, err = getDuration("IDEMPOTENCY_TTL", 24*time.Hour); err != nil {
 		errs = append(errs, err)
+	}
+	if cfg.MaxInFlight, err = getInt("LEDGER_MAX_IN_FLIGHT", 64); err != nil {
+		errs = append(errs, err)
+	} else if cfg.MaxInFlight < 0 {
+		errs = append(errs, errors.New("LEDGER_MAX_IN_FLIGHT must be 0 (off) or more"))
+	}
+	if cfg.AdmitWait, err = getDuration("LEDGER_ADMIT_WAIT", 250*time.Millisecond); err != nil {
+		errs = append(errs, err)
+	} else if cfg.AdmitWait < 0 {
+		errs = append(errs, errors.New("LEDGER_ADMIT_WAIT must not be negative"))
 	}
 	if v := getEnv("LEDGER_MAX_AMOUNT", "1000000000000"); v != "" {
 		if cfg.MaxAmount, err = strconv.ParseInt(v, 10, 64); err != nil {

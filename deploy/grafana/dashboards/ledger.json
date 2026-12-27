@@ -355,6 +355,57 @@
       }
     },
     {
+      "id": 108,
+      "type": "timeseries",
+      "title": "ledger-api load shedding: requests refused over the in-flight cap (ledger.admission)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Requests answered 503 overloaded because LEDGER_MAX_IN_FLIGHT requests were already in flight (#280, Chaos Runbook §6.5): the access log's 503s marked overloaded, per minute, next to the other 503s. Starts and ends are the ledger.admission events, one each per shedding period (warn on the start, info with refused and duration_ms on the end). A refused request did nothing; clients retry it with the same Idempotency-Key.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({service=\"ledger-api\", level=\"error\"} | json | message=\"http_request\" | status=503 | error=~\".*overloaded.*\" [1m]))",
+          "legendFormat": "refused (503 overloaded)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({service=\"ledger-api\", level=\"error\"} | json | message=\"http_request\" | status=503 | error!~\".*overloaded.*\" [1m]))",
+          "legendFormat": "other 503s"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (outcome) (count_over_time({service=\"ledger-api\"} | json | event=\"ledger.admission\" [1m]))",
+          "legendFormat": "shedding {{outcome}} (failure = started, success = ended)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 102,
       "type": "row",
       "title": "Account controls and recovery",
@@ -364,7 +415,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 48
       }
     },
     {
@@ -379,7 +430,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 49
       },
       "targets": [
         {
@@ -411,7 +462,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 49
       },
       "targets": [
         {
@@ -443,7 +494,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 49
+        "y": 57
       },
       "targets": [
         {
@@ -492,7 +543,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 49
+        "y": 57
       }
     },
     {
@@ -524,7 +575,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 57
+        "y": 65
       }
     },
     {
@@ -565,7 +616,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 57
+        "y": 65
       }
     },
     {
@@ -597,7 +648,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 65
+        "y": 73
       }
     },
     {
@@ -629,7 +680,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 65
+        "y": 73
       }
     },
     {
@@ -661,7 +712,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 73
+        "y": 81
       }
     },
     {
@@ -693,7 +744,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 73
+        "y": 81
       }
     },
     {
@@ -706,7 +757,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 89
       }
     },
     {
@@ -721,7 +772,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 90
       },
       "targets": [
         {
@@ -762,7 +813,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 82
+        "y": 90
       },
       "targets": [
         {
@@ -792,7 +843,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 90
+        "y": 98
       }
     },
     {
@@ -807,7 +858,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 91
+        "y": 99
       },
       "targets": [
         {
@@ -839,7 +890,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 91
+        "y": 99
       },
       "targets": [
         {
@@ -878,7 +929,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 99
+        "y": 107
       }
     },
     {
@@ -893,7 +944,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 100
+        "y": 108
       },
       "targets": [
         {
@@ -923,7 +974,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 109
+        "y": 117
       },
       "targets": [
         {
@@ -953,7 +1004,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 116
+        "y": 124
       },
       "targets": [
         {
@@ -985,7 +1036,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 124
+        "y": 132
       },
       "targets": [
         {
