@@ -31,6 +31,12 @@ echo "== terraform validate"
 dirs=() # a read loop, not mapfile: the Mac's bash 3.2 has none
 while IFS= read -r d; do dirs+=("$d"); done < <(find "$root/modules" "$root/envs" "$root/tests/integration" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort)
 for d in "${dirs[@]}"; do
+  # validate treats a module as a root, which may not output an ephemeral
+  # value. Such a module is checked by terraform test, through its callers.
+  if grep -qsE '^ *ephemeral *= *true' "$d/outputs.tf"; then
+    echo "$d: ephemeral output, checked by terraform test"
+    continue
+  fi
   terraform -chdir="$d" init -backend=false -no-color >/dev/null
   terraform -chdir="$d" validate -no-color | sed -e '/^$/d' -e "s#^#$d: #"
 done

@@ -9,8 +9,8 @@ platform/
   mise.toml            pinned tools (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign)
   terraform/
     .tflint.hcl        tflint for every module and environment
-    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); network-gcp, gke-cluster, data-gcp, ci-oidc-gcp (K6.1); network-aws, eks-cluster, data-aws, ci-oidc-aws (K6.2)
-    envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
+    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); network-gcp, gke-cluster, data-gcp, ci-oidc-gcp (K6.1); network-aws, eks-cluster, data-aws, ci-oidc-aws (K6.2); app-env (K6.3)
+    envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp, bootstrap-aws, gcp-dev, aws-dev (K6.3, never applied before K7)
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
   clusters/            local (K2.3), gke-dev, eks-dev: what Flux syncs; local-argo (K5.7): what Argo CD syncs
@@ -84,6 +84,17 @@ Plan-only, as the GCP ones, and the same shape:
 - **`ci-oidc-aws`**: GitHub's OIDC provider and a role per workflow, with the conditions of `ci-oidc-gcp`.
 
 `deletion_protection` is on by default here too. Object Lock **can't be undone**: nobody, the root user included, deletes an object before `archive_retention_days`, so an environment that lives for a day sets 1.
+
+### The cloud environments (K6.3): `envs/gcp-dev`, `envs/aws-dev`, `envs/bootstrap-gcp`, `envs/bootstrap-aws`
+
+None has been applied, and none is before K7. Every PR plans all four whole with mock providers (`tests/envs_gcp.tftest.hcl`, `tests/envs_aws.tftest.hcl`), so a change to a module that breaks an environment fails on its own PR.
+
+- **`envs/bootstrap-gcp`, `envs/bootstrap-aws`**: applied once, by hand, with a local state: the versioned state bucket `ledger-tfstate-<project or account>`, the identities of the three cloud workflows (`apply`, `destroy`, `drift`) and, on GCP, the project's APIs. `drift` only reads. The other two change this environment and have no role inside a cluster. They can't grant project roles beyond the nodes' (GCP) or change their own roles (AWS).
+- **`envs/gcp-dev`, `envs/aws-dev`**: the environment itself, in Jakarta, on spot nodes. The state is in the bootstrap's bucket, whose name isn't in Git because it carries the account: `terraform init -backend-config=bucket=ledger-tfstate-<project or account>`. Inputs: the project or account, `api_authorized_cidrs`, and on AWS `admin_principal_arns`.
+- **`modules/app-env`** makes the services' secrets, every one random, with `.env.example`'s clients and operations. The values are ephemeral: written to Postgres and the secret manager when `secrets_revision` changes, never kept in a state or plan. If an apply fails between the two writes, bump `secrets_revision`.
+- **To destroy:** `apply -var deletion_protection=false`, then `destroy`. The archive retention is one day in both, unlocked on GCP; on AWS nobody can delete an archived object before that day is over, so archive nothing there that must be gone the same day.
+
+Terraform stops at the clouds' APIs: Flux goes in by hand once a cluster is up, because CI never touches one (TRD §13.1).
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 

@@ -9,7 +9,8 @@ platform/infrastructure/observability, K3.8):
 1. No Secret object: every Secret comes from an ExternalSecret.
 2. Every ExternalSecret reads the ClusterSecretStore app-secrets, and every
    key it reads is one the local store serves (the `keys` list of
-   platform/terraform/envs/local/seed-secrets.tf, each with a dev value).
+   platform/terraform/envs/local/seed-secrets.tf, each with a dev value). The
+   clouds' secret managers serve the same keys (modules/app-env, K6.3).
 3. Every .env.example key is in a ConfigMap (configuration, under its own
    name) or read by an ExternalSecret (secret), never both and never neither;
    or listed in LATER with the task that brings its service.
@@ -35,6 +36,10 @@ STORE = "app-secrets"
 SEED = "platform/terraform/envs/local/seed-secrets.tf"
 # The Argo CD cluster's store (K5.7) serves the same keys.
 SEED_ARGO = "platform/terraform/envs/local-argo/seed-secrets.tf"
+# The clouds' secret managers (K6.3): every value random, the same keys, and
+# the operator's token, which no service reads.
+CLOUD = ["platform/terraform/modules/app-env/main.tf", "platform/terraform/modules/app-env/outputs.tf"]
+CLOUD_ONLY = {"OPS_TOKEN"}
 # The keys generated in the cluster (bank-simulator keygen, K3.3): the remote
 # Secret money-out-keys and the files in it, read as files (K3.6).
 GENERATED = ("money-out-keys", {"bank-a-partner.key", "bank-a-partner.pub", "mom-signing.key", "mom-public.keys"})
@@ -72,6 +77,14 @@ def seeded_keys(seed=SEED):
     return set(re.findall(r'"([A-Z][A-Z0-9_]*)"', m.group(1)))
 
 
+def cloud_keys():
+    main, outputs = (open(os.path.join(ROOT, p)).read() for p in CLOUD)
+    m = re.search(r"\bpasswords\s*=\s*toset\(\[(.*?)\]\)", main, re.S)
+    if not m:
+        sys.exit(f"secret-classes: no passwords list in {CLOUD[0]}")
+    return set(re.findall(r'"([A-Z][A-Z0-9_]*)"', m.group(1))) | set(re.findall(r"^\s+([A-Z][A-Z0-9_]*)\s*=", outputs, re.M))
+
+
 def rendered(overlays):
     kustomize = os.environ.get("KUSTOMIZE", "kustomize")
     for overlay in overlays:
@@ -97,6 +110,10 @@ def main(argv):
     argo = seeded_keys(SEED_ARGO)
     if argo != seeded:
         problems.append(f"{SEED_ARGO}: its keys differ from {SEED}'s: missing {sorted(seeded - argo)}, extra {sorted(argo - seeded)}")
+
+    cloud = cloud_keys() - CLOUD_ONLY
+    if cloud != seeded:
+        problems.append(f"{CLOUD[0]}: its keys differ from {SEED}'s: missing {sorted(seeded - cloud)}, extra {sorted(cloud - seeded)}")
 
     in_configmap = {}  # key -> where
     in_store = {}      # .env.example key -> where

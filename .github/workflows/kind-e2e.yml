@@ -35,6 +35,7 @@ on:
     # the cloud modules (K6) touch no kind cluster; terraform.yml tests them
     - '!platform/terraform/modules/*-gcp/**'
     - '!platform/terraform/modules/*-aws/**'
+    - '!platform/terraform/modules/app-env/**'
     - '!platform/terraform/modules/gke-cluster/**'
     - '!platform/terraform/modules/eks-cluster/**'
     - platform/terraform/envs/local/**

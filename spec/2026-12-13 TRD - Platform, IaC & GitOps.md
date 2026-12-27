@@ -242,6 +242,13 @@ Terraform 1.7 or later, because `terraform test` supports mock providers from 1.
 
 One directory per environment with its own tfvars; no Terraform workspaces, so what an environment is stays visible in the tree. Default regions: `asia-southeast2` (Jakarta) and `ap-southeast-3` (Jakarta) (Q12).
 
+*(plan, K6.3)* As built:
+- **No tfvars in Git.** What an environment is stands in its `main.tf`; only the project or account, who may reach the API and the switches are inputs.
+- **The cloud environments don't install Flux.** `flux-bootstrap` needs the cluster's API, and CI, which applies these environments, never touches a cluster (§13.1). It gets a root of its own, applied by a person (K6.4).
+- **The secrets are made in Terraform and stay out of its state** (`modules/app-env`): ephemeral random values, written with write-only arguments. The drift check needs no access to them: with a write-only value the providers don't read it back.
+- **CI's reach.** On GCP `projectIamAdmin` is conditional: apply and destroy can grant the nodes' role and no other. On AWS their policy names this environment's resources, and denies them their own roles. What remains is an inline policy on a role they make, so the account holds this environment and nothing else.
+- **Planned on every PR** with mock providers, whole: the environments and the bootstraps, not only the modules.
+
 ### 6.4 Testing without cloud accounts
 
 A plan-only test normally needs credentials, because planning calls the provider's API. A mock provider answers with synthetic values instead, so module logic is tested on every PR at no cost:
