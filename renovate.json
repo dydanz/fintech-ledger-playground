@@ -2,7 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Upgrades for the platform (plan K2.1, TRD Appendix B): Terraform providers and modules, Helm charts and Flux resources, Kubernetes images, pinned tools and Actions. Each update is a PR that needs test evidence before merge.",
   "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigests"],
-  "enabledManagers": ["terraform", "kustomize", "kubernetes", "flux", "helm-values", "mise", "github-actions"],
+  "enabledManagers": ["terraform", "kustomize", "kubernetes", "flux", "helm-values", "mise", "github-actions", "tflint-plugin"],
   "includePaths": ["platform/**", "deploy/k8s/**", ".github/workflows/**"],
   "kubernetes": {
     "managerFilePatterns": ["/^deploy/k8s/.+\\.ya?ml$/", "/^platform/(clusters|infrastructure)/.+\\.ya?ml$/"]

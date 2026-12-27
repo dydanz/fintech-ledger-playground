@@ -9,7 +9,7 @@ platform/
   mise.toml            pinned tools (terraform, tflint, trivy, kind, kubectl, kustomize, flux, kubeconform, cosign)
   terraform/
     .tflint.hcl        tflint for every module and environment
-    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); gke/eks/network/data/ci-oidc (K6)
+    modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); network-gcp, gke-cluster, data-gcp, ci-oidc-gcp (K6.1); the AWS ones (K6.2)
     envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp/aws, gcp-dev, aws-dev (K6)
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
@@ -63,6 +63,17 @@ Argo CD on a second kind cluster, the learning exercise of TRD §7.1. `envs/loca
 
 Then it applies, with `kubectl`, the account `argocd:platform` (cluster-admin), the AppProject `platform` and the root Application. The root follows `platform/clusters/local-argo` at `sync_ref`, with the runtime values as plugin variables. Mock tests: `tests/argocd_bootstrap.tftest.hcl`. What Argo CD then does, and how it compares with Flux: [`docs/argo-vs-flux.md`](docs/argo-vs-flux.md).
 
+### The GCP modules (K6.1): `network-gcp`, `gke-cluster`, `data-gcp`, `ci-oidc-gcp`
+
+Plan-only: they are tested with a mock provider on every PR and have never been applied. The first real apply is K7's, with its own go-ahead (TRD §6.5 lists what the mocks can't show).
+
+- **`network-gcp`**: a VPC, one subnet for the nodes with a pod range per zone, Cloud NAT for the nodes and the `dmz` and `app` pods (the data pods have no way out), firewall rules between the zones by pod range and node tag, and the private range Cloud SQL gets its address from.
+- **`gke-cluster`**: a zonal Standard cluster with kind's shape: private nodes, one pool per zone with the zone's label, taint (`dmz`, `data`), network tag and pod range, Dataplane V2, Workload Identity, spot nodes by default. The API answers `api_authorized_cidrs` only, /24 or narrower, and nobody by default.
+- **`data-gcp`**: Cloud SQL Postgres 17 on a private address with the databases `auth` and `money_out`, the archive bucket under a retention policy, and the secrets `app-env` and `money-out-keys`, which only External Secrets' ServiceAccount may read. The secret values come in as the ephemeral input `app_env` and are never in the state; bump `secrets_revision` to write new ones.
+- **`ci-oidc-gcp`**: Workload Identity Federation for GitHub Actions. A job gets in only from this repository, on `refs/heads/main`, in the environment `cloud`, and then only as the service account of its own workflow file.
+
+`deletion_protection` is on by default in `gke-cluster` and `data-gcp`: destroying them takes an apply with it off first. `archive_retention_locked` is on by default too and **can't be undone**: a locked bucket can't be deleted while it holds an object younger than `archive_retention_days`.
+
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 
 The laptop cluster (TRD §6.3): `kind-cluster`, `local-secrets` (the secret store External Secrets reads, `seed-secrets.tf`, K3.3) and `flux-bootstrap`, Flux following `main`. State is a local file in this directory, never shared. The kubeconfig is the repository's `.local/kubeconfig`.
@@ -106,7 +117,7 @@ CI installs the same versions with `jdx/mise-action`. Renovate proposes upgrades
 
 | Command | What | CI |
 | :--- | :--- | :--- |
-| `make tf-check` | `terraform fmt -check`, `validate` in every module, environment and integration root, `tflint --recursive`, `trivy config` (HIGH and CRITICAL fail), `terraform test` with mock providers | `.github/workflows/terraform.yml` job `check`, on PRs touching `platform/terraform/`, `platform/clusters/`, `platform/mise.toml` or `scripts/tf/` |
+| `make tf-check` | `terraform fmt -check`, `validate` in every module, environment and integration root, `tflint --recursive`, `trivy config` (HIGH and CRITICAL fail), `terraform test` with mock providers. The google provider and tflint's google ruleset are downloaded once, into `.local/tf-plugin-cache` and `~/.tflint.d` | `.github/workflows/terraform.yml` job `check`, on PRs touching `platform/terraform/`, `platform/clusters/`, `platform/mise.toml` or `scripts/tf/` |
 | `scripts/tf/kind-cluster-it.sh` | `kind-cluster` applied, checked and destroyed for real (Docker, about 3 minutes) | same workflow, job `kind-cluster` |
 | `make k8s-up` / `make k8s-down` | the local environment applied, Flux Ready, destroyed, nothing left | `nightly-local.yml` (nightly, and PRs changing the environment) |
 | `scripts/tf/flux-bootstrap-it.sh` | a cluster with Flux bootstrapped for real, Flux's self-upgrade from Git, then destroyed (Docker and GitHub access) | same workflow, job `flux-bootstrap` |

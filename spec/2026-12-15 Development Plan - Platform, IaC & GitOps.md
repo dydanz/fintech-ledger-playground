@@ -562,6 +562,8 @@ No cloud account is used: every check runs against mock providers or renders man
 - [ ] **Step 5:** Mutation: drop the branch condition in `ci-oidc-gcp`; `ci_identity_main_only` fails.
 - [ ] **Step 6:** Commit `feat(terraform): GCP modules, plan-only`.
 
+*(plan, K6.1, as built: `gke-cluster` is written with the provider's own resources instead of wrapping `terraform-google-modules/kubernetes-engine`, whose outputs don't show what the tests must assert; TRD §6.2 has the reasons for it, for the pod range per zone and for the missing NAT of the data zone. The test files are `network_gcp`, `gke_cluster_gcp`, `data_gcp` and `ci_oidc_gcp`; the six named assertions are runs in them. Secret values are ephemeral inputs written with write-only arguments, so Postgres' password is in neither the state nor a plan file; `money-out-keys` is made empty, its keys are added by hand (TRD §10). The archive bucket's retention policy is locked by default and can't be unlocked, so an environment meant to be destroyed the same day must turn the lock off (K6.3). The cloud modules don't trigger the kind workflows.)*
+
 #### Task K6.2: AWS modules
 
 Same shape: `network-aws`, `eks-cluster` (wraps `terraform-aws-modules/eks`; node groups per zone in their own subnets and security groups, Pod Identity agent, VPC CNI network policy), `data-aws` (RDS Postgres 17, the archive bucket with Object Lock in compliance mode: the TRD's §6.4 example test, Secrets Manager), `ci-oidc-aws` (trust limited to `repo:dydanz/…:ref:refs/heads/main` and the `cloud` environment). Tests and mutations as K6.1. Commit `feat(terraform): AWS modules, plan-only`.

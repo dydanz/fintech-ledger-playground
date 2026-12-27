@@ -16,6 +16,13 @@ for t in terraform tflint trivy; do
   command -v "$t" >/dev/null || { echo "tf-check: $t not found (cd platform && mise install)" >&2; exit 1; }
 done
 
+# Each module is initialized on its own, and the google provider alone is
+# over 100 MB: one download per version, linked from every .terraform/. The
+# second variable is for the modules, which commit no lock file (the cache is
+# skipped without one); where a lock file is committed its checksums hold.
+export TF_PLUGIN_CACHE_DIR=${TF_PLUGIN_CACHE_DIR:-$PWD/.local/tf-plugin-cache} TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE=1
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
 echo "== terraform fmt"
 terraform fmt -check -recursive -diff "$root"
 echo "ok   formatted"
@@ -29,6 +36,7 @@ for d in "${dirs[@]}"; do
 done
 
 echo "== tflint"
+tflint --chdir="$root" --init --config="$PWD/$root/.tflint.hcl"
 tflint --chdir="$root" --recursive --config="$PWD/$root/.tflint.hcl" --format=compact
 echo "ok   tflint"
 

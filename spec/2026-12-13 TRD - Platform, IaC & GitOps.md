@@ -216,6 +216,12 @@ Terraform 1.7 or later, because `terraform test` supports mock providers from 1.
 | **ci-oidc** | none | Workload Identity Federation pool and provider for GitHub, a service account per workflow | IAM OIDC provider for GitHub, a role per workflow, trust limited to `repo:dydanz/…:ref:refs/heads/main` and the `cloud` environment |
 | **flux-bootstrap** | **same in every environment** | | |
 
+*(plan, K6.1)* The GCP modules as built:
+- **`gke-cluster` uses the provider's own resources, not `terraform-google-modules/kubernetes-engine`.** A `terraform test` reads a wrapped module's outputs only, and that module outputs neither the nodes' privacy nor the pools' taints and tags, so §6.4's assertions couldn't be written against it. What we need of it is a cluster, a node pool per zone and the nodes' service account.
+- **A pod range per zone.** A firewall rule's source tag matches a VM's primary address only, never the alias addresses pods have, so zones can be told apart by source range alone. Each node pool takes its zone's range. The rules are coarse, under the NetworkPolicies: nothing from `dmz` to `data` or back, only DNS, Loki, HBONE and istiod from either into `app`, and Cloud SQL's range closed to both.
+- **The data zone has no NAT.** Cloud NAT serves the nodes, the `dmz` pods and the `app` pods. GKE's own SNAT is off, otherwise a data pod would leave as its node.
+- **CI trust is on GitHub's claims** `repository`, `repository_id`, `repository_owner_id`, `ref` and `environment`, not on `sub`: with an environment `sub` doesn't name the branch, and this repository's `sub` has the format with ids (repositories created after 2026-07-15).
+
 `flux-bootstrap` follows Flux's own Terraform pattern: Terraform creates a namespace, temporary RBAC and a Kubernetes Job that applies Flux Operator and the `FluxInstance`, only if they are missing, plus the Git credentials. From then on Flux upgrades itself (§7.2).
 
 ### 6.3 Environments and state
@@ -525,7 +531,7 @@ It also narrows a gap ADR-002 records: a request replayed to a different bank-mi
 
 ### 12.4 Service → cloud
 
-One cloud identity per ServiceAccount: GKE Workload Identity Federation or EKS Pod Identity. Users: ledger-worker's archiver (the bucket), ESO (the secret manager), CNPG backups (the bucket). Optional: Cloud SQL or RDS IAM database authentication. Not emulated locally; a cloud-day item (§6.5).
+One cloud identity per ServiceAccount: GKE Workload Identity Federation or EKS Pod Identity. Users: ledger-worker's archiver (the bucket), ESO (the secret manager), CNPG backups (the bucket). Optional: Cloud SQL or RDS IAM database authentication. Not emulated locally; a cloud-day item (§6.5). *(plan, K6.1)* On GKE the grants name the Kubernetes ServiceAccount itself (`principal://…/subject/ns/<namespace>/sa/<name>`), with no Google service account and no annotation in between.
 
 ### 12.5 Admission
 
