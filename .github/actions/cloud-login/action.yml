@@ -1,0 +1,57 @@
+# Terraform on a cloud environment (plan task K6.5): the pinned Terraform, the
+# job's identity at the cloud (GitHub's OIDC token, no key anywhere) and the
+# environment's state. The identities are envs/bootstrap-gcp's and
+# envs/bootstrap-aws's: each only for its own workflow, on main, in its own
+# GitHub environment.
+name: cloud-login
+description: Log in to a cloud environment and initialize its Terraform root
+inputs:
+  env:
+    description: gcp-dev or aws-dev
+    required: true
+  identity:
+    description: plan, apply, destroy or drift
+    required: true
+  gcp_project_id:
+    description: gcp-dev's project
+  gcp_project_number:
+    description: Its number, for the workload identity provider's name
+  aws_account_id:
+    description: aws-dev's account
+runs:
+  using: composite
+  steps:
+  - name: Install the pinned Terraform (platform/mise.toml)
+    uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+    with:
+      version: 2026.12.9
+      working_directory: platform
+      install_args: terraform
+
+  - name: Put it on PATH
+    shell: bash
+    run: mise -C platform bin-paths terraform >> "$GITHUB_PATH"
+
+  - name: Log in to Google Cloud
+    if: inputs.env == 'gcp-dev'
+    uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+    with:
+      project_id: ${{ inputs.gcp_project_id }}
+      workload_identity_provider: projects/${{ inputs.gcp_project_number }}/locations/global/workloadIdentityPools/ledger-dev-github/providers/github
+      service_account: ledger-dev-ci-${{ inputs.identity }}@${{ inputs.gcp_project_id }}.iam.gserviceaccount.com
+
+  - name: Log in to AWS
+    if: inputs.env == 'aws-dev'
+    uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+    with:
+      aws-region: ap-southeast-3
+      role-to-assume: arn:aws:iam::${{ inputs.aws_account_id }}:role/ledger-dev-ci-${{ inputs.identity }}
+      allowed-account-ids: ${{ inputs.aws_account_id }}
+      mask-aws-account-id: true
+
+  - name: terraform init
+    shell: bash
+    env:
+      ENV: ${{ inputs.env }}
+      BUCKET: ledger-tfstate-${{ inputs.env == 'gcp-dev' && inputs.gcp_project_id || inputs.aws_account_id }}
+    run: terraform -chdir="platform/terraform/envs/$ENV" init -input=false -no-color -lockfile=readonly -backend-config="bucket=$BUCKET"

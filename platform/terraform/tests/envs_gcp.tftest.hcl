@@ -106,7 +106,7 @@ run "bootstrap_gcp" {
     error_message = "the state is versioned, private and not deleted with the bucket"
   }
   assert {
-    condition     = toset(keys(output.service_accounts)) == toset(["apply", "destroy", "drift"])
+    condition     = toset(keys(output.service_accounts)) == toset(["plan", "apply", "destroy", "drift"])
     error_message = "an identity per cloud workflow"
   }
   assert {
@@ -115,6 +115,43 @@ run "bootstrap_gcp" {
       toset(local.read) == toset(["roles/viewer", "roles/iam.securityReviewer"])
     )
     error_message = "CI has no role inside the cluster (TRD §13.1), none that grants roles freely, and drift only reads"
+  }
+  assert {
+    condition     = local.workflows.plan.roles == local.read && local.workflows.drift.roles == local.read
+    error_message = "plan and drift only read"
+  }
+  # The trust and the workflows name each other: a job that asks for an
+  # identity from another file or environment is refused only at the cloud.
+  assert {
+    condition = { for n, w in local.workflows : n => w.environment } == {
+      plan    = yamldecode(file("../../.github/workflows/cloud-env.yml")).jobs.plan.environment
+      apply   = yamldecode(file("../../.github/workflows/cloud-env.yml")).jobs.apply.environment
+      destroy = yamldecode(file("../../.github/workflows/cloud-destroy.yml")).jobs.destroy.environment
+      drift   = yamldecode(file("../../.github/workflows/drift.yml")).jobs.drift.environment
+    }
+    error_message = "each identity's GitHub environment is its job's"
+  }
+  assert {
+    condition     = local.workflows.apply.environment == "cloud" && length([for w in values(local.workflows) : w if w.environment == "cloud"]) == 1
+    error_message = "only apply waits for the reviewer; only apply has that environment's identity"
+  }
+  assert {
+    condition     = alltrue([for w in local.workflows : fileexists("../../.github/workflows/${w.file}")])
+    error_message = "each identity's workflow file exists"
+  }
+
+  # K6.5: off means off. Every job that can reach a cloud, or promotes to
+  # one, starts with the variable's guard; none runs on a pull request.
+  assert {
+    condition = alltrue([for j in concat(
+      flatten([for f in concat(["cloud-env.yml"], values(local.workflows)[*].file) : values(yamldecode(file("../../.github/workflows/${f}")).jobs)[*].if]),
+      [yamldecode(file("../../.github/workflows/images.yml")).jobs.promote.if],
+    ) : startswith(j, "vars.CLOUD_ENABLED == 'true'") && !strcontains(j, "||")])
+    error_message = "every cloud job is skipped unless CLOUD_ENABLED is true"
+  }
+  assert {
+    condition     = alltrue([for f in concat(["cloud-env.yml"], values(local.workflows)[*].file) : !can(regex("(?m)^  pull_request", file("../../.github/workflows/${f}")))])
+    error_message = "no workflow that logs in to a cloud runs on a pull request"
   }
   assert {
     condition = alltrue([for g in google_project_iam_member.grants :

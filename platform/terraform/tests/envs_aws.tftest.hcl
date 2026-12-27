@@ -126,8 +126,28 @@ run "bootstrap_aws" {
     error_message = "the state is versioned, private and not deleted with the bucket"
   }
   assert {
-    condition     = toset(keys(output.role_arns)) == toset(["apply", "destroy", "drift"]) && local.workflows.drift.policies == { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
-    error_message = "an identity per cloud workflow; drift only reads"
+    condition     = toset(keys(output.role_arns)) == toset(["plan", "apply", "destroy", "drift"]) && local.workflows.drift.policies == { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" } && local.workflows.plan.policies == local.workflows.drift.policies
+    error_message = "an identity per cloud workflow; plan and drift only read"
+  }
+
+  # The trust and the workflows name each other: a job that asks for an
+  # identity from another file or environment is refused only at the cloud.
+  assert {
+    condition = { for n, w in local.workflows : n => w.environment } == {
+      plan    = yamldecode(file("../../.github/workflows/cloud-env.yml")).jobs.plan.environment
+      apply   = yamldecode(file("../../.github/workflows/cloud-env.yml")).jobs.apply.environment
+      destroy = yamldecode(file("../../.github/workflows/cloud-destroy.yml")).jobs.destroy.environment
+      drift   = yamldecode(file("../../.github/workflows/drift.yml")).jobs.drift.environment
+    }
+    error_message = "each identity's GitHub environment is its job's"
+  }
+  assert {
+    condition     = local.workflows.apply.environment == "cloud" && length([for w in values(local.workflows) : w if w.environment == "cloud"]) == 1
+    error_message = "only apply waits for the reviewer; only apply has that environment's identity"
+  }
+  assert {
+    condition     = alltrue([for w in local.workflows : yamldecode(file("../../.github/workflows/${w.name}.yml")).name == w.name])
+    error_message = "each role is its workflow's, by the name in the file"
   }
   assert {
     condition = alltrue([for s in jsondecode(aws_iam_policy.manage.policy)["Statement"] :

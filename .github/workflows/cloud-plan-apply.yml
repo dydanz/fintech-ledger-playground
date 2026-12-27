@@ -1,0 +1,43 @@
+# The cloud environments follow main (TRD §13.7, plan task K6.5): on a merge
+# that touches Terraform, plan each, then apply once the reviewer of the
+# GitHub environment `cloud` has read the plan and approved.
+#
+# OFF until the repository variable CLOUD_ENABLED is `true` (K7, with a
+# go-ahead for that day): every job is skipped. platform/README.md has what
+# else must exist first.
+#
+# No pull_request trigger: a pull request gets no cloud identity, not even to
+# read (modules/ci-oidc-*). What it would do is planned with mock providers in
+# terraform.yml.
+name: cloud-plan-apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+    - platform/terraform/**
+    - .github/workflows/cloud-plan-apply.yml
+    - .github/workflows/cloud-env.yml
+    - .github/actions/cloud-login/**
+    - scripts/tf/cloud-plan.sh
+    - scripts/tf/apply.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  environment:
+    if: vars.CLOUD_ENABLED == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The variable names the ones in use, e.g. ["gcp-dev"].
+        env: ${{ fromJSON(vars.CLOUD_ENVS || '["gcp-dev","aws-dev"]') }}
+    permissions:
+      contents: read
+      id-token: write # cloud-env's jobs log in to the cloud
+    uses: ./.github/workflows/cloud-env.yml
+    with:
+      env: ${{ matrix.env }}
+    secrets: inherit

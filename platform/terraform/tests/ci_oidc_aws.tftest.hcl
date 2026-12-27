@@ -13,7 +13,7 @@ variables {
   repository_owner_id = "1852596"
   workflows = {
     apply = { name = "cloud-plan-apply", policies = { ec2 = "arn:aws:iam::aws:policy/AmazonEC2FullAccess", rds = "arn:aws:iam::aws:policy/AmazonRDSFullAccess" } }
-    drift = { name = "drift", policies = { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" } }
+    drift = { name = "drift", environment = "cloud-unattended", policies = { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" } }
   }
 }
 
@@ -65,6 +65,21 @@ run "one_identity_per_workflow" {
   assert {
     condition     = [for a in aws_iam_role_policy_attachment.workflow : a.policy_arn if a.role == "ledger-test-ci-drift"] == ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
     error_message = "a workflow has its own policies and no other's"
+  }
+}
+
+run "no_reviewer_only_where_said" {
+  command = apply # against the mock provider, for the provider's ARN
+  module {
+    source = "./modules/ci-oidc-aws"
+  }
+
+  assert {
+    condition = [for r in [aws_iam_role.workflow["drift"]] : [
+      jsondecode(r.assume_role_policy)["Statement"][0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:environment"],
+      join(" ", jsondecode(r.assume_role_policy)["Statement"][0]["Condition"]["StringEquals"]["token.actions.githubusercontent.com:sub"]),
+    ]][0] == ["cloud-unattended", "repo:dydanz/fintech-ledger-playground:environment:cloud-unattended repo:dydanz@1852596/fintech-ledger-playground@1446477913:environment:cloud-unattended"]
+    error_message = "drift's role is for its own environment, not for `cloud`"
   }
 }
 

@@ -39,10 +39,19 @@ locals {
   # Reads everything but the secrets' values.
   read = ["roles/viewer", "roles/iam.securityReviewer"]
 
+  # The disks and the parts of load balancers that the cluster's controllers
+  # leave behind (scripts/tf/cloud-sweep.sh).
+  sweep = ["roles/compute.storageAdmin", "roles/compute.loadBalancerAdmin"]
+
+  # GitHub's environment `cloud` asks its reviewer before each run. The other
+  # one asks nobody: the plan the reviewer reads must exist before the
+  # approval, and the nightly destroy is worth nothing if it waits for a
+  # person. Only main runs in either.
   workflows = {
-    apply   = { file = "cloud-plan-apply.yml", roles = local.manage }
-    destroy = { file = "cloud-destroy.yml", roles = local.manage }
-    drift   = { file = "drift.yml", roles = local.read }
+    plan    = { file = "cloud-plan-apply.yml", environment = "cloud-unattended", roles = local.read }
+    apply   = { file = "cloud-plan-apply.yml", environment = "cloud", roles = local.manage }
+    destroy = { file = "cloud-destroy.yml", environment = "cloud-unattended", roles = concat(local.manage, local.sweep) }
+    drift   = { file = "drift.yml", environment = "cloud-unattended", roles = local.read }
   }
 
   # The project roles gke-cluster gives the nodes' service account, the only
@@ -100,12 +109,14 @@ resource "google_storage_bucket" "state" {
   depends_on = [google_project_service.this]
 }
 
-# Drift plans without taking the lock, so it only reads. The other two have
+# plan and drift don't take the lock, so they only read. The other two have
 # the bucket through roles/storage.admin.
-resource "google_storage_bucket_iam_member" "drift" {
+resource "google_storage_bucket_iam_member" "readers" {
+  for_each = toset(["plan", "drift"])
+
   bucket = google_storage_bucket.state.name
   role   = "roles/storage.objectViewer"
-  member = "serviceAccount:${module.ci.service_accounts["drift"]}"
+  member = "serviceAccount:${module.ci.service_accounts[each.key]}"
 }
 
 # --- CI --------------------------------------------------------------------------------

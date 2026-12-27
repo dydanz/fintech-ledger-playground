@@ -4,7 +4,8 @@
 #   - it runs in this repository, by its immutable ids as well as its name (a
 #     deleted name can be registered by someone else);
 #   - on refs/heads/main, so code that was reviewed and merged;
-#   - in the environment `cloud`, whose required reviewer has approved it;
+#   - in the GitHub environment the role is bound to: `cloud`, whose required
+#     reviewer has approved it, for a role that applies;
 #   - in the role's own workflow, by name.
 # A pull request's job has neither main nor the environment: no PR, from a
 # fork or not, gets a cloud credential.
@@ -17,8 +18,8 @@ locals {
   # on its own. Repositories made since GitHub's switch to immutable subjects,
   # as this one, carry the ids in it; the other form is the older one.
   subjects = [
-    "repo:${var.repository}:environment:${var.environment}",
-    "repo:${split("/", var.repository)[0]}@${var.repository_owner_id}/${split("/", var.repository)[1]}@${var.repository_id}:environment:${var.environment}",
+    "repo:${var.repository}",
+    "repo:${split("/", var.repository)[0]}@${var.repository_owner_id}/${split("/", var.repository)[1]}@${var.repository_id}",
   ]
 
   policies = merge([
@@ -40,7 +41,7 @@ resource "aws_iam_role" "workflow" {
   for_each = var.workflows
 
   name                 = "${var.name}-ci-${each.key}"
-  description          = "GitHub Actions workflow ${each.value.name} on ${var.ref} in the environment ${var.environment}"
+  description          = "GitHub Actions workflow ${each.value.name} on ${var.ref} in the environment ${each.value.environment}"
   max_session_duration = 3600
   tags                 = var.tags
 
@@ -54,11 +55,11 @@ resource "aws_iam_role" "workflow" {
       Condition = {
         StringEquals = {
           "${local.issuer}:aud"                 = "sts.amazonaws.com"
-          "${local.issuer}:sub"                 = local.subjects
+          "${local.issuer}:sub"                 = [for s in local.subjects : "${s}:environment:${each.value.environment}"]
           "${local.issuer}:repository_id"       = var.repository_id
           "${local.issuer}:repository_owner_id" = var.repository_owner_id
           "${local.issuer}:ref"                 = var.ref
-          "${local.issuer}:environment"         = var.environment
+          "${local.issuer}:environment"         = each.value.environment
           "${local.issuer}:workflow"            = each.value.name
         }
       }

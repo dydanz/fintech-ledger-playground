@@ -1,0 +1,54 @@
+# Takes the cloud environments down every night at 00:30 WIB (TRD §15, plan
+# task K6.5): an environment is made for a day, and this is what stops the
+# bill if nobody does. It asks nobody, so it runs in the GitHub environment
+# cloud-unattended. Start it by hand to take one down earlier.
+#
+# OFF until the repository variable CLOUD_ENABLED is `true`: every job is
+# skipped. Turning the variable off again before an environment is down turns
+# this off too: destroy first.
+name: cloud-destroy
+
+on:
+  schedule:
+  - cron: '30 17 * * *' # 00:30 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  destroy:
+    if: vars.CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: cloud-unattended
+    strategy:
+      fail-fast: false
+      matrix:
+        env: ${{ fromJSON(vars.CLOUD_ENVS || '["gcp-dev","aws-dev"]') }}
+    permissions:
+      contents: read
+      id-token: write # the cloud's login
+    env:
+      TF_IN_AUTOMATION: "1"
+      CHECKPOINT_DISABLE: "1"
+      TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+      TF_VAR_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/cloud-login
+      with:
+        env: ${{ matrix.env }}
+        identity: destroy
+        gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+        gcp_project_number: ${{ vars.GCP_PROJECT_NUMBER }}
+        aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+    - name: Destroy, sweep, check that nothing is left
+      env:
+        ENV: ${{ matrix.env }}
+        TF_CLI_ARGS_apply: -lock-timeout=30m # an apply may be running
+        TF_VAR_api_authorized_cidrs: ${{ secrets.CLOUD_API_AUTHORIZED_CIDRS || '{}' }}
+        TF_VAR_admin_principal_arns: ${{ secrets.AWS_ADMIN_PRINCIPAL_ARNS || '{}' }}
+      run: scripts/tf/cloud-destroy.sh "$ENV"

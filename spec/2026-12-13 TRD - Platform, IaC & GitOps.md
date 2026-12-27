@@ -653,11 +653,16 @@ Rollback is a `git revert` of the promotion PR (cloud), or a `pins.yaml` entry (
 | Trigger | Steps |
 | :--- | :--- |
 | PR touching `platform/` | `terraform fmt -check`, `validate`, `tflint`, `trivy config`, `terraform test` (mocks); `kustomize build` every `platform/clusters/*` directory and `kubeconform`. |
-| PR (cloud enabled) | GitHub OIDC → Workload Identity Federation or an IAM role; `terraform plan` for `gcp-dev` / `aws-dev`, posted as a PR comment. |
-| Merge (cloud enabled) | `terraform apply` behind the GitHub environment `cloud`, which needs a manual approval. |
+| Merge (cloud enabled) | GitHub OIDC → Workload Identity Federation or an IAM role; `terraform plan` for `gcp-dev` / `aws-dev` in the job's summary, then `terraform apply` behind the GitHub environment `cloud`, which needs a manual approval. |
 | Nightly | `terraform apply` then `destroy` of `envs/local` on a runner, to prove the module end to end; `terraform plan -detailed-exitcode` on the cloud environments to catch drift. |
 
 The cloud workflows exist from phase 6 but stay off behind a repository variable (`CLOUD_ENABLED`) until there's budget.
+
+*(plan, K6.5)* As built:
+- **No cloud plan on a pull request.** It would give a cloud identity to code nobody has reviewed. A pull request plans both environments whole with mock providers; the plan against the real cloud is what the reviewer reads after the merge, before approving the apply.
+- **Two GitHub environments.** `cloud` has the reviewer and is `apply`'s alone. `plan`, `destroy` and `drift` run in `cloud-unattended`: a safety net that waits for a person isn't one. Each identity is bound to its workflow and its environment.
+- **The logs are public**, so they show each change's action and address, and no value. For the same reason the plan isn't handed on as an artifact: the apply plans again and compares.
+- **The destroy cleans up after the cluster**, without touching it (§13.1): the load balancers and volumes its controllers made are found by name and tag at the cloud.
 
 ### 13.8 Separation of duties
 

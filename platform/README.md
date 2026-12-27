@@ -70,7 +70,7 @@ Plan-only: they are tested with a mock provider on every PR and have never been 
 - **`network-gcp`**: a VPC, one subnet for the nodes with a pod range per zone, Cloud NAT for the nodes and the `dmz` and `app` pods (the data pods have no way out), firewall rules between the zones by pod range and node tag, and the private range Cloud SQL gets its address from.
 - **`gke-cluster`**: a zonal Standard cluster with kind's shape: private nodes, one pool per zone with the zone's label, taint (`dmz`, `data`), network tag and pod range, Dataplane V2, Workload Identity, spot nodes by default. The API answers `api_authorized_cidrs` only, /24 or narrower, and nobody by default.
 - **`data-gcp`**: Cloud SQL Postgres 17 on a private address with the databases `auth` and `money_out`, the archive bucket under a retention policy, and the secrets `app-env` and `money-out-keys`, which only External Secrets' ServiceAccount may read. The secret values come in as the ephemeral input `app_env` and are never in the state; bump `secrets_revision` to write new ones.
-- **`ci-oidc-gcp`**: Workload Identity Federation for GitHub Actions. A job gets in only from this repository, on `refs/heads/main`, in the environment `cloud`, and then only as the service account of its own workflow file.
+- **`ci-oidc-gcp`**: Workload Identity Federation for GitHub Actions. A job gets in only from this repository, on `refs/heads/main`, and then only as the service account of its own workflow file in its own GitHub environment.
 
 `deletion_protection` is on by default in `gke-cluster` and `data-gcp`: destroying them takes an apply with it off first. `archive_retention_locked` is on by default too and **can't be undone**: a locked bucket can't be deleted while it holds an object younger than `archive_retention_days`.
 
@@ -89,7 +89,7 @@ Plan-only, as the GCP ones, and the same shape:
 
 None has been applied, and none is before K7. Every PR plans all four whole with mock providers (`tests/envs_gcp.tftest.hcl`, `tests/envs_aws.tftest.hcl`), so a change to a module that breaks an environment fails on its own PR.
 
-- **`envs/bootstrap-gcp`, `envs/bootstrap-aws`**: applied once, by hand, with a local state: the versioned state bucket `ledger-tfstate-<project or account>`, the identities of the three cloud workflows (`apply`, `destroy`, `drift`) and, on GCP, the project's APIs. `drift` only reads. The other two change this environment and have no role inside a cluster. They can't grant project roles beyond the nodes' (GCP) or change their own roles (AWS).
+- **`envs/bootstrap-gcp`, `envs/bootstrap-aws`**: applied once, by hand, with a local state: the versioned state bucket `ledger-tfstate-<project or account>`, the identities of the cloud workflows (`plan`, `apply`, `destroy`, `drift`) and, on GCP, the project's APIs. `plan` and `drift` only read. The other two change this environment and have no role inside a cluster. They can't grant project roles beyond the nodes' (GCP) or change their own roles (AWS).
 - **`envs/gcp-dev`, `envs/aws-dev`**: the environment itself, in Jakarta, on spot nodes. The state is in the bootstrap's bucket, whose name isn't in Git because it carries the account: `terraform init -backend-config=bucket=ledger-tfstate-<project or account>`. Inputs: the project or account, `api_authorized_cidrs`, and on AWS `admin_principal_arns`.
 - **`modules/app-env`** makes the services' secrets, every one random, with `.env.example`'s clients and operations. The values are ephemeral: written to Postgres and the secret manager when `secrets_revision` changes, never kept in a state or plan. If an apply fails between the two writes, bump `secrets_revision`.
 - **To destroy:** `apply -var deletion_protection=false`, then `destroy`. The archive retention is one day in both, unlocked on GCP; on AWS nobody can delete an archived object before that day is over, so archive nothing there that must be gone the same day.
@@ -106,7 +106,30 @@ What Flux runs on the clusters of `envs/gcp-dev` and `envs/aws-dev`. No cluster 
 - **`envs/cloud-flux`** installs Flux, once per cluster. A person applies it, as an administrator of the cluster; its `main.tf` has the commands. It takes the cluster's address and login from the environment's output `flux` and reads no kubeconfig. That output also has the values the manifests read as Flux variables: Postgres' address, the network ranges, the project or region.
 - **Who gets in:** `public` and `partner` take one address range each, nobody until `envs/cloud-flux` is given `runtime_vars = { public_client_cidr = "…" }`. The listeners are plain HTTP until there is a hostname and a certificate, so the range is never everyone. `ops` has an internal load balancer.
 - **The archive** goes to versitygw in the cluster, as locally: the archiver takes only a static access key.
-- **Before destroying an environment**, delete what the cluster itself made at the cloud: `flux suspend kustomization --all -A`, then the Gateways' load balancers (`kubectl delete gateways -A --all`) and the volumes (`kubectl delete pvc -A --all`). Terraform doesn't know them, and a load balancer left behind keeps the network from being deleted.
+- **Before destroying an environment by hand** (`scripts/tf/cloud-destroy.sh` does it from the cloud's side), delete what the cluster itself made at the cloud: `flux suspend kustomization --all -A`, then the Gateways' load balancers (`kubectl delete gateways -A --all`) and the volumes (`kubectl delete pvc -A --all`). Terraform doesn't know them, and a load balancer left behind keeps the network from being deleted.
+
+### The cloud workflows (K6.5): off
+
+Every job in them is skipped until the repository variable `CLOUD_ENABLED` is `true`. That is K7's, on a day with a go-ahead.
+
+| Workflow | When | What |
+| :--- | :--- | :--- |
+| `cloud-plan-apply.yml` (jobs in `cloud-env.yml`) | a merge that touches `platform/terraform/`, or by hand | Plans each environment with an identity that only reads, and lists the changes in the job's summary. The apply waits for the reviewer of the GitHub environment `cloud`, plans again, and stops if the changes aren't the approved ones. |
+| `drift.yml` | 22:30 WIB | Plans an environment that is up; any change fails the job. |
+| `cloud-destroy.yml` | 00:30 WIB, or by hand | `scripts/tf/cloud-destroy.sh`: deletion protection off, the cluster, the load balancers and volumes its controllers left (`cloud-sweep.sh`), the rest, then a check that nothing is left. It asks nobody. |
+| `images.yml`, job `promote` | after a build of `main` | Opens or updates the pull request that moves `clusters/{gke,eks}-dev` to the new digests (`scripts/k8s/cloud-digests.py`). |
+
+The logs are public, so they name resources and actions and never a value (`scripts/tf/cloud-plan.sh`, `scripts/tf/apply.sh`). A pull request gets no cloud identity, not even to read: it plans with the mock providers.
+
+**Before turning them on**, once per cloud account:
+
+1. A project or account for this environment alone, with a budget alert.
+2. Two GitHub environments, both limited to `main`: `cloud` **with a required reviewer**, and `cloud-unattended` without. GitHub makes a missing environment by itself, without any protection, so an apply would ask nobody: make them first.
+3. `envs/bootstrap-gcp` or `envs/bootstrap-aws` applied by hand.
+4. Repository variables: `GCP_PROJECT_ID` and `GCP_PROJECT_NUMBER`, or `AWS_ACCOUNT_ID`; `CLOUD_ENVS`, the environments in use, e.g. `["gcp-dev"]`.
+5. Secrets: `CLOUD_API_AUTHORIZED_CIDRS`, e.g. `{"laptop":"203.0.113.7/32"}`, and on AWS `AWS_ADMIN_PRINCIPAL_ARNS`, both JSON on one line.
+6. For `promote`: a GitHub App on this repository with write access to contents and pull requests; its client id in the variable `PROMOTE_APP_CLIENT_ID`, its key in the secret `PROMOTE_APP_PRIVATE_KEY`.
+7. `CLOUD_ENABLED` = `true`. Turn it off only after the environments are down: it turns the nightly destroy off too.
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 

@@ -592,6 +592,8 @@ Same shape: `network-aws`, `eks-cluster` (wraps `terraform-aws-modules/eks`; nod
 - [ ] **Step 1:** With the variable unset, every cloud job is skipped (run log shows `skipped`), and `actionlint` passes.
 - [ ] **Step 2:** Commit `ci: cloud plan, apply and destroy workflows, disabled`.
 
+*(plan, K6.5, as built: TRD §13.7 has the choices. The plan isn't posted on the pull request but shown before the approval, since a pull request gets no cloud identity. `modules/ci-oidc-*` bind an identity to a workflow and a GitHub environment, and the bootstraps have a fourth, `plan`. `tests/envs_gcp` and `tests/envs_aws` check that the workflows and the trust name the same environments and that every cloud job has the guard. platform/README.md lists what K7 sets up before turning them on.)*
+
 **End of K6:** regression gate, summary, and the "every PR proves all three environments render and plan" check shown on a real PR.
 
 ### K7: Cloud day

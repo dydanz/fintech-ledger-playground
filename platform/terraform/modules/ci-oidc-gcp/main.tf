@@ -4,12 +4,14 @@
 #   - it runs in this repository, by its immutable ids as well as its name (a
 #     deleted name can be registered by someone else);
 #   - on refs/heads/main, so code that was reviewed and merged;
-#   - in the environment `cloud`, whose required reviewer has approved it.
+#   - in the GitHub environment its workflow is bound to: `cloud`, whose
+#     required reviewer has approved it, for one that applies.
 # A pull request's job has none of the last two: no PR, from a fork or not,
 # gets a cloud credential.
 #
-# One service account per workflow, each impersonated by that workflow file
-# only (GitHub's claim workflow_ref), with that workflow's roles.
+# One service account per identity, each impersonated by that workflow file in
+# that environment only (GitHub's claims workflow_ref and environment), with
+# that identity's roles.
 
 locals {
   condition = join(" && ", [
@@ -17,7 +19,7 @@ locals {
     "assertion.repository_id == '${var.repository_id}'",
     "assertion.repository_owner_id == '${var.repository_owner_id}'",
     "assertion.ref == '${var.ref}'",
-    "assertion.environment == '${var.environment}'",
+    "assertion.environment in [${join(", ", [for e in sort(distinct(values(var.workflows)[*].environment)) : "'${e}'"])}]",
   ])
 
   project_roles = merge([
@@ -30,7 +32,7 @@ locals {
 resource "google_iam_workload_identity_pool" "github" {
   workload_identity_pool_id = "${var.name}-github"
   display_name              = "GitHub Actions"
-  description               = "Jobs of ${var.repository} on ${var.ref} in the environment ${var.environment}"
+  description               = "Jobs of ${var.repository} on ${var.ref}"
 }
 
 resource "google_iam_workload_identity_pool_provider" "github" {
@@ -43,8 +45,8 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   }
 
   attribute_mapping = {
-    "google.subject"         = "assertion.sub"
-    "attribute.workflow_ref" = "assertion.workflow_ref"
+    "google.subject" = "assertion.sub"
+    "attribute.job"  = "assertion.workflow_ref + '/' + assertion.environment"
   }
   attribute_condition = local.condition
 }
@@ -61,7 +63,7 @@ resource "google_service_account_iam_member" "workflow" {
 
   service_account_id = google_service_account.workflow[each.key].name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${var.repository}/.github/workflows/${each.value.file}@${var.ref}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.job/${var.repository}/.github/workflows/${each.value.file}@${var.ref}/${each.value.environment}"
 }
 
 resource "google_project_iam_member" "workflow" {

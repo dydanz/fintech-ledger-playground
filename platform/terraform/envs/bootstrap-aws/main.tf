@@ -27,11 +27,18 @@ locals {
     rds = "arn:aws:iam::aws:policy/AmazonRDSFullAccess"
     own = aws_iam_policy.manage.arn
   }
+  # Reads the account, the state included; not the secrets' values.
+  read = { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
+
+  # GitHub's environment `cloud` asks its reviewer before each run. The other
+  # one asks nobody: the plan the reviewer reads must exist before the
+  # approval, and the nightly destroy is worth nothing if it waits for a
+  # person. Only main runs in either.
   workflows = {
-    apply   = { name = "cloud-plan-apply", policies = local.manage }
-    destroy = { name = "cloud-destroy", policies = local.manage }
-    # Reads the account, the state included; not the secrets' values.
-    drift = { name = "drift", policies = { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" } }
+    plan    = { name = "cloud-plan-apply", environment = "cloud-unattended", policies = local.read }
+    apply   = { name = "cloud-plan-apply", environment = "cloud", policies = local.manage }
+    destroy = { name = "cloud-destroy", environment = "cloud-unattended", policies = local.manage }
+    drift   = { name = "drift", environment = "cloud-unattended", policies = local.read }
   }
 }
 

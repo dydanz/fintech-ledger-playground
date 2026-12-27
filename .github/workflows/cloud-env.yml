@@ -1,0 +1,98 @@
+# One cloud environment, planned, approved, applied (plan task K6.5): called
+# by cloud-plan-apply.yml for each. The plan runs with an identity that only
+# reads, and shows what would change, one line per resource, in the job's
+# log and summary. The apply waits for the reviewer of the GitHub environment
+# `cloud`, plans again, and goes on only if the changes are the ones that
+# were shown.
+#
+# No concurrency group with cloud-destroy.yml: an apply waiting for its
+# reviewer would hold the nightly destroy up. Terraform's state lock keeps
+# the two apart, and after a destroy the changes aren't the approved ones.
+name: cloud-env
+
+on:
+  workflow_call:
+    inputs:
+      env:
+        description: gcp-dev or aws-dev
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "1"
+  CHECKPOINT_DISABLE: "1"
+  TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+  TF_VAR_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+
+jobs:
+  plan:
+    if: vars.CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloud-unattended
+    permissions:
+      contents: read
+      id-token: write # the cloud's login
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+      digest: ${{ steps.plan.outputs.digest }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/cloud-login
+      with:
+        env: ${{ inputs.env }}
+        identity: plan
+        gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+        gcp_project_number: ${{ vars.GCP_PROJECT_NUMBER }}
+        aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+    # -lock=false: this identity can't write to the state bucket.
+    - name: Plan
+      id: plan
+      env:
+        ENV: ${{ inputs.env }}
+        TF_VAR_api_authorized_cidrs: ${{ secrets.CLOUD_API_AUTHORIZED_CIDRS || '{}' }}
+        TF_VAR_admin_principal_arns: ${{ secrets.AWS_ADMIN_PRINCIPAL_ARNS || '{}' }}
+      run: scripts/tf/cloud-plan.sh "platform/terraform/envs/$ENV" "$RUNNER_TEMP/tfplan" -lock=false
+
+  apply:
+    needs: plan
+    if: vars.CLOUD_ENABLED == 'true' && needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: cloud
+    permissions:
+      contents: read
+      id-token: write # the cloud's login
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/cloud-login
+      with:
+        env: ${{ inputs.env }}
+        identity: apply
+        gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+        gcp_project_number: ${{ vars.GCP_PROJECT_NUMBER }}
+        aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+    - name: Plan again
+      id: plan
+      env:
+        ENV: ${{ inputs.env }}
+        TF_VAR_api_authorized_cidrs: ${{ secrets.CLOUD_API_AUTHORIZED_CIDRS || '{}' }}
+        TF_VAR_admin_principal_arns: ${{ secrets.AWS_ADMIN_PRINCIPAL_ARNS || '{}' }}
+      run: scripts/tf/cloud-plan.sh "platform/terraform/envs/$ENV" "$RUNNER_TEMP/tfplan"
+    - name: The same changes as approved
+      env:
+        APPROVED: ${{ needs.plan.outputs.digest }}
+        NOW: ${{ steps.plan.outputs.digest }}
+      run: |
+        [ "$APPROVED" = "$NOW" ] || { echo "::error::the changes differ from the plan that was approved: run the workflow again"; exit 1; }
+    - name: Apply
+      env:
+        ENV: ${{ inputs.env }}
+      run: scripts/tf/apply.sh "platform/terraform/envs/$ENV" "$RUNNER_TEMP/tfplan"

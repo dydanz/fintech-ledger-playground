@@ -1,0 +1,67 @@
+# Has a cloud environment changed behind Terraform's back? (TRD §13.7, plan
+# task K6.5.) Every evening at 22:30 WIB, before cloud-destroy.yml takes it
+# down: a plan of main against what is there, with an identity that only
+# reads. Any change fails the job and is listed in its summary. An
+# environment that isn't up has nothing to drift.
+#
+# OFF until the repository variable CLOUD_ENABLED is `true`: every job is
+# skipped.
+name: drift
+
+on:
+  schedule:
+  - cron: '30 15 * * *' # 22:30 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    if: vars.CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloud-unattended
+    strategy:
+      fail-fast: false
+      matrix:
+        env: ${{ fromJSON(vars.CLOUD_ENVS || '["gcp-dev","aws-dev"]') }}
+    permissions:
+      contents: read
+      id-token: write # the cloud's login
+    env:
+      TF_IN_AUTOMATION: "1"
+      CHECKPOINT_DISABLE: "1"
+      TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+      TF_VAR_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/cloud-login
+      with:
+        env: ${{ matrix.env }}
+        identity: drift
+        gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+        gcp_project_number: ${{ vars.GCP_PROJECT_NUMBER }}
+        aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+    - name: Is it up?
+      id: up
+      env:
+        ENV: ${{ matrix.env }}
+      run: |
+        state=$(terraform -chdir="platform/terraform/envs/$ENV" state list)
+        if [ -n "$state" ]; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "$ENV isn't up"; fi
+    - name: Plan
+      id: plan
+      if: steps.up.outputs.up == 'true'
+      env:
+        ENV: ${{ matrix.env }}
+        TF_VAR_api_authorized_cidrs: ${{ secrets.CLOUD_API_AUTHORIZED_CIDRS || '{}' }}
+        TF_VAR_admin_principal_arns: ${{ secrets.AWS_ADMIN_PRINCIPAL_ARNS || '{}' }}
+      run: scripts/tf/cloud-plan.sh "platform/terraform/envs/$ENV" "$RUNNER_TEMP/tfplan" -lock=false
+    - name: No drift
+      if: steps.plan.outputs.changes == 'true'
+      run: |
+        echo "::error::the environment differs from main: the changes are in the job's summary"
+        exit 1

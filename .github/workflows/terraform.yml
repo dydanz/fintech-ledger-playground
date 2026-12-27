@@ -14,6 +14,10 @@ on:
     - platform/mise.toml
     - scripts/tf/**
     - .github/workflows/terraform.yml
+    - .github/workflows/cloud-*.yml
+    - .github/workflows/drift.yml
+    - .github/workflows/images.yml
+    - .github/actions/cloud-login/**
   pull_request:
     paths: *paths
   workflow_dispatch:

@@ -50,31 +50,25 @@ variable "ref" {
   }
 }
 
-variable "environment" {
-  description = "The only GitHub environment whose jobs get in: the one with the required reviewer."
-  type        = string
-  default     = "cloud"
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9_-]+$", var.environment))
-    error_message = "environment is a GitHub environment's name."
-  }
-}
-
 variable "workflows" {
-  description = "One entry per workflow that needs the cloud: its `name:` and the IAM policies it gets, label => ARN (an ARN of a policy made in the same run isn't known yet; its label is). The key names its role."
+  description = "One entry per workflow that needs the cloud: its `name:` and the IAM policies it gets, label => ARN (an ARN of a policy made in the same run isn't known yet; its label is). `environment` is the GitHub environment its jobs run in: `cloud`, with the required reviewer, unless said otherwise. The key names its role."
   type = map(object({
-    name     = string
-    policies = map(string)
+    environment = optional(string, "cloud")
+    name        = string
+    policies    = map(string)
   }))
 
+  validation {
+    condition     = alltrue([for w in values(var.workflows) : can(regex("^[A-Za-z0-9_-]+$", w.environment))])
+    error_message = "workflows: environment is a GitHub environment's name."
+  }
   validation {
     condition     = length(var.workflows) > 0 && alltrue([for n, w in var.workflows : can(regex("^[a-z][a-z0-9-]{0,8}[a-z0-9]$", n)) && can(regex("^[A-Za-z0-9][A-Za-z0-9 _-]*$", w.name))])
     error_message = "workflows: keys of 2 to 10 lower-case letters, digits and hyphens; name is the workflow's name, without wildcards."
   }
   validation {
-    condition     = length(distinct([for w in values(var.workflows) : w.name])) == length(var.workflows)
-    error_message = "workflows: each workflow once."
+    condition     = length(distinct([for w in values(var.workflows) : "${w.name} ${w.environment}"])) == length(var.workflows)
+    error_message = "workflows: each workflow once in an environment."
   }
   validation {
     condition     = alltrue([for a in flatten([for w in values(var.workflows) : values(w.policies)]) : !can(regex("/(AdministratorAccess|PowerUserAccess|IAMFullAccess)$", a))])

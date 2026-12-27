@@ -56,24 +56,18 @@ variable "ref" {
   }
 }
 
-variable "environment" {
-  description = "The only GitHub environment whose jobs get in: the one with the required reviewer."
-  type        = string
-  default     = "cloud"
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9_-]+$", var.environment))
-    error_message = "environment is a GitHub environment's name."
-  }
-}
-
 variable "workflows" {
-  description = "One entry per workflow that needs the cloud: its file under .github/workflows and its project roles. The key names its service account."
+  description = "One entry per workflow that needs the cloud: its file under .github/workflows and its project roles. `environment` is the GitHub environment its jobs run in: `cloud`, with the required reviewer, unless said otherwise. The key names its service account."
   type = map(object({
-    file  = string
-    roles = set(string)
+    environment = optional(string, "cloud")
+    file        = string
+    roles       = set(string)
   }))
 
+  validation {
+    condition     = alltrue([for w in values(var.workflows) : can(regex("^[A-Za-z0-9_-]+$", w.environment))])
+    error_message = "workflows: environment is a GitHub environment's name."
+  }
   validation {
     condition     = length(var.workflows) > 0 && alltrue([for n, w in var.workflows : can(regex("^[a-z][a-z0-9-]{0,8}[a-z0-9]$", n)) && can(regex("^[a-z0-9-]+\\.yml$", w.file))])
     error_message = "workflows: keys of 2 to 10 lower-case letters, digits and hyphens; file is a name such as drift.yml."

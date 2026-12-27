@@ -209,3 +209,88 @@ jobs:
         if: env.PUBLISH == 'true'
         run: |
           echo "- ${{ matrix.name }}: \`${{ env.IMAGE }}:${{ needs.meta.outputs.tag }}\` = \`${{ steps.push.outputs.digest }}\`, scanned, signed, then tagged main" >> "$GITHUB_STEP_SUMMARY"
+
+  # A cloud cluster runs the digests committed for it (platform/clusters/
+  # {gke,eks}-dev, TRD §13.3): this opens the pull request that moves them to
+  # the build above, or updates the one that is open. Merging it is the
+  # promotion; nothing merges it by itself.
+  #
+  # OFF until the repository variable CLOUD_ENABLED is `true` (plan task
+  # K6.5): the job is skipped. It needs a GitHub App on this repository
+  # (contents and pull requests: write), because a pull request opened with
+  # GITHUB_TOKEN runs no checks.
+  promote:
+    needs: [meta, image]
+    if: vars.CLOUD_ENABLED == 'true' && needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: promote
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash # with pipefail
+    env:
+      TAG: ${{ needs.meta.outputs.tag }}
+      BRANCH: chore/cloud-image-digests
+    steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.PROMOTE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PROMOTE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Digests of this build
+        id: digests
+        run: |
+          python3 scripts/k8s/cloud-digests.py "$TAG" | tee "$RUNNER_TEMP/changed"
+          if [ -s "$RUNNER_TEMP/changed" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Signed by this workflow
+        if: steps.digests.outputs.changed == 'true'
+        run: |
+          while read -r image _ digest; do
+            cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@refs/heads/main" \
+              "$image@$digest" >/dev/null
+            echo "$image@$digest: signature verified"
+          done < "$RUNNER_TEMP/changed" | tee "$RUNNER_TEMP/verified"
+
+      - name: Pull request
+        if: steps.digests.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -qam "chore(cloud): images of $TAG"
+          git push --force origin "$BRANCH" # this job's own branch, never main
+          {
+            echo "Moves \`gke-dev\` and \`eks-dev\` to the images of \`$TAG\`. Merging this is the promotion (TRD §13.3); reverting it is the rollback."
+            echo
+            echo "## Test evidence"
+            echo
+            echo "Commit \`$(git rev-parse --short=7 HEAD)\` · images.yml, run $GITHUB_RUN_ID. The manifests' checks run on this pull request."
+            echo
+            echo "| Check | Command | Result |"
+            echo "| :--- | :--- | :--- |"
+            echo "| Each digest is signed by images.yml on main | \`cosign verify\` | ✅ PASS |"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/verified"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "chore(cloud): images of $TAG" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "chore(cloud): images of $TAG" --body-file "$RUNNER_TEMP/body.md"
+          fi
