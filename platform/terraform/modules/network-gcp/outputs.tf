@@ -32,3 +32,8 @@ output "private_services_connection" {
   description = "The peering Cloud SQL's private address needs: pass it on, so the instance is made after it and destroyed before it."
   value       = google_service_networking_connection.private_services.id
 }
+
+output "private_services_cidr" {
+  description = "The peered range Cloud SQL's address is in, for the NetworkPolicies."
+  value       = var.private_services_cidr
+}

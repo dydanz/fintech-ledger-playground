@@ -1,0 +1,30 @@
+# The images eks-dev runs, by digest: changed by pull request only (TRD
+# §13.3), which images.yml opens once the cloud is on (K6.5). Each is the
+# index GHCR's `main` tag pointed at, signed by images.yml.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: migrations
+  namespace: core
+spec:
+  images:
+  - name: ghcr.io/dydanz/ledger-migrations
+    digest: sha256:6bd0f72fc0da60f9128f9077040add2f9706f7040f6eae35656059fc5cd689a2
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-core
+  namespace: core
+spec:
+  images:
+  - name: ghcr.io/dydanz/iam-api
+    digest: sha256:e0e463f3d04e8d3dee58b58a892c40bdbf5c3b9daf7c479cbe140820c75d1690
+  - name: ghcr.io/dydanz/ledger-api
+    digest: sha256:c0abedbd6e7b390b199e642cf384e4fac118aa20209d25a01edd1046dd2fc380
+  - name: ghcr.io/dydanz/ledger-worker
+    digest: sha256:f01b23a89ff687ee4db5d079a13d4e9ff879e60c2552fe2159e21bebb73d4c2c
+  - name: ghcr.io/dydanz/fraud-engine
+    digest: sha256:f03a84386ebeb92614c6dc31b160deb539535e6172bc77aab9a0ad559a9c2693
+  - name: ghcr.io/dydanz/ledger-console
+    digest: sha256:cbfb31d812c40282da3cfd4dcd2c7a7da67c7793d2c70f241ec1cbf970e60ef7

@@ -1,6 +1,6 @@
 # bank-middleware-d's non-secret settings (TRD §8.3): compose's values; the bank is bank-sim-d, a container on
 # the partner network, reached by its ServiceEntry's host through the egress
-# gateway (platform/infrastructure/configs/local/edge/egress.yaml, K5.3). A
+# gateway (platform/infrastructure/configs/base/edge/egress.yaml, K5.3). A
 # cloud overlay names the real bank's host.
 apiVersion: v1
 kind: ConfigMap

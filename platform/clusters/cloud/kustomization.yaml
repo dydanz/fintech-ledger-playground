@@ -1,0 +1,18 @@
+# What every cloud cluster applies (plan task K6.4); not a cluster itself.
+# platform/clusters/gke-dev and eks-dev add their FluxInstance and their
+# images' digests. It is clusters/local's reconciliation order (TRD §7.3)
+# with three differences:
+# - the paths name the cloud's folders, by the variable `cloud` (gke or eks),
+#   which each cluster's FluxInstance sets;
+# - no image automation: a cloud cluster runs the digests committed for it,
+#   and changes by pull request only (TRD §13.3);
+# - no money-out: it needs banks to call, and the simulators are containers
+#   beside the kind cluster (K5.3). money-out/ is ready for when there are.
+# The zones' namespaces and deployers are the local cluster's own (K4.4).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../local/sources
+- ../local/tenants
+- infrastructure.yaml
+- apps.yaml

@@ -1,0 +1,73 @@
+# gke-dev's Flux (plan task K6.4, TRD §7.2): platform/terraform/envs/cloud-flux
+# applies this file once, on the cluster gcp-dev made; from then on Flux
+# reconciles it from Git. As the local cluster's
+# (../../local/flux-system/flux-instance.yaml, which has the reasons) but for
+# the path and the variable `cloud`.
+apiVersion: fluxcd.controlplane.io/v1
+kind: FluxInstance
+metadata:
+  name: flux
+  namespace: flux-system
+  annotations:
+    fluxcd.controlplane.io/reconcileEvery: "1h"
+    fluxcd.controlplane.io/reconcileTimeout: "5m"
+spec:
+  distribution:
+    # Latest patch of the 2.10 minor (flux CLI 2.10.2 in platform/mise.toml).
+    version: "2.10.x"
+    registry: "ghcr.io/fluxcd"
+    artifact: "oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests"
+  components:
+    - source-controller
+    - kustomize-controller
+    - helm-controller
+    - notification-controller
+  cluster:
+    type: kubernetes
+    size: small
+    multitenant: false
+    networkPolicy: true
+    domain: "cluster.local"
+  sync:
+    kind: GitRepository
+    # Public repository: no pull secret (TRD §7.2).
+    url: "https://github.com/dydanz/fintech-ledger-playground.git"
+    ref: "${sync_ref:=refs/heads/main}"
+    path: "platform/clusters/gke-dev"
+  kustomize:
+    patches:
+      # Flux substitutes the variables in what it applies from the sync path (this
+      # file included) from flux-runtime-info, as the bootstrap Job did.
+      - target:
+          kind: Kustomization
+          name: flux-system
+        patch: |
+          - op: add
+            path: /spec/postBuild
+            value:
+              substituteFrom:
+                - kind: ConfigMap
+                  name: flux-runtime-info
+              # Which cloud's folders ../../cloud's paths name.
+              substitute:
+                cloud: gke
+      # The generated sync source (GitRepository flux-system) keeps only what
+      # the cluster reconciles, so an app-code commit to main produces the
+      # same artifact and nothing reconciles (TRD §4.2). Same list as
+      # ../../local/sources/ledger.yaml.
+      - target:
+          kind: GitRepository
+          name: flux-system
+        patch: |
+          - op: add
+            path: /spec/ignore
+            value: |
+              /*
+              !/deploy/
+              !/config/
+              /config/*
+              !/config/money-out/
+              !/platform/
+              /platform/*
+              !/platform/clusters/
+              !/platform/infrastructure/

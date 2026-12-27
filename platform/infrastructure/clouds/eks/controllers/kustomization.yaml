@@ -1,0 +1,19 @@
+# The operators on EKS (plan task K6.4): the same as everywhere
+# (../../../controllers), and two things kind and GKE bring themselves: the
+# Gateway API's CRDs, and a controller that makes load balancers.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../controllers
+- gateway-api.yaml
+- aws-load-balancer-controller.yaml
+patches:
+# The API server listens on 443, not on kind's 6443.
+- target:
+    kind: NetworkPolicy
+    name: to-api-server
+    namespace: istio-system
+  patch: |-
+    - op: replace
+      path: /spec/egress/0/ports/0/port
+      value: 443

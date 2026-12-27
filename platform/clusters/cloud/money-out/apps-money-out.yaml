@@ -1,0 +1,29 @@
+# The money-out component on a cloud cluster. No cluster lists it yet; one
+# that does adds `money-out` to its kustomization.yaml, and to Terraform's
+# runtime_vars (envs/cloud-flux) partner_host, the address of the load
+# balancer in front of the Gateway `partner`, and the banks' addresses.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-money-out
+  namespace: money-out
+spec:
+  serviceAccountName: deployer
+  dependsOn:
+  - name: apps-core
+    namespace: core
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+    namespace: flux-system
+  path: ./deploy/k8s/overlays/${cloud}/money-out
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  postBuild:
+    substitute:
+      postgres_host: "${postgres_host}"
+      postgres_cidr: "${postgres_cidr}"
+      partner_host: "${partner_host}"

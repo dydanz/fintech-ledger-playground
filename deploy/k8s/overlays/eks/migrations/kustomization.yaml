@@ -1,0 +1,45 @@
+# The schema migrations on EKS (plan task K6.4), against RDS.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: core
+resources:
+- ../../../migrations
+components:
+- ../../../components/managed-postgres
+images:
+- name: ghcr.io/dydanz/ledger-migrations
+  newTag: main
+patches:
+# RDS makes one database, `auth`; on the other clusters Terraform (Cloud SQL)
+# or CloudNativePG makes money_out. CREATE DATABASE has no IF NOT EXISTS, and
+# can't run in a transaction.
+- target:
+    kind: Job
+    name: migrate-money-out
+  patch: |-
+    - op: add
+      path: /spec/template/spec/initContainers
+      value:
+      - name: create-database
+        image: ghcr.io/dydanz/ledger-migrations
+        command:
+        - sh
+        - -ec
+        - |
+          if [ "$(psql -XAtc "SELECT count(*) FROM pg_database WHERE datname = 'money_out'")" = 1 ]; then
+            echo "database money_out exists"
+          else
+            psql -Xc 'CREATE DATABASE money_out'
+          fi
+        envFrom:
+        - secretRef:
+            name: migrations
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {cpu: 500m, memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}

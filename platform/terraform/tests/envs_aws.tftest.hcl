@@ -17,6 +17,7 @@ mock_provider "aws" {
   }
   mock_resource "aws_eks_cluster" {
     defaults = {
+      endpoint              = "https://mock.eks.amazonaws.com"
       certificate_authority = [{ data = "bW9jaw==" }]
       vpc_config            = { cluster_security_group_id = "sg-cluster" }
     }
@@ -34,6 +35,9 @@ mock_provider "aws" {
     defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
   }
 }
+
+mock_provider "helm" {}
+mock_provider "kubernetes" {}
 
 variables {
   account_id = "123456789012"
@@ -56,6 +60,48 @@ run "aws_dev" {
     condition     = output.archive_bucket == "ledger-dev-archive-123456789012"
     error_message = "the bucket's name carries the account's, which is unique"
   }
+  assert {
+    condition     = output.flux.runtime_vars.postgres_cidr == "10.40.68.0/23" && output.flux.runtime_vars.kind_node_cidr == "10.40.0.0/16"
+    error_message = "the NetworkPolicies get the nodes' and Postgres' real ranges"
+  }
+}
+
+# The interface between the two roots: this environment's output is all
+# envs/cloud-flux needs.
+run "aws_dev_flux" {
+  command = plan
+  module {
+    source = "./envs/cloud-flux"
+  }
+  variables {
+    cluster      = run.aws_dev.flux
+    runtime_vars = { public_client_cidr = "203.0.113.0/28" }
+  }
+
+  assert {
+    condition     = output.sync.path == "platform/clusters/eks-dev" && output.sync.ref == "refs/heads/main"
+    error_message = "Flux follows this cluster's own folder, on main"
+  }
+  assert {
+    condition = (
+      output.runtime_info.cluster == "eks-dev" &&
+      output.runtime_info.postgres_host == run.aws_dev.postgres_host &&
+      output.runtime_info.public_client_cidr == "203.0.113.0/28"
+    )
+    error_message = "flux-runtime-info has the environment's values and the operator's"
+  }
+}
+
+run "aws_dev_public_is_never_open_to_everyone" {
+  command = plan
+  module {
+    source = "./envs/cloud-flux"
+  }
+  variables {
+    cluster      = run.aws_dev.flux
+    runtime_vars = { public_client_cidr = "0.0.0.0/0" }
+  }
+  expect_failures = [var.runtime_vars]
 }
 
 run "aws_dev_can_be_taken_down" {

@@ -1,0 +1,10 @@
+# What Flux applies on eks-dev, the cluster of platform/terraform/envs/aws-dev
+# (the FluxInstance's sync path; plan task K6.4): Flux itself, and what every
+# cloud cluster runs (../cloud) at the digests in images.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- flux-system/flux-instance.yaml
+- ../cloud
+patches:
+- path: images.yaml

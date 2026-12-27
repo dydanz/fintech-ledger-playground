@@ -1,0 +1,63 @@
+# Postgres outside the cluster: Cloud SQL or RDS (TRD §9 Q4, plan task K6.4),
+# for the app zones' overlays of a cloud environment. The app zones are the
+# same but for two things:
+# - the connection strings' host, and TLS, which both services require;
+# - the NetworkPolicies to-postgres, whose other end is an address range, not
+#   the pods of a CloudNativePG cluster.
+# sslmode=require encrypts and doesn't check the server's certificate; the
+# address is private, in the environment's own network.
+#
+# Flux substitutes postgres_host and postgres_cidr (flux-runtime-info, from
+# Terraform). No default: Flux then refuses to apply without them.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- target:
+    kind: ExternalSecret
+    name: iam-api|ledger-api|ledger-worker
+  patch: |-
+    - op: replace
+      path: /spec/target/template/data/DATABASE_URL
+      value: 'postgres://{{ .POSTGRES_USER }}:{{ .POSTGRES_PASSWORD }}@${postgres_host}:5432/{{ .POSTGRES_DB }}?sslmode=require'
+- target:
+    kind: ExternalSecret
+    name: payout-adapter
+  patch: |-
+    - op: replace
+      path: /spec/target/template/data/PAYOUT_DATABASE_URL
+      value: 'postgres://{{ .POSTGRES_USER }}:{{ .POSTGRES_PASSWORD }}@${postgres_host}:5432/{{ .POSTGRES_DB }}?sslmode=require'
+- target:
+    kind: ExternalSecret
+    name: money-out-middleware
+  patch: |-
+    - op: replace
+      path: /spec/target/template/data/MOM_DATABASE_URL
+      value: 'postgres://{{ .POSTGRES_USER }}:{{ .POSTGRES_PASSWORD }}@${postgres_host}:5432/money_out?sslmode=require'
+- target:
+    kind: ExternalSecret
+    name: migrations
+  patch: |-
+    - op: replace
+      path: /spec/target/template/data/DATABASE_URL
+      value: 'postgres://{{ .POSTGRES_USER }}:{{ .POSTGRES_PASSWORD }}@${postgres_host}:5432/{{ .POSTGRES_DB }}?sslmode=require'
+    - op: replace
+      path: /spec/target/template/data/PAYOUT_DATABASE_URL
+      value: 'postgres://{{ .POSTGRES_USER }}:{{ .POSTGRES_PASSWORD }}@${postgres_host}:5432/{{ .POSTGRES_DB }}?sslmode=require&x-migrations-table=payout_schema_migrations'
+    - op: replace
+      path: /spec/target/template/data/MONEY_OUT_DATABASE_URL
+      value: 'postgres://{{ .POSTGRES_USER }}:{{ .POSTGRES_PASSWORD }}@${postgres_host}:5432/money_out?sslmode=require'
+    - op: replace
+      path: /spec/target/template/data/PGHOST
+      value: '${postgres_host}'
+    - op: add
+      path: /spec/target/template/data/PGSSLMODE
+      value: require
+- target:
+    kind: NetworkPolicy
+    name: to-postgres
+  patch: |-
+    - op: replace
+      path: /spec/egress/0/to
+      value:
+      - ipBlock:
+          cidr: ${postgres_cidr}

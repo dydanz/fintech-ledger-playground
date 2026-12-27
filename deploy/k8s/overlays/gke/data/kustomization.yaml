@@ -1,0 +1,18 @@
+# The data zone on GKE (plan task K6.4): Kafka on Strimzi, Redis and versitygw,
+# on the cluster's default StorageClass. Postgres is Cloud SQL. The API server
+# listens on 443, not on kind's 6443.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: data
+resources:
+- ../../../data
+components:
+- ../../../components/without-cnpg
+patches:
+- target:
+    kind: NetworkPolicy
+    name: strimzi-to-api-server
+  patch: |-
+    - op: replace
+      path: /spec/egress/0/ports/0/port
+      value: 443

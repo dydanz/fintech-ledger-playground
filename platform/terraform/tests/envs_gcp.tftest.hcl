@@ -20,6 +20,9 @@ mock_provider "google" {
   }
 }
 
+mock_provider "helm" {}
+mock_provider "kubernetes" {}
+
 variables {
   project_id = "ledger-test-project"
 }
@@ -38,6 +41,48 @@ run "gcp_dev" {
     condition     = output.archive_bucket == "ledger-dev-archive-ledger-test-project"
     error_message = "the bucket's name carries the project's, which is unique"
   }
+  assert {
+    condition     = output.flux.host == "https://10.0.0.1" && output.flux.runtime_vars.postgres_cidr == "10.30.0.0/20" && output.flux.runtime_vars.kind_node_cidr == "10.10.0.0/24"
+    error_message = "the NetworkPolicies get the nodes' and Postgres' real ranges"
+  }
+}
+
+# The interface between the two roots: this environment's output is all
+# envs/cloud-flux needs.
+run "gcp_dev_flux" {
+  command = plan
+  module {
+    source = "./envs/cloud-flux"
+  }
+  variables {
+    cluster      = run.gcp_dev.flux
+    runtime_vars = { public_client_cidr = "203.0.113.0/28" }
+  }
+
+  assert {
+    condition     = output.sync.path == "platform/clusters/gke-dev" && output.sync.ref == "refs/heads/main"
+    error_message = "Flux follows this cluster's own folder, on main"
+  }
+  assert {
+    condition = (
+      output.runtime_info.cluster == "gke-dev" &&
+      output.runtime_info.postgres_host == run.gcp_dev.postgres_host &&
+      output.runtime_info.public_client_cidr == "203.0.113.0/28"
+    )
+    error_message = "flux-runtime-info has the environment's values and the operator's"
+  }
+}
+
+run "gcp_dev_public_is_never_open_to_everyone" {
+  command = plan
+  module {
+    source = "./envs/cloud-flux"
+  }
+  variables {
+    cluster      = run.gcp_dev.flux
+    runtime_vars = { public_client_cidr = "0.0.0.0/0" }
+  }
+  expect_failures = [var.runtime_vars]
 }
 
 run "gcp_dev_can_be_taken_down" {

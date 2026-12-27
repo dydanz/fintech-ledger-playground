@@ -1,0 +1,10 @@
+# The zone `edge` without the Gateways' infrastructure (their nodes and load
+# balancers), which configs/<env>/edge adds.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: edge
+resources:
+- namespace.yaml
+- networkpolicies.yaml
+- egress.yaml
+- gateways.yaml

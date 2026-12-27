@@ -1,0 +1,85 @@
+# The data stores, the schema migrations, the core services: the order, the
+# zone tenants they run as (K4.4) and the inline variables are explained in
+# ../local/apps.yaml. Plain Kustomizations, not a ResourceSet: the images are
+# the digests each cluster's images.yaml adds.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: data
+  namespace: data
+spec:
+  serviceAccountName: deployer
+  dependsOn:
+  - name: infra-configs
+    namespace: flux-system
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+    namespace: flux-system
+  path: ./deploy/k8s/overlays/${cloud}/data
+  interval: 10m
+  retryInterval: 1m
+  timeout: 15m
+  prune: true
+  wait: true
+  postBuild:
+    substitute:
+      kind_node_cidr: "${kind_node_cidr}"
+  # Strimzi's own Ready condition, as on the local cluster (K4.1).
+  healthCheckExprs:
+  - apiVersion: kafka.strimzi.io/v1
+    kind: Kafka
+    current: status.observedGeneration == metadata.generation && status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+  - apiVersion: kafka.strimzi.io/v1
+    kind: KafkaTopic
+    current: status.observedGeneration == metadata.generation && status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: migrations
+  namespace: core
+spec:
+  serviceAccountName: deployer
+  dependsOn:
+  - name: data
+    namespace: data
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+    namespace: flux-system
+  path: ./deploy/k8s/overlays/${cloud}/migrations
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  postBuild:
+    substitute:
+      postgres_host: "${postgres_host}"
+      postgres_cidr: "${postgres_cidr}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-core
+  namespace: core
+spec:
+  serviceAccountName: deployer
+  dependsOn:
+  - name: migrations
+    namespace: core
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+    namespace: flux-system
+  path: ./deploy/k8s/overlays/${cloud}/core
+  interval: 10m
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  postBuild:
+    substitute:
+      postgres_host: "${postgres_host}"
+      postgres_cidr: "${postgres_cidr}"

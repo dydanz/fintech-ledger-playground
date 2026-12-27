@@ -1,0 +1,87 @@
+# The operators, Kyverno's policies, the platform config, observability: the
+# order and the reasons are in ../local/infrastructure.yaml. flux-runtime-info
+# has what Terraform knows (envs/cloud-flux).
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-controllers
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./platform/infrastructure/clouds/${cloud}/controllers
+  interval: 1h
+  retryInterval: 1m
+  timeout: 15m
+  prune: true
+  wait: true
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info
+---
+# The signed-image rule stays Deny: these clusters only run GHCR's images.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: policies
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-controllers
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./deploy/k8s/policies/kyverno
+  interval: 1h
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra-configs
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-controllers
+  - name: policies
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./platform/infrastructure/configs/${cloud}
+  interval: 1h
+  retryInterval: 1m
+  # The Gateways are Ready once the cloud has made their load balancers.
+  timeout: 10m
+  prune: true
+  wait: true
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: observability
+  namespace: flux-system
+spec:
+  dependsOn:
+  - name: infra-configs
+  sourceRef:
+    kind: GitRepository
+    name: ledger-app
+  path: ./platform/infrastructure/clouds/${cloud}/observability
+  interval: 1h
+  retryInterval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  postBuild:
+    substituteFrom:
+    - kind: ConfigMap
+      name: flux-runtime-info

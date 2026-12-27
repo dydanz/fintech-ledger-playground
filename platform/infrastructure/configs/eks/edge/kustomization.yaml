@@ -1,0 +1,45 @@
+# The zone `edge` on EKS (../../base/edge) with each Gateway's infrastructure
+# parameters: gateways.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: edge
+resources:
+- ../../base/edge
+- gateways.yaml
+patches:
+- target:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: public
+  patch: |-
+    - op: add
+      path: /spec/infrastructure
+      value:
+        parametersRef: {group: "", kind: ConfigMap, name: gateway-public}
+- target:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: ops
+  patch: |-
+    - op: add
+      path: /spec/infrastructure
+      value:
+        parametersRef: {group: "", kind: ConfigMap, name: gateway-ops}
+- target:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: partner
+  patch: |-
+    - op: add
+      path: /spec/infrastructure
+      value:
+        parametersRef: {group: "", kind: ConfigMap, name: gateway-partner}
+- target:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: egress
+  patch: |-
+    - op: add
+      path: /spec/infrastructure
+      value:
+        parametersRef: {group: "", kind: ConfigMap, name: gateway-dmz}

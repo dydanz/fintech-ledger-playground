@@ -194,6 +194,8 @@ Limits: no internal versus external load balancer, no Service annotations, and t
 | `ops` | ledger-console | `localhost` | Internal load balancer, reached over VPN or IAP |
 | `partner` | bank-middleware-c `/callbacks/bank-c` only | `localhost` | External, source-allowlisted to the bank |
 
+*(plan, K6.4)* On GKE and EKS the Gateways stay Istio's, for the same reason as locally: the provider's own Gateway controllers aren't in the mesh. What changes is the Service in front of each: a network load balancer (GKE's own; on EKS the AWS Load Balancer Controller's NLB, straight to the pods), internal for `ops`, and open to one address range each for `public` and `partner`. `public` isn't open to the world while its listener is plain HTTP: that takes a hostname and a certificate, which these environments don't have.
+
 `partner` exists because bank C calls back into the platform: inbound partner traffic enters through the DMZ like any other, never straight into the money-out namespace.
 
 ### 5.5 Inner loop
@@ -284,6 +286,11 @@ Not used:
 ### 6.5 What mocks can't prove
 
 The first real apply will surface what no mock knows: APIs not enabled, quotas, organisation policies, IAM propagation delays, provider defaults that differ from the docs. Phase 7 budgets the first cloud day for exactly these.
+
+*(plan, K6.4)* The manifests have theirs. Rendered and checked against schemas only, to look at first on the first cluster:
+- **GKE:** whether Dataplane V2 lets a pod reach the API server through a NetworkPolicy that names the nodes' range; whether the control plane reaches the operators' admission webhooks, whose ports GKE's own firewall rule doesn't open; Istio's CNI plugin next to Google's.
+- **EKS:** whether the VPC CNI applies the edge NetworkPolicies to traffic that a load balancer sends straight to a pod; the order in which the Gateway API's CRDs and istiod arrive.
+- **Both:** the managed Postgres' certificate isn't verified (`sslmode=require`); how long a Gateway waits for its load balancer.
 
 ## 7. GitOps
 
@@ -672,7 +679,7 @@ The cloud workflows exist from phase 6 but stay off behind a repository variable
 | Cluster | kind | Standard, zonal (Q11) | Managed node groups |
 | Zone nodes | kind workers | Node pools, network tags | Node groups, subnets, security groups |
 | NetworkPolicy | kindnet (or Cilium) | Dataplane V2 | VPC CNI network policy |
-| Gateways | `cloud-provider-kind` | GKE Gateway: external for `public`, internal for `ops`, external with a Cloud Armor source allowlist for `partner` | AWS Load Balancer Controller Gateway API: internet-facing for `public` and `partner` (source-restricted), internal for `ops` |
+| Gateways | Istio, behind `cloud-provider-kind`'s load balancers | Istio, behind Google's network load balancers: external and source-restricted for `public` and `partner`, internal for `ops` *(plan, K6.4: §5.4)* | Istio, behind Network Load Balancers (AWS Load Balancer Controller): internet-facing and source-restricted for `public` and `partner`, internal for `ops` *(plan, K6.4)* |
 | Secrets | ESO `fake` | Secret Manager + Workload Identity | Secrets Manager + Pod Identity |
 | Postgres | CNPG | Cloud SQL or CNPG (Q4) | RDS or CNPG (Q4) |
 | Redis | StatefulSet | StatefulSet (§16 R3) | StatefulSet or ElastiCache (§16 R3) |
@@ -682,6 +689,11 @@ The cloud workflows exist from phase 6 but stay off behind a repository variable
 | CI identity | none | Workload Identity Federation | IAM OIDC role |
 | GitOps | Flux | Flux | Flux (managed Argo CD as the alternative) |
 | Region | none | `asia-southeast2` (Jakarta) | `ap-southeast-3` (Jakarta) |
+
+*(plan, K6.4)* What differs between the local cluster and a cloud one, as `scripts/k8s/cloud.py` holds it (anything else fails `make k8s-lint`):
+- **P3's list:** the Gateways' load balancers, the secret store, and Postgres' address, with the CloudNativePG objects gone. Workload-identity annotations aren't needed: both clouds bind the ServiceAccounts by name, in Terraform.
+- **What only the laptop has:** one replica each, the load test's clients, and the data stores' host ports.
+- **What the cluster itself is:** the API server's port in the NetworkPolicies, Istio told that it runs on GKE, and on EKS the Gateway API's CRDs and the AWS Load Balancer Controller, which kind and GKE bring.
 
 **Cost (checked 2026-12-13; prices change).**
 - **GKE:** the free tier gives each billing account $74.40 of credit a month, which covers the management fee of one Autopilot or zonal Standard cluster. It doesn't cover compute or regional clusters. New Google Cloud customers also get $300 in credits.

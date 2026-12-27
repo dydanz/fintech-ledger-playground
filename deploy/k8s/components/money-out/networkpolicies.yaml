@@ -184,7 +184,7 @@ spec:
 # The only way out (TRD §11.4): the bank middlewares -> the banks, which are
 # on the partner network (K5.3), through the egress gateway: edge's waypoint
 # `egress` on HBONE's port 15008. ztunnel sends a call to a bank's
-# ServiceEntry there (platform/infrastructure/configs/local/edge/egress.yaml);
+# ServiceEntry there (platform/infrastructure/configs/base/edge/egress.yaml);
 # the app nodes have no route to the partner network itself.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

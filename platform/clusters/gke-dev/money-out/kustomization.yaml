@@ -1,0 +1,8 @@
+# The money-out component on gke-dev. Off: ../kustomization.yaml doesn't list
+# this folder (../../cloud/money-out has what it takes to turn it on).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../cloud/money-out
+patches:
+- path: images.yaml

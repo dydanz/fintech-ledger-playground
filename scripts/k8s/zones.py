@@ -2,8 +2,8 @@
 """Zones in the rendered manifests (TRD §5.2, §11.2, §12.5; plan task K4.1).
 
 Over every overlay of deploy/k8s/overlays/*/* and the platform folders that
-hold zone namespaces (platform/infrastructure/observability, configs/local,
-and from K4.4 platform/clusters/local/tenants, which owns the app zones'):
+hold zone namespaces (platform/infrastructure/observability, configs/*, and
+from K4.4 platform/clusters/local/tenants, which owns the app zones'):
 
 1. Each zone namespace (edge, core, money-out, data, observability; the
    bank simulators left the cluster for the partner network in K5.3) is declared by
@@ -39,6 +39,7 @@ DATA = {"data"}
 ZONES = {"edge"} | APP | DATA
 PSA = {f"pod-security.kubernetes.io/{m}": "restricted" for m in ("enforce", "warn", "audit")}
 PLATFORM = ["platform/infrastructure/observability", "platform/infrastructure/configs/local",
+            "platform/infrastructure/configs/gke", "platform/infrastructure/configs/eks",
             "platform/clusters/local/tenants"]
 KPS = {  # value path in the kube-prometheus-stack HelmRelease -> what it places
     ("prometheusOperator", "nodeSelector"): "the operator",
