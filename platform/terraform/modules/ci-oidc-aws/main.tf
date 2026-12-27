@@ -23,7 +23,7 @@ locals {
 
   policies = merge([
     for name, w in var.workflows : {
-      for arn in w.policy_arns : "${name} ${arn}" => { workflow = name, arn = arn }
+      for label, arn in w.policies : "${name} ${label}" => { workflow = name, arn = arn }
     }
   ]...)
 }

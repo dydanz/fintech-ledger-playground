@@ -62,10 +62,10 @@ variable "environment" {
 }
 
 variable "workflows" {
-  description = "One entry per workflow that needs the cloud: its `name:` and the IAM policies it gets. The key names its role."
+  description = "One entry per workflow that needs the cloud: its `name:` and the IAM policies it gets, label => ARN (an ARN of a policy made in the same run isn't known yet; its label is). The key names its role."
   type = map(object({
-    name        = string
-    policy_arns = set(string)
+    name     = string
+    policies = map(string)
   }))
 
   validation {
@@ -77,7 +77,7 @@ variable "workflows" {
     error_message = "workflows: each workflow once."
   }
   validation {
-    condition     = alltrue([for a in flatten([for w in values(var.workflows) : tolist(w.policy_arns)]) : !can(regex("/(AdministratorAccess|PowerUserAccess|IAMFullAccess)$", a))])
+    condition     = alltrue([for a in flatten([for w in values(var.workflows) : values(w.policies)]) : !can(regex("/(AdministratorAccess|PowerUserAccess|IAMFullAccess)$", a))])
     error_message = "workflows: name the policies a workflow needs, never AdministratorAccess, PowerUserAccess or IAMFullAccess."
   }
 }

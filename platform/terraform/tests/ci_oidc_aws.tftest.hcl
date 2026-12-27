@@ -12,8 +12,8 @@ variables {
   repository_id       = "1446477913"
   repository_owner_id = "1852596"
   workflows = {
-    apply = { name = "cloud-plan-apply", policy_arns = ["arn:aws:iam::aws:policy/AmazonEC2FullAccess", "arn:aws:iam::aws:policy/AmazonRDSFullAccess"] }
-    drift = { name = "drift", policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"] }
+    apply = { name = "cloud-plan-apply", policies = { ec2 = "arn:aws:iam::aws:policy/AmazonEC2FullAccess", rds = "arn:aws:iam::aws:policy/AmazonRDSFullAccess" } }
+    drift = { name = "drift", policies = { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" } }
   }
 }
 
@@ -85,7 +85,7 @@ run "administrator_refused" {
     source = "./modules/ci-oidc-aws"
   }
   variables {
-    workflows = { apply = { name = "cloud-plan-apply", policy_arns = ["arn:aws:iam::aws:policy/AdministratorAccess"] } }
+    workflows = { apply = { name = "cloud-plan-apply", policies = { admin = "arn:aws:iam::aws:policy/AdministratorAccess" } } }
   }
   expect_failures = [var.workflows]
 }
