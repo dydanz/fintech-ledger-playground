@@ -38,7 +38,7 @@ type Objects interface {
 type S3Config struct {
 	BucketURI     string // s3://bucket[/prefix]
 	Endpoint      string // host:port
-	AccessKey     string
+	AccessKey     string // empty with SecretKey: the pod's cloud identity (EKS Pod Identity)
 	SecretKey     string
 	Region        string
 	Secure        bool // https
@@ -61,8 +61,14 @@ func NewS3(cfg S3Config) (*S3, error) {
 	if err != nil || u.Scheme != "s3" || u.Host == "" {
 		return nil, fmt.Errorf("ARCHIVE_BUCKET_URI must look like s3://bucket[/prefix], got %q", cfg.BucketURI)
 	}
-	c, err := minio.New(cfg.Endpoint, &minio.Options{
-		Creds: credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""), Secure: cfg.Secure, Region: cfg.Region})
+	creds := credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, "")
+	if cfg.AccessKey == "" && cfg.SecretKey == "" {
+		// Short-lived credentials from the pod's identity agent, fetched on the
+		// first request and again before they expire. config refuses this
+		// without a pod identity, where the client would try the node's role.
+		creds = credentials.NewIAM("")
+	}
+	c, err := minio.New(cfg.Endpoint, &minio.Options{Creds: creds, Secure: cfg.Secure, Region: cfg.Region})
 	if err != nil {
 		return nil, fmt.Errorf("archive store: %w", err)
 	}
