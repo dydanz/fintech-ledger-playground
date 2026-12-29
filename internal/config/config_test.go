@@ -250,6 +250,49 @@ func TestLoadWorkerArchive(t *testing.T) {
 	}
 }
 
+// The archiver signs in with an access key, or with the pod's cloud identity
+// when there is none; half a key, or neither, is refused at startup.
+func TestLoadWorkerArchiveCredentials(t *testing.T) {
+	const uri, tokenFile = "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE"
+	const access, secret = "ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY"
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string // part of the error; empty: accepted
+	}{
+		"access key":                   {map[string]string{access: "ak", secret: "sk-value"}, ""},
+		"pod identity":                 {map[string]string{uri: "http://169.254.170.23/v1/credentials", tokenFile: "/t"}, ""},
+		"access key on a pod with one": {map[string]string{access: "ak", secret: "sk-value", uri: "http://169.254.170.23/v1/credentials", tokenFile: "/t"}, ""},
+		"neither":                      {nil, "or a pod with a cloud identity"},
+		"identity without its token":   {map[string]string{uri: "http://169.254.170.23/v1/credentials"}, "or a pod with a cloud identity"},
+		"identity without its address": {map[string]string{tokenFile: "/t"}, "or a pod with a cloud identity"},
+		"only the access key":          {map[string]string{access: "ak", uri: "http://169.254.170.23/v1/credentials", tokenFile: "/t"}, "go together"},
+		"only the secret key":          {map[string]string{secret: "sk-value", uri: "http://169.254.170.23/v1/credentials", tokenFile: "/t"}, "go together"},
+		"no endpoint":                  {map[string]string{access: "ak", secret: "sk-value", "ARCHIVE_S3_ENDPOINT": ""}, "needs ARCHIVE_S3_ENDPOINT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, k := range []string{uri, tokenFile, access, secret} {
+				t.Setenv(k, "")
+			}
+			t.Setenv("DATABASE_URL", "postgres://x")
+			t.Setenv("ARCHIVE_BUCKET_URI", "s3://b")
+			t.Setenv("ARCHIVE_S3_ENDPOINT", "s3.example:443")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.LoadWorker()
+			if tc.want == "" {
+				if err != nil || cfg.Archive.AccessKey != tc.env[access] || cfg.Archive.SecretKey != tc.env[secret] {
+					t.Fatalf("config = %+v, %v", cfg.Archive, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "sk-value") {
+				t.Fatalf("err = %v, want one with %q and no key value", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadConsole(t *testing.T) {
 	for _, k := range []string{"SERVICE_NAME", "CONSOLE_HTTP_ADDR", "CONSOLE_WEB_DIR", "CONSOLE_AUTH_API_URL", "CONSOLE_LEDGER_API_URL", "CONSOLE_DEMO_ACTIONS", "CONSOLE_ONBOARDING_TOKEN", "CONSOLE_PAYMENTS_TOKEN", "CONSOLE_READ_TOKEN", "CONSOLE_LOKI_URL", "CONSOLE_GRAFANA_URL", "CONSOLE_ALLOWED_HOSTS", "LOG_LEVEL", "SHUTDOWN_TIMEOUT", "TRUSTED_PROXIES"} {
 		t.Setenv(k, "")
