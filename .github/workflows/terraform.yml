@@ -49,6 +49,8 @@ jobs:
 
     - name: make tf-check
       working-directory: platform
+      env:
+        GITHUB_TOKEN: ${{ github.token }} # tflint --init reads the ruleset's release
       run: mise exec -- make -C .. tf-check
 
   # The kind-cluster module for real (plan K2.2): apply, check, destroy,

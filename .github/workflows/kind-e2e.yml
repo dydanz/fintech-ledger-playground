@@ -32,6 +32,11 @@ on:
     - platform/infrastructure/**
     - platform/clusters/local/**
     - platform/terraform/modules/**
+    # the cloud modules (K6) touch no kind cluster; terraform.yml tests them
+    - '!platform/terraform/modules/*-gcp/**'
+    - '!platform/terraform/modules/*-aws/**'
+    - '!platform/terraform/modules/gke-cluster/**'
+    - '!platform/terraform/modules/eks-cluster/**'
     - platform/terraform/envs/local/**
     - platform/mise.toml
     - Dockerfile*

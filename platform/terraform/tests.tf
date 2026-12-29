@@ -27,5 +27,9 @@ terraform {
       source  = "hashicorp/kubernetes"
       version = "~> 3.6"
     }
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.12"
+    }
   }
 }
