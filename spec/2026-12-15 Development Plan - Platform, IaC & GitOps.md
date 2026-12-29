@@ -574,6 +574,8 @@ Same shape: `network-aws`, `eks-cluster` (wraps `terraform-aws-modules/eks`; nod
 
 **Files:** `platform/terraform/envs/bootstrap-gcp`, `envs/bootstrap-aws` (state bucket, versioned, and the CI identity; local state, applied once by hand in K7); `envs/gcp-dev`, `envs/aws-dev` (GCS / S3 backends with partial configuration, so CI runs `init -backend=false` and `validate`; regions Jakarta, Q12). Commit `feat(terraform): cloud environments and state bootstrap`.
 
+*(plan, K6.3, as built: TRD §6.3 has the choices. `modules/app-env` is new: the services' secrets, random and ephemeral, with the keys `scripts/k8s/secret-classes.py` compares with the local store's. Flux isn't in `gcp-dev` or `aws-dev`, since CI applies them; its own root comes with the cluster definitions in K6.4. `tests/envs_gcp` and `tests/envs_aws` plan the four new roots whole.)*
+
 #### Task K6.4: `gke` and `eks` overlays and clusters
 
 **Files:** `deploy/k8s/overlays/{gke,eks}/` (GatewayClass and Gateway annotations: external `public`, internal `ops`, source-allowlisted `partner`; workload-identity annotations on the ServiceAccounts of ledger-worker, ESO and CNPG backups; Postgres endpoints for Cloud SQL / RDS per Q4; `ARCHIVE_CREATE_BUCKET=false`); `platform/infrastructure/configs/{gke,eks}/` (`ClusterSecretStore` for Secret Manager / Secrets Manager), `platform/clusters/gke-dev/`, `platform/clusters/eks-dev/` (image digests pinned in each, changed only by PR).

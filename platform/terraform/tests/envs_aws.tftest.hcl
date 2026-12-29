@@ -1,0 +1,97 @@
+# Plan task K6.3: the AWS environment and its bootstrap, planned whole with
+# mock providers on every PR (no AWS account), so a change to a module that
+# breaks the environment shows on the PR that makes it.
+
+mock_provider "aws" {
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
+  }
+  mock_resource "aws_iam_policy" {
+    defaults = { arn = "arn:aws:iam::123456789012:policy/mock" }
+  }
+  mock_resource "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
+  }
+  mock_resource "aws_eks_cluster" {
+    defaults = {
+      certificate_authority = [{ data = "bW9jaw==" }]
+      vpc_config            = { cluster_security_group_id = "sg-cluster" }
+    }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::mock" }
+  }
+  mock_resource "aws_secretsmanager_secret" {
+    defaults = { arn = "arn:aws:secretsmanager:ap-southeast-3:123456789012:secret:mock" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws", dns_suffix = "amazonaws.com" }
+  }
+}
+
+variables {
+  account_id = "123456789012"
+}
+
+run "aws_dev" {
+  command = apply # against the mock provider: nothing is created
+  module {
+    source = "./envs/aws-dev"
+  }
+  variables {
+    admin_principal_arns = { operator = "arn:aws:iam::123456789012:role/admin" }
+  }
+
+  assert {
+    condition     = output.cluster.name == "ledger-dev" && output.cluster.region == "ap-southeast-3"
+    error_message = "one cluster, in Jakarta (Q12)"
+  }
+  assert {
+    condition     = output.archive_bucket == "ledger-dev-archive-123456789012"
+    error_message = "the bucket's name carries the account's, which is unique"
+  }
+}
+
+run "aws_dev_can_be_taken_down" {
+  command = plan
+  module {
+    source = "./envs/aws-dev"
+  }
+  variables {
+    admin_principal_arns = { operator = "arn:aws:iam::123456789012:role/admin" }
+    deletion_protection  = false
+  }
+}
+
+run "bootstrap_aws" {
+  command = apply # against the mock provider: nothing is created
+  module {
+    source = "./envs/bootstrap-aws"
+  }
+
+  assert {
+    condition     = aws_s3_bucket_versioning.state.versioning_configuration[0].status == "Enabled" && aws_s3_bucket_public_access_block.state.restrict_public_buckets && !aws_s3_bucket.state.force_destroy
+    error_message = "the state is versioned, private and not deleted with the bucket"
+  }
+  assert {
+    condition     = toset(keys(output.role_arns)) == toset(["apply", "destroy", "drift"]) && local.workflows.drift.policies == { read = "arn:aws:iam::aws:policy/ReadOnlyAccess" }
+    error_message = "an identity per cloud workflow; drift only reads"
+  }
+  assert {
+    condition = alltrue([for s in jsondecode(aws_iam_policy.manage.policy)["Statement"] :
+    s["Effect"] == "Deny" || !contains(s["Resource"], "*") || alltrue([for a in s["Action"] : can(regex(":(Describe|List)", a))])])
+    error_message = "beyond EC2 and RDS, CI changes this environment's own resources, by name"
+  }
+  assert {
+    condition = one([for s in jsondecode(aws_iam_policy.manage.policy)["Statement"] : s["Resource"] if s["Effect"] == "Deny"]) == [
+      "arn:aws:iam::123456789012:role/ledger-dev-ci-*", "arn:aws:iam::123456789012:policy/ledger-dev-ci-*",
+    ]
+    error_message = "CI can't change its own roles"
+  }
+}

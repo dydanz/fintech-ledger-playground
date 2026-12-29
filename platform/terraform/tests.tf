@@ -27,6 +27,10 @@ terraform {
       source  = "hashicorp/kubernetes"
       version = "~> 3.6"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.9"
+    }
     google = {
       source  = "hashicorp/google"
       version = "~> 8.12"
