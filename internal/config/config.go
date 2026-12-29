@@ -250,7 +250,7 @@ type ArchiveConfig struct {
 	HoldAll       bool          // LEDGER_LEGAL_HOLD=*
 	Hold          []string      // LEDGER_LEGAL_HOLD account ids
 	Endpoint      string        // ARCHIVE_S3_ENDPOINT, host:port
-	AccessKey     string        // ARCHIVE_S3_ACCESS_KEY
+	AccessKey     string        // ARCHIVE_S3_ACCESS_KEY; empty with SecretKey: the pod's cloud identity
 	SecretKey     string        // ARCHIVE_S3_SECRET_KEY
 	Region        string        // ARCHIVE_S3_REGION
 	Secure        bool          // ARCHIVE_S3_SECURE (https)
@@ -562,10 +562,26 @@ func loadArchive(after time.Duration) (ArchiveConfig, error) {
 		errs = append(errs, errors.New("ARCHIVE_RETENTION_DAYS must be a positive number of days"))
 	}
 	a.RetentionDays = uint(max(days, 0))
-	if a.BucketURI != "" && (a.Endpoint == "" || a.AccessKey == "" || a.SecretKey == "") {
-		errs = append(errs, errors.New("ARCHIVE_BUCKET_URI needs ARCHIVE_S3_ENDPOINT, ARCHIVE_S3_ACCESS_KEY and ARCHIVE_S3_SECRET_KEY"))
+	if a.BucketURI != "" {
+		if a.Endpoint == "" {
+			errs = append(errs, errors.New("ARCHIVE_BUCKET_URI needs ARCHIVE_S3_ENDPOINT"))
+		}
+		switch {
+		case (a.AccessKey == "") != (a.SecretKey == ""):
+			errs = append(errs, errors.New("ARCHIVE_S3_ACCESS_KEY and ARCHIVE_S3_SECRET_KEY go together: set both, or neither for the pod's cloud identity"))
+		case a.AccessKey == "" && !podIdentity():
+			errs = append(errs, errors.New("ARCHIVE_BUCKET_URI needs ARCHIVE_S3_ACCESS_KEY and ARCHIVE_S3_SECRET_KEY, or a pod with a cloud identity (EKS Pod Identity)"))
+		}
 	}
 	return a, errors.Join(errs...)
+}
+
+// podIdentity reports whether this pod has an EKS Pod Identity: EKS sets both
+// variables on a pod whose ServiceAccount has a role. Without this check a
+// forgotten access key would send the S3 client to the node's metadata
+// server, and it would archive as the node's role.
+func podIdentity() bool {
+	return os.Getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI") != "" && os.Getenv("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE") != ""
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
