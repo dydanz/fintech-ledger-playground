@@ -9,6 +9,12 @@ mock_provider "aws" {
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::ledger-test-archive" }
   }
+  mock_resource "aws_vpc_endpoint" {
+    defaults = { dns_entry = [{ dns_name = "*.vpce-0mock-abcd.s3.ap-southeast-3.vpce.amazonaws.com", hosted_zone_id = "Z0MOCK" }] }
+  }
+  mock_resource "aws_security_group" {
+    defaults = { id = "sg-mock" }
+  }
   mock_resource "aws_secretsmanager_secret" {
     defaults = { arn = "arn:aws:secretsmanager:ap-southeast-3:123456789012:secret:mock" }
   }
@@ -16,6 +22,7 @@ mock_provider "aws" {
 
 variables {
   name                  = "ledger-test"
+  region                = "ap-southeast-3"
   cluster_name          = "ledger-test"
   vpc_id                = "vpc-test"
   subnet_ids            = ["subnet-intra-a", "subnet-intra-b"]
@@ -114,6 +121,38 @@ run "archive_bucket_is_worm" {
       aws_s3_bucket_public_access_block.archive.block_public_policy && aws_s3_bucket_public_access_block.archive.restrict_public_buckets
     )
     error_message = "the archive can't be made public, by a bucket policy or an object's ACL"
+  }
+}
+
+run "archive_reached_inside_the_vpc" {
+  command = apply # against the mock provider, for the ARNs and the name: nothing is created
+  module {
+    source = "./modules/data-aws"
+  }
+
+  assert {
+    condition = (
+      aws_vpc_endpoint.archive.vpc_endpoint_type == "Interface" && aws_vpc_endpoint.archive.service_name == "com.amazonaws.ap-southeast-3.s3" &&
+      toset(aws_vpc_endpoint.archive.subnet_ids) == toset(["subnet-intra-a", "subnet-intra-b"]) && aws_vpc_endpoint.archive.private_dns_enabled == false
+    )
+    error_message = "S3 has an address in the subnets with no route out, under its own name only"
+  }
+  assert {
+    condition = (
+      toset(aws_vpc_endpoint.archive.security_group_ids) == toset([aws_security_group.archive_endpoint.id]) &&
+      aws_vpc_security_group_ingress_rule.archive_from_app.referenced_security_group_id == "sg-app" &&
+      aws_vpc_security_group_ingress_rule.archive_from_app.cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.archive_from_app.from_port == 443 && aws_vpc_security_group_ingress_rule.archive_from_app.to_port == 443
+    )
+    error_message = "the app zone reaches the endpoint on 443, and nothing else does"
+  }
+  assert {
+    condition     = toset(flatten([for s in jsondecode(aws_vpc_endpoint.archive.policy)["Statement"] : s["Resource"]])) == toset(["arn:aws:s3:::ledger-test-archive", "arn:aws:s3:::ledger-test-archive/*"])
+    error_message = "the endpoint leads to the archive bucket and no other"
+  }
+  assert {
+    condition     = output.archive_endpoint == "bucket.vpce-0mock-abcd.s3.ap-southeast-3.vpce.amazonaws.com"
+    error_message = "the name S3 answers bucket requests at, which minio-go knows as AWS' (internal/archive)"
   }
 }
 

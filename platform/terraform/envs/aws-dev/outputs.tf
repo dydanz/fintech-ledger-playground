@@ -26,12 +26,15 @@ output "flux" {
     }
 
     runtime_vars = {
-      aws_region     = local.region
-      cluster_name   = module.cluster.name
-      kind_node_cidr = module.network.vpc_cidr # the nodes', whatever the name says
-      postgres_cidr  = module.network.intra_cidr
-      postgres_host  = module.data.postgres_host
-      vpc_id         = module.network.vpc_id
+      archive_bucket   = module.data.archive_bucket
+      archive_cidr     = module.network.intra_cidr
+      archive_endpoint = module.data.archive_endpoint
+      aws_region       = local.region
+      cluster_name     = module.cluster.name
+      kind_node_cidr   = module.network.vpc_cidr # the nodes', whatever the name says
+      postgres_cidr    = module.network.intra_cidr
+      postgres_host    = module.data.postgres_host
+      vpc_id           = module.network.vpc_id
     }
   }
 }

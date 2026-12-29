@@ -8,6 +8,13 @@ output "archive_bucket" {
   value       = aws_s3_bucket.archive.bucket
 }
 
+output "archive_endpoint" {
+  description = "The archive bucket's S3 host inside the VPC (ARCHIVE_S3_ENDPOINT)."
+  # AWS lists the regional name first, as *.vpce-…; `bucket` is the label for
+  # requests about buckets and objects.
+  value = replace(aws_vpc_endpoint.archive.dns_entry[0].dns_name, "/^\\*/", "bucket")
+}
+
 output "secret_names" {
   description = "The secrets External Secrets reads, by the key the ExternalSecrets use."
   value       = { for k, s in aws_secretsmanager_secret.this : k => s.name }

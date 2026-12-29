@@ -2,6 +2,11 @@
 # Kustomization (platform/clusters/eks-dev), which pins each image to a digest:
 # the tags here only keep the overlay valid without it. The base's replicas
 # and PodDisruptionBudgets stand.
+#
+# The ledger archive is the S3 bucket Terraform made with its lock, not
+# versitygw: ledger-worker signs in with its Pod Identity (no access key, in
+# no Secret) and reaches S3 at an endpoint inside the VPC. Flux substitutes
+# archive_* and aws_region (../../../../../platform/clusters/eks-dev).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: core
@@ -9,6 +14,63 @@ resources:
 - ../../../base
 components:
 - ../../../components/managed-postgres
+patches:
+- target:
+    kind: ConfigMap
+    name: ledger-worker
+  patch: |-
+    - op: replace
+      path: /data/ARCHIVE_BUCKET_URI
+      value: s3://${archive_bucket}
+    - op: replace
+      path: /data/ARCHIVE_S3_ENDPOINT
+      value: ${archive_endpoint}
+    - op: add
+      path: /data/ARCHIVE_S3_REGION
+      value: ${aws_region}
+    - op: replace
+      path: /data/ARCHIVE_S3_SECURE
+      value: 'true'
+    - op: replace
+      path: /data/ARCHIVE_CREATE_BUCKET
+      value: 'false'
+    - op: remove
+      path: /data/ARCHIVE_RETENTION_DAYS
+- target:
+    kind: ExternalSecret
+    name: ledger-worker
+  patch: |-
+    - op: remove
+      path: /spec/target/template/data/ARCHIVE_S3_ACCESS_KEY
+    - op: remove
+      path: /spec/target/template/data/ARCHIVE_S3_SECRET_KEY
+    - op: test
+      path: /spec/data/4/secretKey
+      value: ARCHIVE_S3_SECRET_KEY
+    - op: remove
+      path: /spec/data/4
+    - op: test
+      path: /spec/data/3/secretKey
+      value: ARCHIVE_S3_ACCESS_KEY
+    - op: remove
+      path: /spec/data/3
+# The Pod Identity Agent, on the node, and S3's endpoint. The API server's
+# addresses are in archive_cidr too; ledger-worker has no token for it.
+- target:
+    kind: NetworkPolicy
+    name: ledger-worker-to-archive-store
+  patch: |-
+    - op: replace
+      path: /spec/egress
+      value:
+      - to:
+        - ipBlock: {cidr: 169.254.170.23/32}
+        ports:
+        - {port: 80, protocol: TCP}
+      - to:
+        - ipBlock: {cidr: "${archive_cidr}"}
+        ports:
+        - {port: 443, protocol: TCP}
 images:
 - name: ghcr.io/dydanz/iam-api
   newTag: main
