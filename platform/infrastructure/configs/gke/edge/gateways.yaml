@@ -1,0 +1,94 @@
+# What istiod merges into each Gateway's Deployment and Service on GKE (TRD
+# §5.4, plan task K6.4). The pods run on the dmz nodes everywhere; the load
+# balancers are Google's network load balancers:
+# - public, partner: external, and open to one address range each
+#   (public_client_cidr and partner_cidr; the default is TEST-NET-1,
+#   which is nobody). The listeners are plain HTTP until the environment has
+#   a hostname and a certificate, so `public` isn't open to the world either;
+# - ops: internal, reachable from the VPC only.
+# externalTrafficPolicy Local keeps the client's address, which the edge
+# NetworkPolicies then check once more (networkpolicies.yaml).
+#
+# gateway-dmz is the egress waypoint's: a node, no load balancer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-dmz
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-public
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    spec:
+      externalTrafficPolicy: Local
+      loadBalancerSourceRanges: ["${public_client_cidr:=192.0.2.0/24}"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-ops
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    metadata:
+      annotations:
+        networking.gke.io/load-balancer-type: Internal
+    spec:
+      externalTrafficPolicy: Local
+      loadBalancerSourceRanges: ["${kind_node_cidr}"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-partner
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    spec:
+      externalTrafficPolicy: Local
+      loadBalancerSourceRanges: ["${partner_cidr:=192.0.2.0/24}"]

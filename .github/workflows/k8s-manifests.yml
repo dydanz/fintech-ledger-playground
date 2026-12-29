@@ -18,6 +18,7 @@ on:
     - .env.example
     - platform/terraform/envs/local/seed-secrets.tf
     - platform/terraform/modules/app-env/**
+    - platform/terraform/envs/*/outputs.tf
     - scripts/k8s/**
     - Makefile
     - .github/workflows/k8s-manifests.yml

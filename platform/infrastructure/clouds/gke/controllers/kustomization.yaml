@@ -1,0 +1,30 @@
+# The operators on GKE (plan task K6.4): the same as everywhere
+# (../../../controllers), told that they run on GKE. The Gateway API's CRDs
+# come with the cluster (Terraform: gke-cluster).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../controllers
+patches:
+# Istio's charts put the CNI plugin where GKE's nodes look for it.
+- target:
+    kind: HelmRelease
+    name: istiod|istio-cni|ztunnel
+  patch: |-
+    apiVersion: helm.toolkit.fluxcd.io/v2
+    kind: HelmRelease
+    metadata:
+      name: any
+    spec:
+      values:
+        global:
+          platform: gke
+# The API server listens on 443, not on kind's 6443.
+- target:
+    kind: NetworkPolicy
+    name: to-api-server
+    namespace: istio-system
+  patch: |-
+    - op: replace
+      path: /spec/egress/0/ports/0/port
+      value: 443

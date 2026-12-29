@@ -1,8 +1,12 @@
 # What every cluster gets after the controllers and before the data stores
-# (TRD §7.3 `infra-configs`): the Gateways now; the secret store comes with
-# K3.3. An environment's folder (configs/<env>) adds its namespaces and what
-# differs there, such as the GatewayClass.
+# (TRD §7.3 `infra-configs`), the same everywhere (TRD §3 P3):
+# - edge/: the zone `edge`: its namespace, the Gateways, the egress gateway
+#   and their NetworkPolicies;
+# - mesh/: mutual TLS for the whole mesh and the waypoints.
+# An environment's folder (configs/<env>) adds what differs there: the secret
+# store, and what is in front of each Gateway.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- gateways.yaml
+- edge
+- mesh

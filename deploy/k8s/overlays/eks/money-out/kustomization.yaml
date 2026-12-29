@@ -1,0 +1,32 @@
+# The money-out component on EKS (plan task K6.4). platform/clusters/eks-dev
+# doesn't apply it: it needs banks to call, and the simulators are
+# containers beside the kind cluster (K5.3). It is here so that it keeps
+# building. Bank C calls back through the Gateway `partner`, at the address
+# of its load balancer (partner_host).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: money-out
+components:
+- ../../../components/money-out
+- ../../../components/managed-postgres
+images:
+- name: ghcr.io/dydanz/money-out-middleware
+  newTag: main
+- name: ghcr.io/dydanz/payout-adapter
+  newTag: main
+- name: ghcr.io/dydanz/bank-middleware-a
+  newTag: main
+- name: ghcr.io/dydanz/bank-middleware-b
+  newTag: main
+- name: ghcr.io/dydanz/bank-middleware-c
+  newTag: main
+- name: ghcr.io/dydanz/bank-middleware-d
+  newTag: main
+patches:
+- target:
+    kind: ConfigMap
+    name: bank-middleware-c
+  patch: |-
+    - op: replace
+      path: /data/BANK_C_CALLBACK_BASE_URL
+      value: http://${partner_host}/callbacks/bank-c

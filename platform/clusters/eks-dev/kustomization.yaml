@@ -1,0 +1,28 @@
+# What Flux applies on eks-dev, the cluster of platform/terraform/envs/aws-dev
+# (the FluxInstance's sync path; plan task K6.4): Flux itself, and what every
+# cloud cluster runs (../cloud) at the digests in images.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- flux-system/flux-instance.yaml
+- ../cloud
+patches:
+- path: images.yaml
+# The archive is S3 on this cloud only (deploy/k8s/overlays/eks/core).
+- target:
+    group: kustomize.toolkit.fluxcd.io
+    kind: Kustomization
+    name: apps-core
+  patch: |-
+    - op: add
+      path: /spec/postBuild/substitute/archive_bucket
+      value: "${archive_bucket}"
+    - op: add
+      path: /spec/postBuild/substitute/archive_cidr
+      value: "${archive_cidr}"
+    - op: add
+      path: /spec/postBuild/substitute/archive_endpoint
+      value: "${archive_endpoint}"
+    - op: add
+      path: /spec/postBuild/substitute/aws_region
+      value: "${aws_region}"

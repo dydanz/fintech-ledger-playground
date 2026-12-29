@@ -27,3 +27,8 @@ output "nat_public_ip" {
   description = "The address the environment calls the banks from: what a bank would put on its allowlist."
   value       = aws_eip.nat.public_ip
 }
+
+output "intra_cidr" {
+  description = "The intra subnets' addresses, both of them (two adjacent /24s): where RDS is, for the NetworkPolicies."
+  value       = cidrsubnet(var.vpc_cidr, 7, 34)
+}

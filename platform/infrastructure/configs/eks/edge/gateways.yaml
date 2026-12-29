@@ -1,0 +1,105 @@
+# What istiod merges into each Gateway's Deployment and Service on EKS (TRD
+# §5.4, plan task K6.4). The pods run on the dmz nodes everywhere; the load
+# balancers are Network Load Balancers, made by the AWS Load Balancer
+# Controller (clouds/eks/controllers), which sends straight to the pods:
+# - public, partner: internet-facing, and open to one address range each
+#   (public_client_cidr and partner_cidr; the default is TEST-NET-1,
+#   which is nobody). The listeners are plain HTTP until the environment has
+#   a hostname and a certificate, so `public` isn't open to the world either;
+# - ops: internal, reachable from the VPC only.
+# To the pods the traffic comes from the load balancer's own address in the
+# VPC, so the ranges are checked at the load balancer's security group, and
+# the edge NetworkPolicies let the VPC in.
+#
+# gateway-dmz is the egress waypoint's: a node, no load balancer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-dmz
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-public
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    metadata:
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+        service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    spec:
+      loadBalancerClass: service.k8s.aws/nlb
+      loadBalancerSourceRanges: ["${public_client_cidr:=192.0.2.0/24}"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-ops
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    metadata:
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+        service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    spec:
+      loadBalancerClass: service.k8s.aws/nlb
+      loadBalancerSourceRanges: ["${kind_node_cidr}"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-partner
+data:
+  deployment: |
+    spec:
+      template:
+        spec:
+          nodeSelector:
+            zone: dmz
+          tolerations:
+          - key: zone
+            operator: Equal
+            value: dmz
+            effect: NoSchedule
+  service: |
+    metadata:
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+        service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    spec:
+      loadBalancerClass: service.k8s.aws/nlb
+      loadBalancerSourceRanges: ["${partner_cidr:=192.0.2.0/24}"]

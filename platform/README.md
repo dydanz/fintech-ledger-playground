@@ -10,11 +10,11 @@ platform/
   terraform/
     .tflint.hcl        tflint for every module and environment
     modules/           kind-cluster (K2.2), flux-bootstrap (K2.3), local-secrets (K3.3), partner-banks (K5.3), argocd-bootstrap (K5.7); network-gcp, gke-cluster, data-gcp, ci-oidc-gcp (K6.1); network-aws, eks-cluster, data-aws, ci-oidc-aws (K6.2); app-env (K6.3)
-    envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp, bootstrap-aws, gcp-dev, aws-dev (K6.3, never applied before K7)
+    envs/              local (K2.4), local-argo (K5.7: Argo CD instead of Flux); bootstrap-gcp, bootstrap-aws, gcp-dev, aws-dev (K6.3) and cloud-flux (K6.4), never applied before K7
     tests/             *.tftest.hcl, mock providers, run from platform/terraform (tests.tf maps the providers)
       integration/     roots applied for real by scripts/tf/*-it.sh
-  clusters/            local (K2.3), gke-dev, eks-dev: what Flux syncs; local-argo (K5.7): what Argo CD syncs
-  infrastructure/      what Flux installs before the app (K3.1): controllers/ (operators), configs/{base,local}/ (Gateways, the secret store)
+  clusters/            local (K2.3), gke-dev, eks-dev (K6.4, on cloud/): what Flux syncs; local-argo (K5.7): what Argo CD syncs
+  infrastructure/      what Flux installs before the app (K3.1): controllers/ (operators), configs/{base,local,gke,eks}/ (Gateways, the secret store), clouds/{gke,eks}/ (what the operators and observability need there, K6.4)
   docs/                argo-vs-flux.md (K5.7)
 ```
 
@@ -50,7 +50,7 @@ The local cluster's secret store (TRD §10, K3.3): what Secret Manager or Secret
 
 ### `modules/partner-banks`
 
-The banks of the local cluster (TRD §11.5, K5.3): one `bank-simulator` container per stub bank contract (a–d) on the partner network at `.11`–`.14`, as a real bank is a host on another network, with its port on `127.0.0.1:18191`–`18194` for the e2e suite and the checks. Their settings are compose's (the credentials from `local-secrets`' dev values); bank A's public key is copied out of the cluster's `money-out-keys` into `.local/kind/partner-keys` (the private half never leaves the cluster). `envs/local` creates them with the money-out component and writes each address into `flux-runtime-info` (`bank_sim_<x>_ip`), the endpoints of the egress gateway's ServiceEntries (`infrastructure/configs/local/edge/egress.yaml`). The image is GHCR's `main` as of the apply, or `bank-simulator:local` when the apps' images are loaded into kind: image automation doesn't follow it, it isn't in the cluster.
+The banks of the local cluster (TRD §11.5, K5.3): one `bank-simulator` container per stub bank contract (a–d) on the partner network at `.11`–`.14`, as a real bank is a host on another network, with its port on `127.0.0.1:18191`–`18194` for the e2e suite and the checks. Their settings are compose's (the credentials from `local-secrets`' dev values); bank A's public key is copied out of the cluster's `money-out-keys` into `.local/kind/partner-keys` (the private half never leaves the cluster). `envs/local` creates them with the money-out component and writes each address into `flux-runtime-info` (`bank_sim_<x>_ip`), the endpoints of the egress gateway's ServiceEntries (`infrastructure/configs/base/edge/egress.yaml`). The image is GHCR's `main` as of the apply, or `bank-simulator:local` when the apps' images are loaded into kind: image automation doesn't follow it, it isn't in the cluster.
 
 ### `modules/argocd-bootstrap` and `envs/local-argo` (K5.7)
 
@@ -80,7 +80,7 @@ Plan-only, as the GCP ones, and the same shape:
 
 - **`network-aws`**: a VPC with a private subnet and a security group per zone, public subnets for the load balancers and one NAT gateway, and subnets with no route out for the control plane's interfaces and RDS. The nodes use one availability zone unless `node_availability_zones` says 2.
 - **`eks-cluster`**: EKS with one spot node group per zone (label, taint, subnets, security group), the VPC CNI enforcing NetworkPolicies, EKS Pod Identity, the EBS CSI driver with a default StorageClass, and the role of the AWS Load Balancer Controller. The API has no public endpoint until `api_authorized_cidrs` names a range, /24 or narrower. Only `admin_principal_arns` administer the cluster: whoever ran Terraform doesn't.
-- **`data-aws`**: RDS Postgres 17 (TLS only, reached from the app zone alone) with the database `auth`, the archive bucket with Object Lock in compliance mode, the secrets `<name>/app-env` and `<name>/money-out-keys`, and the roles of External Secrets and ledger-worker. RDS makes one database: `money_out` is made in the cluster, before the migrations. `app_env` and `secrets_revision` work as in `data-gcp`.
+- **`data-aws`**: RDS Postgres 17 (TLS only, reached from the app zone alone) with the database `auth`, the archive bucket with Object Lock in compliance mode and an S3 endpoint in the VPC for it, the secrets `<name>/app-env` and `<name>/money-out-keys`, and the roles of External Secrets and ledger-worker. RDS makes one database: `money_out` is made in the cluster, before the migrations. `app_env` and `secrets_revision` work as in `data-gcp`.
 - **`ci-oidc-aws`**: GitHub's OIDC provider and a role per workflow, with the conditions of `ci-oidc-gcp`.
 
 `deletion_protection` is on by default here too. Object Lock **can't be undone**: nobody, the root user included, deletes an object before `archive_retention_days`, so an environment that lives for a day sets 1.
@@ -95,6 +95,18 @@ None has been applied, and none is before K7. Every PR plans all four whole with
 - **To destroy:** `apply -var deletion_protection=false`, then `destroy`. The archive retention is one day in both, unlocked on GCP; on AWS nobody can delete an archived object before that day is over, so archive nothing there that must be gone the same day.
 
 Terraform stops at the clouds' APIs: Flux goes in by hand once a cluster is up, because CI never touches one (TRD §13.1).
+
+### The cloud clusters (K6.4): `clusters/gke-dev`, `clusters/eks-dev`, `envs/cloud-flux`
+
+What Flux runs on the clusters of `envs/gcp-dev` and `envs/aws-dev`. No cluster has run it yet; `make k8s-lint` renders it whole.
+
+- **`clusters/cloud`** is the local reconciliation order for both, on `infrastructure/clouds/<cloud>`, `infrastructure/configs/<cloud>` and `deploy/k8s/overlays/<cloud>`. `clusters/gke-dev` and `clusters/eks-dev` add the FluxInstance, which names the cloud, and `images.yaml`, the digests that cluster runs. A digest changes by pull request only.
+- **money-out is off**: it needs banks to call, and the simulators are containers beside the kind cluster. `clusters/<cluster>/money-out` is kept building for when there are.
+- **`scripts/k8s/cloud.py`** (in `make k8s-lint`) compares every object with the local cluster's and prints the kinds that differ. A difference that isn't on its list fails: add one there, with its reason, or take it out.
+- **`envs/cloud-flux`** installs Flux, once per cluster. A person applies it, as an administrator of the cluster; its `main.tf` has the commands. It takes the cluster's address and login from the environment's output `flux` and reads no kubeconfig. That output also has the values the manifests read as Flux variables: Postgres' address, the network ranges, the project or region.
+- **Who gets in:** `public` and `partner` take one address range each, nobody until `envs/cloud-flux` is given `runtime_vars = { public_client_cidr = "…" }`. The listeners are plain HTTP until there is a hostname and a certificate, so the range is never everyone. `ops` has an internal load balancer.
+- **The archive** on EKS is the S3 bucket Terraform made with its lock: `ledger-worker` signs in with its Pod Identity, without an access key, and reaches S3 at an endpoint inside the VPC. On GKE it goes to versitygw in the cluster, as locally (TRD R2, Q5). Partitions are archived after seven years (`LEDGER_ARCHIVE_AFTER`), so on a cloud day the archiver only checks the bucket's lock.
+- **Before destroying an environment**, delete what the cluster itself made at the cloud: `flux suspend kustomization --all -A`, then the Gateways' load balancers (`kubectl delete gateways -A --all`) and the volumes (`kubectl delete pvc -A --all`). Terraform doesn't know them, and a load balancer left behind keeps the network from being deleted.
 
 ### `envs/local`: `make k8s-up` / `make k8s-down`
 
@@ -143,7 +155,7 @@ CI installs the same versions with `jdx/mise-action`. Renovate proposes upgrades
 | `scripts/tf/kind-cluster-it.sh` | `kind-cluster` applied, checked and destroyed for real (Docker, about 3 minutes) | same workflow, job `kind-cluster` |
 | `make k8s-up` / `make k8s-down` | the local environment applied, Flux Ready, destroyed, nothing left | `nightly-local.yml` (nightly, and PRs changing the environment) |
 | `scripts/tf/flux-bootstrap-it.sh` | a cluster with Flux bootstrapped for real, Flux's self-upgrade from Git, then destroyed (Docker and GitHub access) | same workflow, job `flux-bootstrap` |
-| `make k8s-lint` | also builds `platform/clusters/<env>` and validates it with kubeconform (Flux CRD schemas) | `k8s-manifests.yml` |
+| `make k8s-lint` | also builds `platform/clusters/<env>` and validates it with kubeconform (Flux CRD schemas), and compares the cloud clusters with the local one (`scripts/k8s/cloud.py`, K6.4) | `k8s-manifests.yml` |
 
 No check here needs a cloud account or a cluster. Infrastructure-only PRs (`platform/`, `deploy/k8s/`, `scripts/k8s/`, the platform workflows) skip the 45-minute compose e2e (`money-out-e2e.yml`); app PRs don't run Terraform.
 

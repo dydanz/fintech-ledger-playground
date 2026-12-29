@@ -1,0 +1,19 @@
+# The Gateways' clients on GKE (plan task K6.4). The load balancers keep the
+# client's address (gateways.yaml), so the base's rule for the load balancers,
+# which lets the nodes' range in, isn't enough: public takes the range its
+# load balancer is open to. partner's is the base's partner-from-banks
+# (partner_cidr).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: public-from-clients
+spec:
+  podSelector:
+    matchLabels: {gateway.networking.k8s.io/gateway-name: public}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - ipBlock:
+        cidr: ${public_client_cidr:=192.0.2.0/24}
+    ports:
+    - {port: 80, protocol: TCP}

@@ -1,0 +1,20 @@
+# As ../images.yaml, for the money-out component.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-money-out
+  namespace: money-out
+spec:
+  images:
+  - name: ghcr.io/dydanz/money-out-middleware
+    digest: sha256:088a3dcaeaeffd324d1bb750deea3f28f2af48aca3549467968f4fa3aae63082
+  - name: ghcr.io/dydanz/payout-adapter
+    digest: sha256:027474219c377c7f41fce793fcfd0a611f6f6271c373b10000121cbe39ab40e4
+  - name: ghcr.io/dydanz/bank-middleware-a
+    digest: sha256:62e713bd02630798055a01df10da5a6b656cffef2057a072663390c5836d5e5d
+  - name: ghcr.io/dydanz/bank-middleware-b
+    digest: sha256:07a62faee053302c30be4764d2b80ce8e6d87107ec2d2dd859528170d52c2889
+  - name: ghcr.io/dydanz/bank-middleware-c
+    digest: sha256:2f8cb5bed138b64ba2d2a95c01f35ad09c1b63573e04966486e2dd0862d3e319
+  - name: ghcr.io/dydanz/bank-middleware-d
+    digest: sha256:44b1362f33b7ff6465b51878f7b6c983c1abec06ada8369c72e97c96c98bb990

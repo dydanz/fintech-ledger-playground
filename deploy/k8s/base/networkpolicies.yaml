@@ -3,7 +3,7 @@
 # other zone's policies allow the same flow from their side.
 #
 # The namespace is in the mesh (Istio ambient, K5.1), and its Services are
-# reached through its waypoint (K5.2, platform/infrastructure/configs/local/
+# reached through its waypoint (K5.2, platform/infrastructure/configs/base/mesh/
 # waypoints.yaml): a meshed caller's ztunnel sends a call to iam-api,
 # ledger-api or ledger-console to the waypoint as HBONE on port 15008, and
 # the waypoint, after the Service's AuthorizationPolicies

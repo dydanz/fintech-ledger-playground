@@ -23,7 +23,10 @@
 #      scripts/k8s/authz.yaml are allowed or denied as it says, K5.2);
 #  11. scripts/k8s/argo-render.py (the Argo CD cluster's Applications: Flux's
 #      operators and chain, rendered through the plugin kustomize-envsubst,
-#      the zone projects confined, K5.7).
+#      the zone projects confined, K5.7);
+#  12. scripts/k8s/cloud.py (the cloud clusters: their chain, digests and
+#      variables, and that they differ from the local cluster only where TRD
+#      §3 P3 lets them, K6.4).
 # Needs kustomize, kubeconform, kyverno, flux-operator (K3.5) and python3 with PyYAML on PATH;
 # platform/mise.toml pins them (`mise -C platform bin-paths`), and
 # .github/workflows/k8s-manifests.yml installs the same versions.
@@ -146,6 +149,9 @@ python3 scripts/k8s/authz.py || fail=1
 
 echo "== The Argo CD cluster (K5.7)"
 CRD_SCHEMAS="$CRD_SCHEMAS" K8S_VERSION="$K8S_VERSION" python3 scripts/k8s/argo-render.py || fail=1
+
+echo "== The cloud clusters (K6.4)"
+python3 scripts/k8s/cloud.py || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "k8s-lint: FAIL"; exit 1; fi
 echo "k8s-lint: OK"

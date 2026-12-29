@@ -1,0 +1,51 @@
+# The AWS Load Balancer Controller: makes a Network Load Balancer for each
+# Service of loadBalancerClass service.k8s.aws/nlb (the Gateways',
+# configs/eks/edge). Its ServiceAccount gets its AWS role from EKS Pod
+# Identity (Terraform: eks-cluster). It is told the region and the VPC,
+# because a pod can't ask the node's metadata service.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: eks-charts
+  namespace: kube-system
+spec:
+  interval: 12h
+  url: https://aws.github.io/eks-charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: aws-load-balancer-controller
+  namespace: kube-system
+spec:
+  interval: 1h
+  timeout: 10m
+  chart:
+    spec:
+      chart: aws-load-balancer-controller
+      version: "3.8.0"
+      sourceRef:
+        kind: HelmRepository
+        name: eks-charts
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  values:
+    clusterName: ${cluster_name}
+    region: ${aws_region}
+    vpcId: ${vpc_id}
+    replicaCount: 1
+    serviceAccount:
+      create: true
+      name: aws-load-balancer-controller
+    # Only the Services that ask for it by class.
+    enableServiceMutatorWebhook: false
+    nodeSelector: {zone: app}
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 256Mi}

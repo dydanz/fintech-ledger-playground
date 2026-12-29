@@ -41,8 +41,15 @@ on:
     - '!platform/terraform/modules/eks-cluster/**'
     - platform/clusters/local/**
     - platform/infrastructure/**
+    - '!platform/infrastructure/clouds/**'
+    - '!platform/infrastructure/configs/gke/**'
+    - '!platform/infrastructure/configs/eks/**'
     - platform/scripts/**
     - deploy/k8s/**
+    - '!deploy/k8s/overlays/gke/**'
+    - '!deploy/k8s/overlays/eks/**'
+    - '!deploy/k8s/components/managed-postgres/**'
+    - '!deploy/k8s/components/without-cnpg/**'
     - config/money-out/**
     - scripts/k8s/**
     - scripts/lib/**

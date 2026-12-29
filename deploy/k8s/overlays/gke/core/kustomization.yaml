@@ -1,0 +1,22 @@
+# The core services on GKE (plan task K6.4), applied by Flux's `apps-core`
+# Kustomization (platform/clusters/gke-dev), which pins each image to a digest:
+# the tags here only keep the overlay valid without it. The base's replicas
+# and PodDisruptionBudgets stand.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: core
+resources:
+- ../../../base
+components:
+- ../../../components/managed-postgres
+images:
+- name: ghcr.io/dydanz/iam-api
+  newTag: main
+- name: ghcr.io/dydanz/ledger-api
+  newTag: main
+- name: ghcr.io/dydanz/ledger-worker
+  newTag: main
+- name: ghcr.io/dydanz/fraud-engine
+  newTag: main
+- name: ghcr.io/dydanz/ledger-console
+  newTag: main

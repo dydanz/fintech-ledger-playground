@@ -1,7 +1,7 @@
 # Who may call the core services (TRD §12.3, plan task K5.2), by identity:
 # the caller's ServiceAccount, which Istio ambient's mutual TLS proves (K5.1)
 # as the principal cluster.local/ns/<namespace>/sa/<account>. The waypoint
-# of namespace core (platform/infrastructure/configs/local/waypoints.yaml)
+# of namespace core (platform/infrastructure/configs/base/mesh/waypoints.yaml)
 # applies them to every call to the Service it targets; a call that matches
 # no rule is refused with 403 "RBAC: access denied" before it reaches the
 # pod, whatever its token. They sit under the controls that already exist:
