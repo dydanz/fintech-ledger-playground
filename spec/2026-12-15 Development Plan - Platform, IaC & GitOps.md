@@ -568,6 +568,8 @@ No cloud account is used: every check runs against mock providers or renders man
 
 Same shape: `network-aws`, `eks-cluster` (wraps `terraform-aws-modules/eks`; node groups per zone in their own subnets and security groups, Pod Identity agent, VPC CNI network policy), `data-aws` (RDS Postgres 17, the archive bucket with Object Lock in compliance mode: the TRD's §6.4 example test, Secrets Manager), `ci-oidc-aws` (trust limited to `repo:dydanz/…:ref:refs/heads/main` and the `cloud` environment). Tests and mutations as K6.1. Commit `feat(terraform): AWS modules, plan-only`.
 
+*(plan, K6.2, as built: `eks-cluster` is written with the provider's own resources, as `gke-cluster`; TRD §6.2 has the reasons and what differs from GCP. The CI roles' `sub` names the environment, not the ref, because that is what GitHub puts there for a job with an environment; the ref is its own condition. RDS can't make `money_out` (K6.4 does). `ledger-worker`'s Pod Identity role exists, but the archiver only takes a static access key, and this plan changes no application code: until that is decided the EKS environment archives to versitygw. Compliance mode can't be turned off, so an environment for a day sets a retention of 1 day (K6.3).)*
+
 #### Task K6.3: Cloud environments and the state bootstrap
 
 **Files:** `platform/terraform/envs/bootstrap-gcp`, `envs/bootstrap-aws` (state bucket, versioned, and the CI identity; local state, applied once by hand in K7); `envs/gcp-dev`, `envs/aws-dev` (GCS / S3 backends with partial configuration, so CI runs `init -backend=false` and `validate`; regions Jakarta, Q12). Commit `feat(terraform): cloud environments and state bootstrap`.

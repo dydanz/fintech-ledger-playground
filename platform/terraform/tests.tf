@@ -31,5 +31,9 @@ terraform {
       source  = "hashicorp/google"
       version = "~> 8.12"
     }
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.75"
+    }
   }
 }
