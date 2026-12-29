@@ -8,7 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -277,6 +280,33 @@ func TestArchiveNeverDropsWithoutAVerifiedWORMExport(t *testing.T) {
 		}
 		if f := e.archiveEvents("bucket_not_worm"); len(f) != 1 || f[0]["level"] != "error" || !partitionLeft() {
 			t.Fatalf("not refused: %v", f)
+		}
+	})
+	t.Run("pod identity gives no credentials", func(t *testing.T) {
+		agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "no role for this pod", http.StatusForbidden)
+		}))
+		t.Cleanup(agent.Close)
+		tokenFile := filepath.Join(t.TempDir(), "token")
+		if err := os.WriteFile(tokenFile, []byte("pod-token"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", agent.URL)
+		t.Setenv("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", tokenFile)
+		endpoint, _, _ := s3Env(t)
+		s, err := archive.NewS3(archive.S3Config{BucketURI: "s3://test-identity", Endpoint: endpoint, Region: "us-east-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.resetLogs()
+		if err := e.archiver(repository.NewArchiveRepo(e.pool), s, nil, false).Run(e.ctx); err == nil || errors.Is(err, archive.ErrNotWORM) {
+			t.Fatalf("err = %v, want the credentials' failure", err)
+		}
+		if f := e.archiveEvents("bucket_unavailable"); len(f) != 1 || f[0]["level"] != "error" || f[0]["outcome"] != "failure" || !partitionLeft() {
+			t.Fatalf("not refused: %v", f)
+		}
+		if strings.Contains(e.logs.String(), "pod-token") {
+			t.Fatal("the pod's token is in the log")
 		}
 	})
 	objects, _, _ := testBucket(t, true)
