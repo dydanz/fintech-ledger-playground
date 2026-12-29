@@ -1,5 +1,9 @@
 # fintech-ledger-playground
 
+![How money moves through fintech-ledger-playground: a top-up and a withdrawal traced from the wallet app through ledger-api, the Postgres journal, the outbox and Kafka, payout-adapter, money-out-middleware and the bank middlewares to the banks, and back](docs/images/system-overview.gif)
+
+<sub>Regenerate with `python3 scripts/diagrams/system_overview.py docs/images/system-overview.gif`.</sub>
+
 A Go/Gin playground for reliable money movement, with structured JSON logs shipped to Loki and Grafana. It has four services:
 
 - **iam-api** (formerly auth-api): registration, login and 6-hour sessions; who can do what (users, groups, roles and an access entry per route), checked on every route of every service by one Redis call; an admin API that changes access with a reason; expiring memberships; and a hash-chained, append-only audit trail verified every 10 minutes.
@@ -27,6 +31,11 @@ Part 3 - https://dydanz.github.io/blog/ledger-event-sourcing<br>
 Part 4 - https://dydanz.github.io/blog/ledger-idempotency-concurrency<br>
 Part 5 - https://dydanz.github.io/blog/ledger-sync-async-outbox<br>
 Part 6 - https://dydanz.github.io/blog/ledger-when-things-break<br>
+Part 7 - https://dydanz.github.io/blog/ledger-payouts-hold<br>
+Part 8 - https://dydanz.github.io/blog/ledger-four-banks-dialects<br>
+Part 9 - https://dydanz.github.io/blog/ledger-unknown-is-an-answer<br>
+Part 10 - https://dydanz.github.io/blog/ledger-routing-measure-shadow-act<br>
+Part 11 - https://dydanz.github.io/blog/ledger-sla-report<br>
 
 ## Quick start
 
