@@ -56,6 +56,7 @@ LEFTOVERS = ["ledger-pg-", "sslmode=disable", "port: 6443", "nodePort:", "${part
 EDGE = "P3: the Gateways' load balancers"
 STORE = "P3: the secret store"
 DATA = "P3: data endpoints (Postgres is Cloud SQL or RDS)"
+ARCHIVE = "P3: data endpoints (the archive is S3)"
 # (Workload-identity annotations, the fourth, aren't needed: both clouds bind
 # the ServiceAccounts by name, in Terraform.)
 # And what is the local cluster's alone, or the cloud's cluster itself.
@@ -87,6 +88,12 @@ DIFFERENCES = [
     (DATA, BOTH, "-", "ExternalSecret", "data/postgres-app", ""),
     (DATA, BOTH, "-", "NetworkPolicy", "data/(to-api-server|postgres-ingress)", ""),
     (DATA, ("eks",), "~", "Job", "core/migrate-money-out", "/spec/template/spec/initContainers"),
+    (ARCHIVE, ("eks",), "~", "ConfigMap", "core/ledger-worker",
+     "/data/ARCHIVE_(BUCKET_URI|S3_ENDPOINT|S3_REGION|S3_SECURE|CREATE_BUCKET|RETENTION_DAYS)"),
+    (ARCHIVE, ("eks",), "~", "ExternalSecret", "core/ledger-worker", "/spec/(data|target/template/data/ARCHIVE_S3_(ACCESS|SECRET)_KEY)"),
+    (ARCHIVE, ("eks",), "~", "NetworkPolicy", "core/ledger-worker-to-archive-store", "/spec/egress"),
+    (ARCHIVE, ("eks",), "-", "StatefulSet|Service|ExternalSecret", "data/archive-store", ""),
+    (ARCHIVE, ("eks",), "-", "NetworkPolicy", "data/archive-store-ingress", ""),
     (LAPTOP, BOTH, "~", "Deployment", "(core|money-out)/.*", "/spec/replicas"),
     (LAPTOP, BOTH, "~", "PodDisruptionBudget", "(core|money-out)/.*", "/spec/minAvailable"),
     (ACCESS, BOTH, "-", "AuthorizationPolicy", "(core|money-out)/.*-load-client", ""),

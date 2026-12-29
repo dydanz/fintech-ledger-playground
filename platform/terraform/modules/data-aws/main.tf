@@ -141,9 +141,8 @@ resource "aws_cloudwatch_log_group" "postgres" {
 # retention ends nobody deletes an object's version, not the account's root
 # user either, and so nobody deletes the bucket once something is in it.
 #
-# The archiver takes an access key only (internal/archive), not a pod's role.
-# Until it can, the environment archives to versitygw as GKE does, and
-# ledger-worker's role here is what the change is tested against.
+# ledger-worker signs in with its Pod Identity role (below): no access key
+# exists. It reaches the bucket through the endpoint after it.
 
 resource "aws_s3_bucket" "archive" {
   bucket              = var.archive_bucket
@@ -207,6 +206,50 @@ resource "aws_s3_bucket_policy" "archive" {
   })
 
   depends_on = [aws_s3_bucket_public_access_block.archive]
+}
+
+# S3 inside the VPC, for ledger-worker: its NetworkPolicy can name these
+# subnets, where S3's own addresses would mean every address there is. No
+# private DNS: every other S3 name (images come from S3) keeps leaving by NAT,
+# and only what is given the endpoint's own name comes here.
+resource "aws_vpc_endpoint" "archive" {
+  vpc_id              = var.vpc_id
+  service_name        = "com.amazonaws.${var.region}.s3"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = var.subnet_ids
+  security_group_ids  = [aws_security_group.archive_endpoint.id]
+  private_dns_enabled = false
+
+  # Who may do what stays with the role; this only shuts out other buckets.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "ArchiveOnly"
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource  = [aws_s3_bucket.archive.arn, "${aws_s3_bucket.archive.arn}/*"]
+    }]
+  })
+
+  tags = merge(var.tags, { Name = "${var.name}-archive" })
+}
+
+resource "aws_security_group" "archive_endpoint" {
+  name        = "${var.name}-archive-endpoint"
+  description = "The archive's S3 endpoint, for the app zone only"
+  vpc_id      = var.vpc_id
+  tags        = merge(var.tags, { Name = "${var.name}-archive-endpoint" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "archive_from_app" {
+  security_group_id            = aws_security_group.archive_endpoint.id
+  referenced_security_group_id = var.app_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+  description                  = "ledger-worker"
+  tags                         = var.tags
 }
 
 # --- Secrets ----------------------------------------------------------------------

@@ -8,6 +8,11 @@ variable "name" {
   }
 }
 
+variable "region" {
+  description = "The provider's region, for the name of S3's service there."
+  type        = string
+}
+
 variable "cluster_name" {
   description = "eks-cluster's output name: whose ServiceAccounts get the roles."
   type        = string

@@ -230,7 +230,7 @@ Terraform 1.7 or later, because `terraform test` supports mock providers from 1.
 - **The data zone can reach the internet on 443.** A pod leaves by its node's route, and the data nodes pull images, so NAT can't be withheld from the pods alone as on GCP. Security groups allow HTTPS out of the VPC and nothing else; for the data pods the NetworkPolicies (§11.3) are the only layer that closes that too. VPC endpoints for every registry would close it at the network, at a price per hour each; not planned.
 - **RDS and the control plane sit in subnets without a route out.** RDS makes one database, `auth`; `money_out` is made by a step in the cluster before the migrations (K6.4).
 - **CI trust** tests `sub` as well, which AWS insists on, in both of GitHub's formats, beside `repository_id`, `repository_owner_id`, `ref`, `environment` and `workflow`.
-- **The archiver can't use its role yet.** `internal/archive` takes a static access key only. `ledger-worker`'s Pod Identity role is made and tested, but until the archiver can take a pod's credentials the environment archives to versitygw, as GKE does (Q5).
+- **The archive is reached inside the VPC.** *(K6.4)* `ledger-worker` signs in to S3 with its Pod Identity role: no access key exists. Its NetworkPolicy can't name S3's public addresses without opening 443 to everything, so `data-aws` gives S3 an interface endpoint in the subnets without a route out, for the app zone only and for the archive bucket only, billed by the hour per availability zone. It has no private DNS: image pulls, which come from S3 too, keep their way out.
 
 `flux-bootstrap` follows Flux's own Terraform pattern: Terraform creates a namespace, temporary RBAC and a Kubernetes Job that applies Flux Operator and the `FluxInstance`, only if they are missing, plus the Git credentials. From then on Flux upgrades itself (§7.2).
 
@@ -289,7 +289,7 @@ The first real apply will surface what no mock knows: APIs not enabled, quotas, 
 
 *(plan, K6.4)* The manifests have theirs. Rendered and checked against schemas only, to look at first on the first cluster:
 - **GKE:** whether Dataplane V2 lets a pod reach the API server through a NetworkPolicy that names the nodes' range; whether the control plane reaches the operators' admission webhooks, whose ports GKE's own firewall rule doesn't open; Istio's CNI plugin next to Google's.
-- **EKS:** whether the VPC CNI applies the edge NetworkPolicies to traffic that a load balancer sends straight to a pod; the order in which the Gateway API's CRDs and istiod arrive.
+- **EKS:** whether the VPC CNI applies the edge NetworkPolicies to traffic that a load balancer sends straight to a pod; the order in which the Gateway API's CRDs and istiod arrive; whether `ledger-worker` gets its credentials from the Pod Identity Agent through ztunnel, and reaches the archive at its endpoint (`ledger.archive` at the worker's start says).
 - **Both:** the managed Postgres' certificate isn't verified (`sslmode=require`); how long a Gateway waits for its load balancer.
 
 ## 7. GitOps
@@ -393,7 +393,7 @@ The compose profile `money-out` becomes the Kustomize component `components/mone
 Notes:
 - **Kafka version.** Current Strimzi releases ship Kafka 4.2 and 4.3 images; compose runs 4.1.0. `make test-integration` must pass against the version the cluster runs (§16 R4). *(plan, K3.2: Strimzi 1.4.0 runs 4.4.0; compose moved to 4.4.0.)*
 - **Topic settings.** The `KafkaTopic` resources carry what `kafka-init` sets today (`ledger.events.v1`: 12 partitions, 7-day retention, `L§12.1`); auto-create stays off.
-- **Archive bucket.** In the cloud Terraform creates the bucket with its lock, so `ARCHIVE_CREATE_BUCKET=false` and `ARCHIVE_RETENTION_DAYS` keeps its default (compose sets `true` and `1` day). The archiver still checks the lock at each run (`ledger.archive` `bucket_not_worm`).
+- **Archive bucket.** In the cloud Terraform creates the bucket with its lock, so `ARCHIVE_CREATE_BUCKET=false` and `ARCHIVE_RETENTION_DAYS` keeps its default (compose sets `true` and `1` day). *(plan, K6.4)* That is EKS; GKE keeps versitygw and the local settings (Q5). The archiver still checks the lock at each run (`ledger.archive` `bucket_not_worm`).
 - **Leader jobs.** ledger-worker, iam-api, payout-adapter and MOM connect to Postgres directly, never through a transaction-mode pooler (§16 R1).
 - **Backups.** CNPG backs up to versitygw locally. Phase 5 times a full restore. *(plan, K5.4: through CloudNativePG's Barman Cloud plugin, the CNPG-I successor of the in-tree `barmanObjectStore`: an `ObjectStore` for the bucket `pg-backups`, WAL archived continuously with `archive_timeout: 60s`, and a daily `ScheduledBackup`. `make k8s-restore-drill` deletes the Cluster and its volume and restores it from the bucket under the same name; its first run on kind took 26 s to Ready, with the state equal, an account written after the base backup back from the WAL, and the reconciler's full sweep at 0 mismatches. On a cloud, the same `ObjectStore` points at the cloud bucket with the workload identity of §12.4.)*
 - **Placement.** Data workloads tolerate the `zone=data` taint and select the data node; nothing else lands there.
@@ -452,7 +452,7 @@ Everything not listed is denied, in both directions. Every pod may also reach cl
 | `edge` Gateway `ops` | ledger-console | 8090 | `CONSOLE_HTTP_ADDR` |
 | `edge` Gateway `partner` | bank-middleware-c, path `/callbacks/bank-c` only | 8086 | `BANK_C_CALLBACK_BASE_URL` |
 | iam-api, ledger-api | Postgres, Redis | 5432, 6379 | `DATABASE_URL`, `REDIS_ADDR` |
-| ledger-worker | Postgres, Kafka, versitygw | 5432, 9092, 7070 | `KAFKA_BROKERS`, `ARCHIVE_S3_ENDPOINT` |
+| ledger-worker | Postgres, Kafka, versitygw (EKS: S3's endpoint and the node's Pod Identity Agent) | 5432, 9092, 7070 (443, 80) | `KAFKA_BROKERS`, `ARCHIVE_S3_ENDPOINT` |
 | fraud-engine | Kafka, Redis, ledger-api | 9092, 6379, 8081 | `LEDGER_API_URL` |
 | ledger-console | iam-api, ledger-api, Redis, Loki | 8080, 8081, 6379, 3100 | `CONSOLE_AUTH_API_URL`, `CONSOLE_LEDGER_API_URL`, `CONSOLE_LOKI_URL` |
 | payout-adapter | ledger-api, Postgres, Kafka | 8081, 5432, 9092 | `PAYOUT_LEDGER_URL`, `PAYOUT_DATABASE_URL` |

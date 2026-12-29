@@ -77,6 +77,7 @@ module "data" {
   source = "../../modules/data-aws"
 
   name                  = local.name
+  region                = local.region
   cluster_name          = module.cluster.name
   vpc_id                = module.network.vpc_id
   subnet_ids            = module.network.intra_subnet_ids

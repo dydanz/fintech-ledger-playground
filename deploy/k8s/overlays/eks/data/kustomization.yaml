@@ -1,6 +1,6 @@
-# The data zone on EKS (plan task K6.4): Kafka on Strimzi, Redis and versitygw,
-# on the cluster's default StorageClass. Postgres is RDS. The API server
-# listens on 443, not on kind's 6443.
+# The data zone on EKS (plan task K6.4): Kafka on Strimzi and Redis, on
+# the cluster's default StorageClass. Postgres is RDS and the archive S3, so
+# versitygw goes. The API server listens on 443, not on kind's 6443.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: data
@@ -9,6 +9,26 @@ resources:
 components:
 - ../../../components/without-cnpg
 patches:
+- patch: |-
+    $patch: delete
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata: {name: archive-store}
+- patch: |-
+    $patch: delete
+    apiVersion: v1
+    kind: Service
+    metadata: {name: archive-store}
+- patch: |-
+    $patch: delete
+    apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata: {name: archive-store}
+- patch: |-
+    $patch: delete
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: archive-store-ingress}
 - target:
     kind: NetworkPolicy
     name: strimzi-to-api-server

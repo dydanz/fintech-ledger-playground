@@ -8,3 +8,21 @@ resources:
 - ../cloud
 patches:
 - path: images.yaml
+# The archive is S3 on this cloud only (deploy/k8s/overlays/eks/core).
+- target:
+    group: kustomize.toolkit.fluxcd.io
+    kind: Kustomization
+    name: apps-core
+  patch: |-
+    - op: add
+      path: /spec/postBuild/substitute/archive_bucket
+      value: "${archive_bucket}"
+    - op: add
+      path: /spec/postBuild/substitute/archive_cidr
+      value: "${archive_cidr}"
+    - op: add
+      path: /spec/postBuild/substitute/archive_endpoint
+      value: "${archive_endpoint}"
+    - op: add
+      path: /spec/postBuild/substitute/aws_region
+      value: "${aws_region}"

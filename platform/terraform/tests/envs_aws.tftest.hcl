@@ -25,6 +25,9 @@ mock_provider "aws" {
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::mock" }
   }
+  mock_resource "aws_vpc_endpoint" {
+    defaults = { dns_entry = [{ dns_name = "*.vpce-0mock-abcd.s3.ap-southeast-3.vpce.amazonaws.com", hosted_zone_id = "Z0MOCK" }] }
+  }
   mock_resource "aws_secretsmanager_secret" {
     defaults = { arn = "arn:aws:secretsmanager:ap-southeast-3:123456789012:secret:mock" }
   }
@@ -63,6 +66,13 @@ run "aws_dev" {
   assert {
     condition     = output.flux.runtime_vars.postgres_cidr == "10.40.68.0/23" && output.flux.runtime_vars.kind_node_cidr == "10.40.0.0/16"
     error_message = "the NetworkPolicies get the nodes' and Postgres' real ranges"
+  }
+  assert {
+    condition = (
+      output.flux.runtime_vars.archive_bucket == output.archive_bucket && output.flux.runtime_vars.archive_cidr == "10.40.68.0/23" &&
+      output.flux.runtime_vars.archive_endpoint == "bucket.vpce-0mock-abcd.s3.ap-southeast-3.vpce.amazonaws.com"
+    )
+    error_message = "ledger-worker gets the bucket Terraform made, and its endpoint in the VPC"
   }
 }
 
